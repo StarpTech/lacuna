@@ -113,10 +113,10 @@
 
     <section class="band demo" aria-label="Example" data-nosnippet>
       <p class="wall cut" id="wall">
-        <span lang="en">The staging password is <s><b>hunter2-blue</b></s>, rotate it on Friday.</span>
+        <span lang="en">The staging password is <s><b>hunter2-blue</b></s><span class="tail">, rotate it on Friday.</span></span>
         <span lang="en">{"password": "<s><b>nordic-falcon-842!</b></s>", "host": "db.internal"}</span>
-        <span lang="de">Das Prod-Passwort ist <s><b>alpen-fuchs-91</b></s>, bitte einbauen.</span>
-        <span lang="ja">本番のパスワードは <s><b>sakura-tower-77</b></s> です。</span>
+        <span lang="de">Das Prod-Passwort ist <s><b>alpen-fuchs-91</b></s><span class="tail">, bitte einbauen.</span></span>
+        <span lang="ja">本番のパスワードは <s><b>sakura-tower-77</b></s><span class="tail"> です。</span></span>
         <span lang="en">export DB_PASS=<s><b>tr0ub4dor</b></s></span>
         <span lang="fr">Le mot de passe est <s><b>chaton-gris-19</b></s>, ne le partage pas.</span>
         <span lang="ko">스테이징 비밀번호는 <s><b>hangang-bridge-31</b></s> 입니다.</span>
@@ -186,7 +186,7 @@
           </tbody>
         </table>
       </div>
-      <p class="note">None of the test data was used in training. TruffleHog ran with <code>--no-verification</code>. Gitleaks and Betterleaks still score higher on the test suites built from their own rules. <a href="https://github.com/StarpTech/lacuna/blob/main/BENCHMARKS.md">See all 16 suites</a></p>
+      <p class="note"><span class="phone">Only the best other scanner is shown here. </span>None of the test data was used in training. TruffleHog ran with <code>--no-verification</code>. Gitleaks and Betterleaks still score higher on the test suites built from their own rules. <a href="https://github.com/StarpTech/lacuna/blob/main/BENCHMARKS.md">See all 16 suites</a></p>
     </section>
 
     <section class="band pipe" id="agent-loop">
@@ -226,7 +226,7 @@ cat config.json | lacuna --redact
     <h2>Install on macOS or Linux</h2>
     <p>No Python, no GPU, no account.</p>
     <div class="cmd">
-      <code id="cmd">curl -fsSL https://raw.githubusercontent.com/StarpTech/lacuna/main/install.sh | sh</code>
+      <code id="cmd" tabindex="0">curl -fsSL https://raw.githubusercontent.com/StarpTech/lacuna/main/install.sh | sh</code>
       <button id="copy" type="button">Copy</button>
     </div>
     <footer>

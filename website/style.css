@@ -141,6 +141,39 @@ footer a { padding-block: 8px; }
   .wall { line-height: 1.4; }
   .wall > span + span { margin-top: .45em; }
 }
+.phone { display: none; }
+/* Phones: one idea per screen. Secondary examples and links drop out. */
+@media (max-width: 600px) {
+  .phone { display: inline; }
+  .band, .how { padding-block: 28px; }
+  header.band { padding-block: 12px; }
+  .soon, nav a[href^="#"], .tail,
+  .wall > span:nth-child(2), .wall > span:nth-child(n + 6),
+  .keep dl div:nth-child(3), .keep dl div:nth-child(n + 5),
+  .charts tr:nth-child(n + 3) { display: none; }
+
+  .hero { padding-block: 24px 28px; }
+  .demo { padding-top: 0; }
+  .wall { font-size: min(22px, calc((100vw - 48px) / 17.7)); white-space: nowrap; }
+  #toggle { margin-top: 24px; }
+
+  .how, .keep { gap: 28px; }
+  .figure { margin-top: 28px; }
+  dd { font-size: min(15px, 3.5vw); }
+  .charts { gap: 32px; margin-top: 28px; }
+  .note { margin-top: 32px; }
+
+  .ways { margin-top: 32px; }
+  .ways > div + div { margin-top: 32px; }
+  pre { padding: 16px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .facts { gap: 20px; margin-top: 40px; }
+  .facts li { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 16px; align-items: baseline; }
+  .facts strong { margin: 0; font-size: 28px; }
+
+  .install { padding-block: 40px; }
+  .cmd { margin-top: 24px; }
+  .cmd code { flex: none; overflow-x: auto; white-space: nowrap; font-size: 15px; }
+}
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   s b, .cut s b { transition: none; }
