@@ -1,0 +1,325 @@
+"""Export Single-Tier Gen 9 (`PureNeuralMMBertCRF`) to a PyTorch-free ONNX + NumPy CRF release bundle.
+
+Produces a self-contained directory (`checkpoints/gen_9_onnx/`) ready for Hugging Face Hub or local CLI serving:
+  - `model.onnx`          (FP32 exact ONNX graph of encoder + span/rubric heads, temperature already folded)
+  - `model_int8.onnx`     (Dynamic INT8 quantized ONNX for ultra-compact ~140 MB distribution)
+  - `crf_params.npz`      (Learned 21x21 CRF transitions, start_transitions, end_transitions — ~2 KB)
+  - `tokenizer.json`      (Standalone fast Rust tokenizer — zero `transformers` dependency at runtime!)
+  - `config.json`         (Labels, max_length, model metadata & SHA-256 checksums)
+  - `README.md`           (Ready-to-upload Hugging Face Model Card)
+
+Also saves a clean BF16 `model.safetensors` alongside the PyTorch checkpoint if requested.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+import onnxruntime as ort
+import torch
+import torch.nn as nn
+from onnxruntime.quantization import QuantType, quantize_dynamic
+from safetensors.torch import save_file as save_safetensors
+from transformers import AutoTokenizer
+
+from lacuna.crf_model import PureNeuralMMBertCRF, build_token_char_ids
+from lacuna.taxonomy import BIO_LABELS, RUBRIC_FLAGS
+
+
+class _MMBertHeadsWrapper(nn.Module):
+    """Wraps PureNeuralMMBertCRF encoder + emission & temperature-calibrated rubric heads for clean ONNX export."""
+
+    def __init__(self, core: PureNeuralMMBertCRF) -> None:
+        super().__init__()
+        self.core = core
+
+    def forward(self, input_ids: torch.Tensor, attention_mask: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        return self.core(input_ids, attention_mask)
+
+
+class _MMBertCharCNNWrapper(nn.Module):
+    """Wraps PureNeuralMMBertCRF + CharCNNFusion for clean 3-input ONNX export."""
+
+    def __init__(self, core: PureNeuralMMBertCRF) -> None:
+        super().__init__()
+        self.core = core
+
+    def forward(
+        self, input_ids: torch.Tensor, attention_mask: torch.Tensor, char_ids: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        return self.core(input_ids, attention_mask, char_ids=char_ids)
+
+
+class _MMBertCharBoundaryWrapper(nn.Module):
+    """Wraps PureNeuralMMBertCRF + CharCNNFusion + Contextual Byte-Boundary Head (3 inputs -> 3 outputs)."""
+
+    def __init__(self, core: PureNeuralMMBertCRF) -> None:
+        super().__init__()
+        self.core = core
+
+    def forward(
+        self, input_ids: torch.Tensor, attention_mask: torch.Tensor, char_ids: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        em, rl, cl = self.core.forward_with_char_boundaries(input_ids, attention_mask, char_ids=char_ids)
+        assert cl is not None
+        return em, rl, cl
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def export_gen9_onnx_bundle(
+    ckpt_dir: Path,
+    out_dir: Path,
+    save_bf16_safetensors: bool = True,
+    generation: int = 9,
+) -> dict[str, object]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    t0 = time.perf_counter()
+
+    model = PureNeuralMMBertCRF.load_checkpoint(ckpt_dir, device=torch.device("cpu"))
+    model.eval()
+    tokenizer = AutoTokenizer.from_pretrained(model.model_id, use_fast=True)
+
+    # 1. Save standalone fast tokenizer files (so runtime only needs `tokenizers`, NOT `transformers`!)
+    #    Minify tokenizer.json (removes pretty-print indentation: 34 MB -> 13.7 MB, ~3.3x faster cold load!).
+    tokenizer.save_pretrained(str(out_dir))
+    tok_json = out_dir / "tokenizer.json"
+    if tok_json.exists():
+        tok_obj = json.loads(tok_json.read_text(encoding="utf-8"))
+        tok_json.write_text(json.dumps(tok_obj, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+
+    # 2. Save exact learned CRF transition matrices as tiny pure-NumPy .npz AND portable .json (~2-4 KB, for Rust CLI!)
+    tr_np = model.crf.transitions.detach().cpu().float().numpy()
+    st_np = model.crf.start_transitions.detach().cpu().float().numpy()
+    en_np = model.crf.end_transitions.detach().cpu().float().numpy()
+    rt_np = model.rubric_temperature.detach().cpu().float().numpy()
+    np.savez(
+        out_dir / "crf_params.npz",
+        transitions=tr_np,
+        start_transitions=st_np,
+        end_transitions=en_np,
+        rubric_temperature=rt_np,
+    )
+    (out_dir / "crf_params.json").write_text(
+        json.dumps(
+            {
+                "transitions": tr_np.tolist(),
+                "start_transitions": st_np.tolist(),
+                "end_transitions": en_np.tolist(),
+                "rubric_temperature": float(rt_np.item()),
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # 3. Optional BF16 safetensors copy of the full PyTorch checkpoint (~275 MB, safe non-pickle format)
+    if save_bf16_safetensors:
+        bf16_state = {
+            k: (v.detach().cpu().to(torch.bfloat16) if v.is_floating_point() and "crf." not in k and "temperature" not in k else v.detach().cpu())
+            for k, v in model.state_dict().items()
+        }
+        save_safetensors(bf16_state, str(ckpt_dir / "model_bf16.safetensors"))
+
+    # 4. Export clean FP32 ONNX graph (dynamic batch & sequence axes, opset 17)
+    sample_text = 'DATABASE_URL="postgresql://alice:p%40ssword@db.internal/app"'
+    sample = tokenizer(sample_text, return_tensors="pt", return_offsets_mapping=True)
+    fp32_path = out_dir / "model.onnx"
+    use_char = bool(model.use_char_cnn)
+    use_char_boundary = bool(getattr(model, "use_char_boundary", False) and use_char)
+
+    if use_char:
+        wrapper: nn.Module = (
+            _MMBertCharBoundaryWrapper(model).eval()
+            if use_char_boundary
+            else _MMBertCharCNNWrapper(model).eval()
+        )
+        offsets = [(int(s), int(e)) for s, e in sample["offset_mapping"][0].tolist()]
+        char_ids = torch.tensor(
+            [build_token_char_ids(sample_text, offsets, max_chars=model.max_token_chars)],
+            dtype=torch.long,
+        )
+        export_args = (sample["input_ids"], sample["attention_mask"], char_ids)
+        input_names = ["input_ids", "attention_mask", "char_ids"]
+        output_names = ["emissions", "rubric_logits", "char_logits"] if use_char_boundary else ["emissions", "rubric_logits"]
+        dyn_axes = {
+            "input_ids": {0: "batch", 1: "seq"},
+            "attention_mask": {0: "batch", 1: "seq"},
+            "char_ids": {0: "batch", 1: "seq"},
+            "emissions": {0: "batch", 1: "seq"},
+            "rubric_logits": {0: "batch"},
+        }
+        if use_char_boundary:
+            dyn_axes["char_logits"] = {0: "batch", 1: "seq"}
+    else:
+        wrapper = _MMBertHeadsWrapper(model).eval()
+        char_ids = None
+        export_args = (sample["input_ids"], sample["attention_mask"])
+        input_names = ["input_ids", "attention_mask"]
+        output_names = ["emissions", "rubric_logits"]
+        dyn_axes = {
+            "input_ids": {0: "batch", 1: "seq"},
+            "attention_mask": {0: "batch", 1: "seq"},
+            "emissions": {0: "batch", 1: "seq"},
+            "rubric_logits": {0: "batch"},
+        }
+
+    with torch.no_grad():
+        torch.onnx.export(
+            wrapper,
+            export_args,
+            str(fp32_path),
+            input_names=input_names,
+            output_names=output_names,
+            dynamic_axes=dyn_axes,
+            opset_version=17,
+            do_constant_folding=True,
+            dynamo=False,
+        )
+
+    # 5. Per-channel INT8 quantization of encoder + Gather embeddings while keeping classification heads & char_cnn in exact FP32!
+    #    Achieves 4x size reduction (~136 MB) with virtually zero accuracy drift.
+    import onnx as _onnx
+
+    _proto = _onnx.load(str(fp32_path))
+    head_nodes = [
+        n.name
+        for n in _proto.graph.node
+        if any(h in n.name.lower() for h in ("rubric", "span", "attn_pool", "char_cnn", "char_ctx", "char_boundary"))
+    ]
+    del _proto
+
+    int8_path = out_dir / "model_int8.onnx"
+    quantize_dynamic(
+        model_input=str(fp32_path),
+        model_output=str(int8_path),
+        weight_type=QuantType.QInt8,
+        per_channel=True,
+        nodes_to_exclude=head_nodes,
+        op_types_to_quantize=["MatMul", "Gemm", "Gather"],
+    )
+
+    # 6. Verify numerical parity between PyTorch FP32, ONNX FP32, and ONNX INT8!
+    with torch.no_grad():
+        pt_outs = wrapper(*export_args)
+    pt_em_np = pt_outs[0].numpy()
+    pt_rl_np = pt_outs[1].numpy()
+
+    ort_inputs = {
+        "input_ids": sample["input_ids"].numpy(),
+        "attention_mask": sample["attention_mask"].numpy(),
+    }
+    if char_ids is not None:
+        ort_inputs["char_ids"] = char_ids.numpy()
+    sess_fp32 = ort.InferenceSession(str(fp32_path), providers=["CPUExecutionProvider"])
+    o32 = sess_fp32.run(None, ort_inputs)
+    fp32_em_diff = float(np.max(np.abs(pt_em_np - o32[0])))
+    fp32_rl_diff = float(np.max(np.abs(pt_rl_np - o32[1])))
+
+    sess_int8 = ort.InferenceSession(str(int8_path), providers=["CPUExecutionProvider"])
+    o8 = sess_int8.run(None, ort_inputs)
+    int8_em_diff = float(np.max(np.abs(pt_em_np - o8[0])))
+    int8_rl_diff = float(np.max(np.abs(pt_rl_np - o8[1])))
+
+    # 7. Write bundle config + SHA-256 manifest + Hugging Face Model Card
+    meta = {
+        "format": "lacuna-onnx-crf-v1",
+        "generation": generation,
+        "base_architecture": model.model_id,
+        "use_char_cnn": use_char,
+        "use_char_boundary": use_char_boundary,
+        "max_token_chars": int(model.max_token_chars),
+        "max_length": 2048,
+        "bio_labels": list(BIO_LABELS),
+        "rubric_flags": list(RUBRIC_FLAGS),
+        "default_onnx_file": "model_int8.onnx",
+        "files": {
+            "model.onnx": {
+                "size_mb": round(fp32_path.stat().st_size / (1024 * 1024), 2),
+                "sha256": _sha256_file(fp32_path),
+                "max_emission_diff_vs_torch": round(fp32_em_diff, 6),
+                "max_rubric_diff_vs_torch": round(fp32_rl_diff, 6),
+            },
+            "model_int8.onnx": {
+                "size_mb": round(int8_path.stat().st_size / (1024 * 1024), 2),
+                "sha256": _sha256_file(int8_path),
+                "max_emission_diff_vs_torch": round(int8_em_diff, 6),
+                "max_rubric_diff_vs_torch": round(int8_rl_diff, 6),
+            },
+            "crf_params.npz": {
+                "size_kb": round((out_dir / "crf_params.npz").stat().st_size / 1024, 2),
+                "sha256": _sha256_file(out_dir / "crf_params.npz"),
+            },
+        },
+        "export_seconds": round(time.perf_counter() - t0, 2),
+    }
+    (out_dir / "config.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+
+    model_card = """---
+license: apache-2.0
+language:
+  - en
+  - de
+  - fr
+  - es
+  - pt
+  - ja
+  - zh
+  - ko
+tags:
+  - secret-detection
+  - dlp
+  - redaction
+  - onnx
+  - crf
+  - security
+  - token-classification
+base_model: jhu-clsp/mmBERT-small
+---
+
+# Lacuna v1.0.0 (ONNX + Char-CNN + Learned Linear-Chain CRF + Byte-Boundary Head)
+
+100% pure-neural multilingual secret detection & surgical redaction model trained across 13 rounds of iterative adversarial training, hard-example mining, multi-teacher knowledge distillation, and 4-way LwF-QAT.
+
+- **Architecture:** `jhu-clsp/mmBERT-small` (42.2M active non-embedding params) + UTF-8 byte `Char-CNN` + Learned 21-state Linear-Chain CRF + Contextual Sub-Token UTF-8 Byte-Boundary Head + multi-label sequence rubric head.
+- **Zero Regex / Zero Heuristics:** All detection, decoy rejection, and exact byte-level span boundaries are learned end-to-end.
+- **Runtime:** Runs via `onnxruntime` + `tokenizers` + `numpy` (zero PyTorch required at runtime) or the standalone 21 MB Rust CLI.
+
+## Headline Zero-Leakage Benchmarks
+
+| Benchmark | Betterleaks v2 (`all`) | Gitleaks `8.30` | TruffleHog `3.100` | **Lacuna v1.0.0** |
+| :--- | :---: | :---: | :---: | :---: |
+| Unseen Real GitHub Code (`CredData`, `n=500`) | 67.9% F1 | 57.9% F1 | 0.0% F1 | **99.4% F1** (0.4% FPR) |
+| Betterleaks v2 Adopted Edges (`n=76`) | 88.0% F1 | 23.8% F1 | 26.1% F1 | **100.0% F1** (0.0% FPR) |
+| 8-Language Agentic Prompts (`n=516`) | 58.3% F1 | 50.0% F1 | 32.1% F1 | **100.0% F1** (0.0% FPR) |
+| Blind External: `Arthur-AI` Enterprise Prompts (`n=588`) | 12.6% F1 | 12.1% F1 | 0.0% F1 | **93.1% F1** (96.3% Rec) |
+
+## Usage
+
+```bash
+uv tool install lacuna
+echo 'smtp.login(user, "hunter2") # dev' | lacuna --redact
+```
+"""
+    (out_dir / "README.md").write_text(model_card, encoding="utf-8")
+
+    print(json.dumps(meta, indent=2))
+    return meta
+
+
+if __name__ == "__main__":
+    root = Path(__file__).resolve().parents[2]
+    export_gen9_onnx_bundle(
+        ckpt_dir=root / "checkpoints" / "gen_13_single_tier_crf",
+        out_dir=root / "checkpoints" / "v1_onnx",
+        generation=13,
+    )

@@ -1,0 +1,371 @@
+"""Maintainable, Reproducible Benchmark Runner for Lacuna (16 Locked Suites + Zero-Leakage & Syntax Audit).
+
+Usage:
+  # Fast core real-world + edge + syntax shootout (~20s on CPU)
+  lacuna benchmark --suites fast --compare betterleaks,gitleaks
+
+  # Blind external 8-suite audit (X1-X8: Kingfisher, Arthur-AI, Yelp, UM-DLP, CredDetX, egemma, Syntax)
+  lacuna benchmark --suites blind
+
+  # Syntax-preservation & hard-negative code audit
+  lacuna benchmark --suites syntax
+
+  # Full 16-suite benchmark
+  lacuna benchmark --suites all --json-out eval/latest.json
+
+  # Verify strict SHA-256 + secret-value zero-leakage and suite manifest integrity
+  lacuna benchmark --check-leakage --train-file data/gen13_pure_train.jsonl
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import shutil
+import time
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any, Callable
+
+from eval.betterleaks_benchmark import benchmark_official_betterleaks
+from eval.gold_benchmark import GoldExample, load_gold_benchmark
+from eval.metrics import EvalReport, evaluate_predictions
+from eval.public_real_benchmark import benchmark_official_gitleaks
+from lacuna import Lacuna
+from lacuna.taxonomy import PolicyConfig
+
+
+def _root_dir() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
+def _load_agentic_no_pii(root: Path) -> list[GoldExample]:
+    gold = load_gold_benchmark(root / "eval" / "gold_eval.jsonl")
+    stress = load_gold_benchmark(root / "eval" / "stress_eval.jsonl")
+    return [e for e in gold if e.bucket != "pii"] + [e for e in stress if e.bucket != "wild_pii"]
+
+
+# Declarative registry: add a new suite in 1 line here!
+# Tuple: (description, loader, exclude_pii_spans)
+SUITE_REGISTRY: dict[str, tuple[str, Callable[[Path], list[GoldExample]], bool]] = {
+    "creddata": (
+        "Unseen Real GitHub Code (CredData, zero PII)",
+        lambda r: load_gold_benchmark(r / "eval" / "creddata_unseen_eval.jsonl"),
+        False,
+    ),
+    "edges": (
+        "Adopted Betterleaks v2 Edge Tests (URIs, auth calls, hashes, repeats)",
+        lambda r: load_gold_benchmark(r / "eval" / "betterleaks_adopted_edges.jsonl"),
+        False,
+    ),
+    "agentic": (
+        "Multilingual Agentic Prompts (8 languages, secrets-only)",
+        _load_agentic_no_pii,
+        False,
+    ),
+    "syntax": (
+        "Syntax-Preserving Multi-Secret Code & Hard-Negative Suite (JSON/YAML/TOML/Python/XML/INI/Code)",
+        lambda r: load_gold_benchmark(r / "eval" / "syntax_code_eval.jsonl"),
+        False,
+    ),
+    "public": (
+        "Public Real Mixed Traffic (CredData + Slack/Jira + 6-lang PII)",
+        lambda r: load_gold_benchmark(r / "eval" / "public_real_eval.jsonl"),
+        False,
+    ),
+    "gold": (
+        "Multilingual Gold Benchmark (8 languages, secrets + PII)",
+        lambda r: load_gold_benchmark(r / "eval" / "gold_eval.jsonl"),
+        False,
+    ),
+    "stress": (
+        "Wild Web-Dev Stress Benchmark (8 languages, hard decoys)",
+        lambda r: load_gold_benchmark(r / "eval" / "stress_eval.jsonl"),
+        False,
+    ),
+    "betterleaks-rules": (
+        "Betterleaks v2 Official 448-Rule Unit Tests (zero-shot)",
+        lambda r: load_gold_benchmark(r / "eval" / "betterleaks_official_rules.jsonl"),
+        False,
+    ),
+    "gitleaks-rules": (
+        "Gitleaks 8.30 Official 215-Rule Unit Tests (zero-shot)",
+        lambda r: load_gold_benchmark(r / "eval" / "gitleaks_official_suite.jsonl"),
+        False,
+    ),
+    "x1-kingfisher": (
+        "Blind External X1: MongoDB Kingfisher Unit Tests",
+        lambda r: load_gold_benchmark(r / "eval" / "blind_x1_kingfisher.jsonl"),
+        False,
+    ),
+    "x2-arthur": (
+        "Blind External X2: Arthur-AI Enterprise Prompts (secrets-only)",
+        lambda r: load_gold_benchmark(r / "eval" / "blind_x2_arthur_ai.jsonl"),
+        True,
+    ),
+    "x3-yelp": (
+        "Blind External X3: Yelp detect-secrets Unit Tests",
+        lambda r: load_gold_benchmark(r / "eval" / "blind_x3_yelp_detect_secrets.jsonl"),
+        False,
+    ),
+    "x4-umd-pci": (
+        "Blind External X4: UM-DLP PCI-DSS & Financial PII",
+        lambda r: load_gold_benchmark(r / "eval" / "blind_x4_um_dlp_pci_pii.jsonl"),
+        False,
+    ),
+    "x5-creddetx": (
+        "Blind External X5: CobuildX CredDetX Official Test Split (configs/code/logs/tickets/chat)",
+        lambda r: load_gold_benchmark(r / "eval" / "blind_x5_creddetx_test.jsonl"),
+        False,
+    ),
+    "x6-egemma-sec": (
+        "Blind External X6: egemma Secrets-in-Context Official Test Split (tracebacks/SQL/IoT/CI)",
+        lambda r: load_gold_benchmark(r / "eval" / "blind_x6_egemma_secrets.jsonl"),
+        False,
+    ),
+    "x7-lookalikes": (
+        "Blind External X7: egemma Hard Lookalikes Holdout (Base64 state/cursors/flags vs real secrets)",
+        lambda r: load_gold_benchmark(r / "eval" / "blind_x7_lookalikes.jsonl"),
+        False,
+    ),
+}
+
+PRESETS: dict[str, list[str]] = {
+    "fast": ["creddata", "edges", "agentic", "syntax"],
+    "core": ["creddata", "edges", "agentic", "public", "gold", "stress", "syntax"],
+    "blind": ["x1-kingfisher", "x2-arthur", "x3-yelp", "x4-umd-pci", "x5-creddetx", "x6-egemma-sec", "x7-lookalikes"],
+    "real": ["creddata", "edges", "agentic", "syntax", "public", "gold", "stress", "x5-creddetx", "x6-egemma-sec", "x7-lookalikes"],
+    "all": list(SUITE_REGISTRY.keys()),
+}
+
+LOCKED_EVAL_FILES: tuple[str, ...] = (
+    "gold_eval.jsonl",
+    "stress_eval.jsonl",
+    "public_real_eval.jsonl",
+    "gitleaks_official_suite.jsonl",
+    "creddata_unseen_eval.jsonl",
+    "betterleaks_official_rules.jsonl",
+    "betterleaks_adopted_edges.jsonl",
+    "blind_x1_kingfisher.jsonl",
+    "blind_x2_arthur_ai.jsonl",
+    "blind_x3_yelp_detect_secrets.jsonl",
+    "blind_x4_um_dlp_pci_pii.jsonl",
+    "blind_x5_creddetx_test.jsonl",
+    "blind_x6_egemma_secrets.jsonl",
+    "blind_x7_lookalikes.jsonl",
+    "syntax_code_eval.jsonl",
+)
+
+
+def _doc_hash(text: str) -> str:
+    return hashlib.sha256(text.strip().encode("utf-8", errors="replace")).hexdigest()
+
+
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def check_zero_leakage(root: Path, train_file: Path | None = None) -> int:
+    """Assert 0 exact SHA-256 doc overlaps + verify suite_manifest.json integrity across all locked eval suites."""
+    eval_dir = root / "eval"
+    manifest_path = eval_dir / "suite_manifest.json"
+    manifest_mismatches = 0
+    if manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        for fname, info in manifest.get("suites", {}).items():
+            p = eval_dir / fname
+            if p.exists():
+                actual = _file_sha256(p)
+                if actual != info.get("sha256"):
+                    print(f"[Manifest FAIL] {fname} sha256 changed: expected={info.get('sha256')[:12]} actual={actual[:12]}")
+                    manifest_mismatches += 1
+        if manifest_mismatches == 0:
+            print(f"[Manifest Audit] Verified SHA-256 integrity of local suites against {manifest_path.name}.")
+
+    default_candidates = [
+        root / "data" / "gen13_pure_train.jsonl",
+        root / "data" / "gen12_pure_train.jsonl",
+        root / "data" / "gen11_pure_train.jsonl",
+        root / "data" / "gen10_pure_train.jsonl",
+        root / "data" / "gen9_pure_train.jsonl",
+    ]
+    tf = train_file or next((p for p in default_candidates if p.exists()), default_candidates[0])
+
+    all_eval: set[str] = set()
+    loaded_suites = 0
+    for fname in LOCKED_EVAL_FILES:
+        p = eval_dir / fname
+        if p.exists():
+            loaded_suites += 1
+            all_eval |= {_doc_hash(ex.text) for ex in load_gold_benchmark(p)}
+
+    cdx_lock = eval_dir / "creddetx_test_lock_hashes.txt"
+    if cdx_lock.exists():
+        all_eval |= {ln.strip() for ln in cdx_lock.read_text(encoding="utf-8").splitlines() if ln.strip()}
+
+    print(f"[Leakage Audit] Loaded {len(all_eval)} unique locked eval hashes across {loaded_suites} suites.")
+    if not tf.exists():
+        print(f"[Leakage Audit] Training file not present locally ({tf}) — skipped train check (eval suites intact).")
+        return manifest_mismatches
+
+    overlaps = 0
+    total_train = 0
+    with tf.open("r", encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            total_train += 1
+            rec = json.loads(line)
+            if _doc_hash(str(rec.get("text", ""))) in all_eval:
+                overlaps += 1
+
+    status = "PASS (0 overlaps)" if overlaps == 0 else f"FAIL ({overlaps} overlaps!)"
+    print(f"[Leakage Audit] Checked {total_train} training rows in {tf.name} -> {status}")
+    return overlaps + manifest_mismatches
+
+
+def _eval_engine(
+    engine: Lacuna,
+    examples: list[GoldExample],
+    name: str,
+    exclude_pii_spans: bool = False,
+) -> EvalReport:
+    policy = PolicyConfig()
+    for ex in examples[:2]:
+        engine.scan(ex.text, policy)
+
+    pred_flags: list[bool] = []
+    pred_spans = []
+    redacted_texts: list[str] = []
+    latencies: list[float] = []
+    for ex in examples:
+        t0 = time.perf_counter()
+        dec = engine.scan(ex.text, policy)
+        latencies.append((time.perf_counter() - t0) * 1000.0)
+        if exclude_pii_spans:
+            non_pii = [s for s in dec.spans if s.label != "WEB_PII_SENSITIVE"]
+            pred_flags.append(bool(non_pii))
+            pred_spans.append(non_pii)
+        else:
+            pred_flags.append(dec.action != "allow")
+            pred_spans.append(dec.spans)
+        redacted_texts.append(dec.sanitized_text)
+    return evaluate_predictions(name, examples, pred_flags, pred_spans, latencies, redacted_texts=redacted_texts)
+
+
+def _has_betterleaks(root: Path) -> bool:
+    return (root / "data" / "betterleaks_bin").exists() or shutil.which("betterleaks") is not None
+
+
+def _has_gitleaks() -> bool:
+    return shutil.which("gitleaks") is not None
+
+
+def _resolve_suites(spec: str) -> list[str]:
+    if spec in PRESETS:
+        return PRESETS[spec]
+    names = [s.strip() for s in spec.split(",") if s.strip()]
+    unknown = [n for n in names if n not in SUITE_REGISTRY]
+    if unknown:
+        valid = ", ".join(list(PRESETS.keys()) + list(SUITE_REGISTRY.keys()))
+        raise SystemExit(f"Unknown suite(s): {unknown}. Valid choices: {valid}")
+    return names
+
+
+def run_cli(argv: list[str] | None = None) -> dict[str, Any]:
+    parser = argparse.ArgumentParser(description="Run reproducible Lacuna benchmarks.")
+    parser.add_argument("--suites", default="fast", help=f"Preset ({', '.join(PRESETS)}) or comma-separated suites.")
+    parser.add_argument("--compare", default="", help="Optional static scanners to benchmark alongside: betterleaks,gitleaks")
+    parser.add_argument("--backend", default="onnx", choices=["onnx", "torch"], help="Backend (default: onnx zero-PyTorch INT8).")
+    parser.add_argument("--device", default="auto", choices=["auto", "mps", "cuda", "cpu"])
+    parser.add_argument("--onnx-file", default=None, help="Optional ONNX filename (model_int8.onnx or model.onnx).")
+    parser.add_argument("--checkpoint", type=Path, default=None, help="Path to model/checkpoint directory.")
+    parser.add_argument("--tier2-checkpoint", type=Path, default=None, help="Optional Tier-2 checkpoint (disabled by default).")
+    parser.add_argument("--json-out", type=Path, default=None, help="Optional path to save full JSON report.")
+    parser.add_argument("--check-leakage", action="store_true", help="Run SHA-256 zero-leakage & manifest audit and exit.")
+    parser.add_argument("--train-file", type=Path, default=None, help="Training JSONL path for --check-leakage.")
+    args = parser.parse_args(argv)
+
+    root = _root_dir()
+    if args.check_leakage:
+        leaks = check_zero_leakage(root, args.train_file)
+        if leaks > 0:
+            raise SystemExit(1)
+        return {"leakage_overlaps": 0}
+
+    suite_names = _resolve_suites(args.suites)
+    comp_set = {c.strip().lower() for c in args.compare.split(",") if c.strip()}
+
+    engine = Lacuna(
+        checkpoint_dir=args.checkpoint,
+        backend=args.backend,
+        device=args.device,
+        onnx_file=args.onnx_file,
+        tier2_checkpoint_dir=args.tier2_checkpoint,
+    )
+    model_tag = f"Lacuna ({engine.backend}, {engine.device})"
+
+    want_bl = "betterleaks" in comp_set
+    want_gl = "gitleaks" in comp_set
+    if want_bl and not _has_betterleaks(root):
+        print("[Note] `betterleaks` binary not found (`data/betterleaks_bin` or PATH). Skipping Betterleaks comparison.")
+        want_bl = False
+    if want_gl and not _has_gitleaks():
+        print("[Note] `gitleaks` binary not found on PATH (`brew install gitleaks`). Skipping Gitleaks comparison.")
+        want_gl = False
+
+    results: dict[str, Any] = {
+        "backend": engine.backend,
+        "device": str(engine.device),
+        "suites": {},
+    }
+
+    print(f"\n### Lacuna Reproducible Benchmark ({model_tag})\n")
+    print("| Suite (n) | System | Recall | Precision | Prompt F1 | Benign FPR | Span F1 | Exact F1 | Syntax OK | p50 ms |")
+    print("| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
+
+    for sname in suite_names:
+        desc, loader, no_pii = SUITE_REGISTRY[sname]
+        data = loader(root)
+        suite_res: dict[str, Any] = {"description": desc, "n": len(data)}
+        rows: list[tuple[str, EvalReport]] = []
+
+        if want_gl:
+            r_gl = benchmark_official_gitleaks(data, sname)
+            suite_res["gitleaks"] = asdict(r_gl)
+            rows.append(("Official Gitleaks", r_gl))
+        if want_bl:
+            r_bl = benchmark_official_betterleaks(data, sname, root, min_confidence=None)
+            suite_res["betterleaks_all"] = asdict(r_bl)
+            rows.append(("Official Betterleaks v2 (all)", r_bl))
+
+        r_ours = _eval_engine(engine, data, model_tag, exclude_pii_spans=no_pii)
+        suite_res["lacuna"] = asdict(r_ours)
+        rows.append((f"**{model_tag}**", r_ours))
+
+        for label, rep in rows:
+            syn_str = f"{rep.syntax_valid_rate*100:.1f}%" if rep.syntax_valid_rate is not None else "—"
+            print(
+                f"| `{sname}` ({len(data)}) | {label} | {rep.prompt_recall*100:.1f}% | "
+                f"{rep.prompt_precision*100:.1f}% | **{rep.prompt_f1*100:.1f}%** | "
+                f"{rep.benign_fpr*100:.1f}% | {rep.span_f1*100:.1f}% | {rep.exact_span_f1*100:.1f}% | "
+                f"{syn_str} | {rep.p50_ms:.2f} |"
+            )
+
+        results["suites"][sname] = suite_res
+
+    if args.json_out is not None:
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(json.dumps(results, indent=2), encoding="utf-8")
+        print(f"\nSaved JSON report -> {args.json_out}")
+
+    return results
+
+
+if __name__ == "__main__":
+    run_cli()

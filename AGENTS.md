@@ -1,0 +1,120 @@
+# AGENTS.md — Engineering & Release Rules for Lacuna
+
+This file defines non-negotiable architectural invariants, ML training discipline, and release/versioning rules for AI agents and contributors working in this repository.
+
+---
+
+## 1. Core Architectural Invariants
+
+1. **100% Pure Neural Runtime (Zero Regex, Zero Heuristics, Zero Allowlists):**
+   - Never add regex patterns, prefix lists, entropy rules, hardcoded allowlists, or post-hoc emission-logit hacks (`emissions[:, 0] -= ...`) to `src/lacuna/` or `rust-cli/src/main.rs`.
+   - Every detection, decoy suppression, and exact byte-level span boundary must come purely from learned neural weights (`mmBERT-small` + UTF-8 byte `Char-CNN` + Learned 21-state Linear-Chain CRF + Contextual Sub-Token UTF-8 Byte-Boundary Head `char_logits`).
+2. **Ultra-Slim Zero-PyTorch Runtime:**
+   - Core Python dependencies in `pyproject.toml` are strictly `onnxruntime`, `tokenizers>=0.21.0,<1.0.0` (`tokenizers==1.0.0` breaks `.no_truncation()`/`.encode()`), `numpy`, and `huggingface-hub`.
+   - Keep `torch`, `transformers`, `datasets`, `onnx`, and `mlx` strictly under `[project.optional-dependencies]` (`torch` / `train`), and keep training imports lazy so `lacuna` CLI and `lacuna benchmark --check-leakage` work with zero PyTorch installed.
+3. **Python & Native Rust CLI Parity:**
+   - Any behavioral change to scanning, sliding-window chunking, redaction placeholders, exit codes, or CLI flags in `src/lacuna/` must be mirrored in `rust-cli/src/main.rs` and verified by `tests/test_end_to_end.py::test_rust_cli_exact_parity_if_built`.
+   - Keep `allow_hyphen_values = true` on `-t`/`--text` in `rust-cli/src/main.rs` so inline inputs starting with dashes (e.g. `-----BEGIN OPENSSH PRIVATE KEY-----`) are never misparsed as flags.
+4. **Zero Raw Secret Logging:**
+   - Block alerts and `--json` audit findings must only ever emit the 16-char SHA-256 prefix (`secret_sha256_prefix`), never raw secret text.
+
+---
+
+## 2. ML Training, Zero-Leakage & Retain/Drop Discipline
+
+1. **Strict Zero-Leakage Across All Locked Eval Suites:**
+   - Every training corpus must hash-filter and hard-assert `0` SHA-256 overlap against ALL `eval/*.jsonl` files (including raw dumps).
+   - Verify before promotion with:
+     ```bash
+     lacuna benchmark --check-leakage --train-file data/<train_file>.jsonl
+     ```
+2. **Prevent Catastrophic Forgetting with LwF-QAT:**
+   - When polishing an existing promoted generation on newly discovered edge cases, **do not** run un-anchored multi-epoch fine-tuning without teacher distillation (it erases placeholder calibration on blind suites like `X4_um_dlp_pci` and `X2_arthur_sec`).
+   - Instead, use **Learning-without-Forgetting (LwF) Fake-INT8 QAT** (see `src/training/run_gen13_polish.py` / `src/training/run_gen12_robust.py`): run the previous promoted INT8 ONNX model as a frozen teacher providing token-level emission KL + 4-dim rubric KL + per-byte `char_logits` KL + gentle CRF transition anchoring on all replay rows, while training newly mined contrastives on pure ground truth.
+3. **Empirical 16-Suite & Syntax-Preservation Retain/Drop Gate:**
+   - Never promote a new model generation without an A/B comparison across all 16 locked suites (`Core-4`, `Blind-7`, `X8 Syntax Code`, `All-16`, `Exact Span F1`, real-parser `Syntax OK`, FPR, latency) showing it advances overall quality without unacceptable FPR regressions.
+   - Always run `make test` (all 56 tests: unit, real-parser syntax preservation across JSON/YAML/TOML/Python/XML/INI/JS/SQL/HCL, 26+ hard-negative zero-FP checks, metamorphic invariance, 20 KB chunk-seam straddling, Unicode UTF-8 alignment, and Python == Rust CLI parity).
+   - Keep `eval/suite_manifest.json` SHA-256 checksums intact (`lacuna benchmark --check-leakage` verifies both manifest integrity and 0 training-eval overlap).
+
+---
+
+## 3. Immutable Model & CLI Release Versioning Protocol
+
+> **Critical Rule:** Never overwrite an existing `model-v<N>` GitHub Release asset in place to roll out a new model.
+>
+> **Why:** Lacuna is 100% offline at runtime, and `install.sh` skips downloading weights if `${MODEL_DIR}/model_int8.onnx` already exists on disk. If you overwrite `model-v<N>` without bumping the model directory and CLI version, **existing users who re-run `install.sh` silently stay on the old cached weights**, and older CLI releases (`v1.0.0`, etc.) lose reproducibility.
+
+Whenever a new model version **`v<N>_onnx`** is promoted, follow this exact checklist:
+
+### Step 1 — Publish an Immutable Model Release (`model-v<N>`)
+Create a **new** GitHub Release tagged `model-v<N>` with **`--latest=false`** (so `/releases/latest` always resolves to semver CLI releases `vX.Y.Z`, never a model tag):
+
+```bash
+TMP_PKG="$(mktemp -d /tmp/lacuna-pkg.XXXXXX)"
+tar -czf "$TMP_PKG/lacuna-model-v<N>.tar.gz" -C checkpoints/v<N>_onnx \
+  model_int8.onnx crf_params.npz crf_params.json tokenizer.json tokenizer_config.json config.json README.md
+(cd "$TMP_PKG" && shasum -a 256 lacuna-model-v<N>.tar.gz > checksums.txt)
+
+gh release create model-v<N> \
+  "$TMP_PKG/lacuna-model-v<N>.tar.gz" "$TMP_PKG/checksums.txt" \
+  -R StarpTech/lacuna --latest=false \
+  --title "Lacuna v<N> Model Weights (QAT INT8 ONNX)" \
+  --notes "Immutable v<N> QAT INT8 ONNX model bundle for Lacuna vX.Y.Z+."
+rm -rf "$TMP_PKG"
+```
+
+### Step 2 — Bump Both the Model Version & Semver CLI Version (`vX.Y.Z`)
+Update every version and default model path in one atomic commit so existing users who re-run `install.sh` automatically receive **both** the new binary and the new `~/.cache/lacuna/v<N>_onnx` model directory:
+
+- **CLI / Package Version (`X.Y.Z`):**
+  - `pyproject.toml` (`version = "X.Y.Z"`)
+  - `src/lacuna/__init__.py` (`__version__ = "X.Y.Z"`)
+  - `rust-cli/Cargo.toml` (`version = "X.Y.Z"`; `rust-cli/src/main.rs` uses `#[command(version)]` to read `CARGO_PKG_VERSION` automatically)
+  - `rust-cli/Cargo.lock` (refreshed by `make build-rust`)
+  - `Formula/lacuna.rb` (`url` version)
+- **Model Bundle (`model-v<N>` / `v<N>_onnx` / `lacuna-model-v<N>.tar.gz`):**
+  - `install.sh` (`MODEL_TAG`, `MODEL_DIR`, `MODEL_ARCHIVE`, help text)
+  - `src/lacuna/onnx_crf_engine.py` (`DEFAULT_MODEL_RELEASE_TAG`, `DEFAULT_MODEL_ARCHIVE`, `default_cache_dir()`, prepend `v<N>_onnx` in `default_onnx_bundle_dir()`)
+  - `rust-cli/src/main.rs` (prepend `v<N>_onnx` ahead of older fallback dirs in `resolve_model_dir()`)
+  - `src/lacuna/cli.py` & `src/lacuna/export_crf_onnx.py`
+  - `.github/workflows/ci.yml` & `.github/workflows/release.yml` (`lacuna-model-v<N>.tar.gz` & release body text)
+  - `Dockerfile` & `.dockerignore`
+- **Website, Benchmarks, Docs & Specs (never leave stale version numbers):**
+  - `website/index.html` (false-alarm callout, CredData / Arthur-AI / Agentic chart bars, total suite count, redaction copy)
+  - `README.md` (verified benchmark table, suite count, concise layout without em-dashes)
+  - `BENCHMARKS.md` (all 16 suites, retain/drop ablation row for the new version, reproduction commands)
+  - `docs/ARCHITECTURE.md` (model architecture details, iterative training evolution table, repository structure)
+  - `docs/USAGE.md`, `CONTRIBUTING.md`, `SECURITY.md`, `PUBLISHING.md` (version tags, `v<N>_onnx` paths, test/suite counts)
+
+### Step 3 — Verify Locally Before Tagging
+```bash
+sh -n install.sh
+make build-rust
+make test
+lacuna benchmark --check-leakage --train-file data/gen<N>_pure_train.jsonl
+make benchmark-fast
+```
+Confirm `rust-cli/target/release/lacuna --version` outputs `lacuna X.Y.Z`.
+
+### Step 4 — Push `main`, Tag `vX.Y.Z`, and Verify Live Install
+```bash
+git push origin main
+git tag vX.Y.Z && git push origin vX.Y.Z
+```
+1. Watch `.github/workflows/release.yml` complete green across all 3 platforms (`aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`) and confirm `vX.Y.Z` is marked **Latest** on GitHub Releases.
+2. Live-test the real installer end-to-end into a temporary directory (and clean up afterwards):
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/StarpTech/lacuna/main/install.sh | \
+     sh -s -- --install-dir /tmp/lacuna-verify-bin --model-dir /tmp/lacuna-verify-model
+   /tmp/lacuna-verify-bin/lacuna --version
+   LACUNA_MODEL_DIR=/tmp/lacuna-verify-model /tmp/lacuna-verify-bin/lacuna --redact -t 'smtp.login(user, "hunter2")'
+   rm -rf /tmp/lacuna-verify-bin /tmp/lacuna-verify-model
+   ```
+
+---
+
+## 4. Repository Hygiene & GitHub Push Protection
+
+- Never commit files in `checkpoints/`, `data/`, or `eval/*.jsonl` (gitignored; large binaries and upstream test fixtures).
+- Avoid putting provider-regex-matching literals (e.g., `sk_live_...`, real AWS keys) in tracked code, docs, or tests so GitHub Secret Scanning Push Protection stays clean.
+- Keep `AGENTS.md` updated whenever release steps, build targets, or core invariants change.

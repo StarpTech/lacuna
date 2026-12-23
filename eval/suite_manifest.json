@@ -1,0 +1,65 @@
+{
+  "schema_version": 2,
+  "suites": {
+    "betterleaks_adopted_edges.jsonl": {
+      "rows": 76,
+      "sha256": "1ff7adc1f39c6e75b53f1e811a9741d58e2df28e329e1a9620232172aaf8121b"
+    },
+    "betterleaks_official_rules.jsonl": {
+      "rows": 944,
+      "sha256": "40b90765ded3178319576b5f41ba7d878f5fac1c629231bb15ab38de540af6c4"
+    },
+    "blind_x1_kingfisher.jsonl": {
+      "rows": 616,
+      "sha256": "1eb4f584904d5449ab506ca4764c6316f7e95a0ae89c6af9eb5146c1992cdae6"
+    },
+    "blind_x2_arthur_ai.jsonl": {
+      "rows": 588,
+      "sha256": "40a1a01a2c64e834ab06ac93f578f04cbf0123905168a7f43ed94c842f055dde"
+    },
+    "blind_x3_yelp_detect_secrets.jsonl": {
+      "rows": 140,
+      "sha256": "cc6bf27050f25d452684c6ce4c31af7f102eb01d4962dc554adf6f535123cb57"
+    },
+    "blind_x4_um_dlp_pci_pii.jsonl": {
+      "rows": 448,
+      "sha256": "fb1e1a087c67b0064f01e9ffe5dc0ae7f0e294c0124e63b644426ac09ad8ba9b"
+    },
+    "blind_x5_creddetx_test.jsonl": {
+      "rows": 600,
+      "sha256": "e8c0a0245231afbdba23a61cdde1d8acd11bb810b5586f19290d21192344b339"
+    },
+    "blind_x6_egemma_secrets.jsonl": {
+      "rows": 219,
+      "sha256": "1770d5622ddea1c7c8342088cb59780ed43beda2f2a4e8ef87a2c1680d4c012e"
+    },
+    "blind_x7_lookalikes.jsonl": {
+      "rows": 464,
+      "sha256": "da2cacc2ccad7d491968a554c9a87b399cbc8f5de2310c50c2eb0c2fbcc47fa7"
+    },
+    "creddata_unseen_eval.jsonl": {
+      "rows": 500,
+      "sha256": "75d17308b3d59732e4b122e4c1b3c281cb881f0a5b10ad9ce5fac29081ada954"
+    },
+    "gitleaks_official_suite.jsonl": {
+      "rows": 754,
+      "sha256": "5d0a877ee9b97f7e38656b55a3d3b15163c9246fbbb3a4793d823fbb023c2fd3"
+    },
+    "gold_eval.jsonl": {
+      "rows": 320,
+      "sha256": "2a53083b1f0836316a2c604d2be7cde1708b586f4227d626a7e0502d5049acac"
+    },
+    "public_real_eval.jsonl": {
+      "rows": 400,
+      "sha256": "764b87868b752984b8476203f4601b9becbd1f1ad738cbd14cfe40b5a042cf7d"
+    },
+    "stress_eval.jsonl": {
+      "rows": 240,
+      "sha256": "2005fd7043ae8f301b537a48ca19fde5b316ea7bb8be70bb0d21b989b52aece1"
+    },
+    "syntax_code_eval.jsonl": {
+      "rows": 240,
+      "sha256": "07f3a91fead188985c7f71b8415e7620c4cfd7f932ce35bd9cd1bc7eb796558c"
+    }
+  }
+}

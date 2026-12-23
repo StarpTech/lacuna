@@ -1,0 +1,31 @@
+# Security Policy
+
+## Security Guarantees by Design
+
+Lacuna is built to guard sensitive developer prompts, code snippets, logs, and AI agent pipelines with the smallest possible attack surface:
+
+1. **Zero Open Ports & Zero-Egress Inference:** Lacuna is strictly a local CLI and in-process Python library—there is no HTTP server, no listening socket, and zero outbound network traffic once weights are cached locally.
+2. **Fail-Fast Default (Safe by Default):** Running `lacuna` without `--redact` immediately halts with exit code **`1`** on the first detected secret and writes **nothing** to `stdout`, preventing shell pipes or CI steps from forwarding sensitive content.
+3. **Zero Raw-Secret Logging:** Alerts on `stderr` and `--json` audit records produced by [cli.py](src/lacuna/cli.py) and [redactor.py](src/lacuna/redactor.py) **never** include raw secret text—only a truncated 16-character SHA-256 hex prefix (`secret_sha256_prefix`), span offsets, label, and confidence score.
+4. **Ephemeral In-Memory Vault:** When using Python's `RedactionVault` for reversible redaction (`<REDACTED_LABEL_N>`), mappings live strictly in process memory for the lifetime of the `LacunaDecision` object and are never written to disk.
+5. **Hardened Container Defaults:** The provided [Dockerfile](Dockerfile) runs as a non-root `lacuna` user with zero exposed ports and minimal CPU-only dependencies.
+
+---
+
+## Threat Model & Known Non-Goals
+
+* **Probabilistic ML detection:** While Pure-Neural `v1.0.0` achieves `99.2%–100%` recall and `0.0%–0.8%` FPR across our core benchmarks (`0.31%` Core-4 FPR) and `93.1%–99.4%` F1 on blind third-party prompts and lookalikes, no ML model is 100% infallible against adversarial steganography or custom encryption. Use Lacuna as a high-precision preventive layer alongside least-privilege IAM, short-lived tokens, and secret managers.
+* **No live provider validation/revocation:** By design, Lacuna never transmits detected secrets to external vendor APIs. If a real secret is detected, rotate and revoke it immediately.
+
+---
+
+## Reporting a Vulnerability
+
+Please **do not** open a public GitHub issue for security vulnerabilities (including bypasses that leak secrets in production or raw-secret disclosure bugs).
+
+Instead, report vulnerabilities privately via **GitHub Security Advisories** ("Report a vulnerability" in the repository's **Security** tab) and include:
+* A minimal synthetic reproduction (never submit real production credentials),
+* Affected version / model bundle (`v1.0.0` / `model-v1`, etc.),
+* Expected vs. observed behavior.
+
+We aim to acknowledge security reports within **48 hours** and publish fixes with regression tests promptly.

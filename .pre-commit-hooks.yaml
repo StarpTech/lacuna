@@ -1,0 +1,7 @@
+- id: lacuna
+  name: Lacuna (Pure-Neural Secret Blocker)
+  description: Fail-fast pure-neural secret scanner that blocks commits containing leaked secrets (zero regex, zero heuristics).
+  entry: lacuna --quiet
+  language: python
+  types: [text]
+  require_serial: true

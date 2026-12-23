@@ -1,0 +1,51 @@
+export PATH := $(HOME)/.local/bin:/opt/homebrew/bin:$(PATH)
+.PHONY: install install-train export-onnx build-rust build-dist test test-syntax benchmark-fast benchmark-syntax benchmark-blind benchmark check-leakage docker-build
+
+PYTHON := .venv/bin/python
+LACUNA := .venv/bin/lacuna
+
+# Ultra-slim zero-PyTorch install (~35 MB dependencies: onnxruntime + tokenizers + numpy)
+install:
+	uv venv --python 3.12
+	uv pip install --python $(PYTHON) -e ".[dev]"
+
+# Full Mac Apple Silicon install including PyTorch, MLX red-teaming & iterative training dependencies
+install-train:
+	uv sync --extra train --extra dev
+
+# Export promoted PyTorch checkpoint to ~136 MB INT8 ONNX + CRF + Byte-Boundary bundle
+export-onnx:
+	PYTHONPATH=src $(PYTHON) -u src/lacuna/export_crf_onnx.py
+
+# Build standalone ~21 MB native Rust CLI binary (rust-cli/target/release/lacuna)
+build-rust:
+	cd rust-cli && cargo build --release
+
+# Build PyPI wheel + sdist locally into dist/ (does not publish)
+build-dist:
+	rm -rf dist/
+	uv build
+
+test:
+	PYTHONPATH=src:. .venv/bin/pytest -v tests/
+
+test-syntax:
+	PYTHONPATH=src:. .venv/bin/pytest -v tests/test_syntax_preservation.py tests/test_adversarial_and_fp_hardening.py
+
+benchmark-fast:
+	$(LACUNA) benchmark --suites fast --compare betterleaks,gitleaks
+
+benchmark-syntax:
+	$(LACUNA) benchmark --suites syntax --compare betterleaks,gitleaks
+
+benchmark-blind:
+	$(LACUNA) benchmark --suites blind
+
+benchmark:
+	$(LACUNA) benchmark --suites all --compare betterleaks,gitleaks --json-out eval/latest_benchmark.json
+
+check-leakage:
+	$(LACUNA) benchmark --check-leakage
+
+docker-build:
+	docker build -t lacuna:latest .

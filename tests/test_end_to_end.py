@@ -1,0 +1,255 @@
+"""End-to-end tests for 100% Pure-Neural Single-Tier Gen 9 CLI (fail-fast block & pipeable --redact) + Adopted Betterleaks v2 Edge Tests."""
+
+from __future__ import annotations
+
+import base64
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+from lacuna import Lacuna, cli
+
+
+def _shield() -> Lacuna:
+    s = Lacuna()
+    _ = s.redact("Hello world")  # Warmup MPS/CPU kernels
+    return s
+
+
+def test_cli_default_fail_fast_block_and_pipeable_redact(tmp_path, capsys):
+    # 1. Default mode (no --redact): secret -> exits 1 immediately, NOTHING to stdout, SHA-256 alert on stderr (never raw secret!)
+    secret_prompt = "Das Produktions-Passwort für Redis ist nordic-falcon-842! — bitte bau das ins Skript ein."
+    rc = cli.main(["--text", secret_prompt])
+    out = capsys.readouterr()
+    assert rc == 1
+    assert out.out == ""
+    assert "BLOCKED" in out.err
+    assert "nordic-falcon-842!" not in out.err
+
+    # 2. Default mode on clean input -> exits 0 and passes through untouched
+    clean_code = 'const stripe = loadStripe("pk_live_51Nx92kL8mQpR3vT7wY2zA4cB6eF8hJ0kL2mN4pQ6r");'
+    rc_ok = cli.main(["--text", clean_code])
+    out_ok = capsys.readouterr()
+    assert rc_ok == 0
+    assert out_ok.out == clean_code
+
+    # 3. Fail-fast across multiple files: stops immediately on file 1 (secret) without reading/printing file 2
+    f1 = tmp_path / "leak.env"
+    f2 = tmp_path / "clean.txt"
+    f1.write_text("DATABASE_URL=postgres://admin:Sup3rS3cret!9@db.prod.io:5432/app\n", encoding="utf-8")
+    f2.write_text("Completely clean second file\n", encoding="utf-8")
+    rc_ff = cli.main([str(f1), str(f2)])
+    out_ff = capsys.readouterr()
+    assert rc_ff == 1
+    assert out_ff.out == ""
+    assert str(f1) in out_ff.err
+    assert "Sup3rS3cret!9" not in out_ff.err
+
+    # 4. Redaction mode (--redact / -r): exits 0 and prints surgically redacted text to stdout
+    rc_red = cli.main(["--redact", "--text", secret_prompt])
+    out_red = capsys.readouterr()
+    assert rc_red == 0
+    assert "nordic-falcon-842!" not in out_red.out
+    assert "<REDACTED_" in out_red.out
+
+    # 5. Structured JSON mode (--redact --json): zero raw secret leakage in findings
+    raw_key = "postgresql://billing_rw:Sup3rS3cret!9@db.prod.internal:5432/app"
+    b64 = base64.b64encode(raw_key.encode()).decode()
+    rc_json = cli.main(["-r", "--json", "-t", f"kind: Secret\ndata:\n  database_url: {b64}\n"])
+    out_json = capsys.readouterr()
+    assert rc_json == 0
+    payload = json.loads(out_json.out)
+    assert payload["action"] == "redact"
+    assert b64 not in payload["sanitized_text"]
+    for finding in payload["findings"]:
+        assert b64 not in str(finding)
+        assert len(finding["secret_sha256_prefix"]) == 16
+
+
+def test_cli_real_stdin_pipe_subprocess():
+    root = Path(__file__).resolve().parents[1]
+    bin_path = root / ".venv" / "bin" / "lacuna"
+    cmd_base = [str(bin_path)] if bin_path.exists() else [sys.executable, "-m", "lacuna.cli"]
+
+    # Pipe secret into default check mode -> exit code 1, empty stdout
+    p_blk = subprocess.run(cmd_base, input='smtp.login(user, "hunter2")\n', text=True, capture_output=True)
+    assert p_blk.returncode == 1
+    assert p_blk.stdout == ""
+    assert "BLOCKED" in p_blk.stderr
+    assert "hunter2" not in p_blk.stderr
+
+    # Pipe secret into --redact mode -> exit code 0, surgically redacted stdout
+    p_red = subprocess.run(cmd_base + ["--redact"], input='smtp.login(user, "hunter2") # dev\n', text=True, capture_output=True)
+    assert p_red.returncode == 0
+    assert "hunter2" not in p_red.stdout
+    assert "<REDACTED_" in p_red.stdout
+    assert "# dev" in p_red.stdout
+
+
+def test_python_sdk_reversible_vault_and_adopted_betterleaks_v2_edges():
+    """Verify Single-Tier Gen 9 Python SDK + adopted Betterleaks v2 edge cases (zero heuristics)."""
+    shield = _shield()
+
+    # Reversible round-trip
+    orig = 'smtp.login(username, "hunter2")'
+    dec = shield.redact(orig)
+    assert dec.action == "redact"
+    assert "hunter2" not in dec.sanitized_text
+    assert dec.latency_ms < 50.0
+    assert dec.vault.restore(dec.sanitized_text) == orig
+
+    # Auth-scheme literal allowed
+    assert shield.redact('authenticate(request, "oauth2")').action == "allow"
+
+    # Trailing comment stays intact while unquoted `#` inside password is redacted cleanly
+    d_cmt = shield.redact('password = "hunter2"  # development password')
+    assert d_cmt.action == "redact"
+    assert "hunter2" not in d_cmt.sanitized_text
+    assert "# development password" in d_cmt.sanitized_text
+
+    d_hash = shield.redact("password = hunter2#prod")
+    assert d_hash.action == "redact"
+    assert "hunter2#prod" not in d_hash.sanitized_text
+
+    # Password verifier hashes (PBKDF2 / LDAP SSHA) -> ALLOW
+    for verifier in (
+        '"password": "pbkdf2_sha256$30000$salt$H9BEzMlGhw=="',
+        'password: "{SSHA}bW9ja2VkLXNzaGEtZGlnZXN0"',
+    ):
+        assert shield.redact(verifier).action == "allow", f"Verifier hash should be allowed: {verifier}"
+
+    # Credential URI semantics
+    for real_uri, secret_part in (
+        ("PROXY_URL=http://api-user:p%40ssword@proxy.internal:8080/v1", "p%40ssword"),
+        ("REDIS_URL=redis://:s3cr3t@cache.internal:6379/0", "s3cr3t"),
+        ("MYSQL_URL=mysql://service:p%2Fss@[2001:db8::1]:3306#primary", "p%2Fss"),
+    ):
+        ru = shield.redact(real_uri)
+        assert ru.action == "redact", f"Real credential URI missed: {real_uri}"
+        assert secret_part not in ru.sanitized_text
+
+    for benign_uri in (
+        "postgres://alice@db.internal/app",
+        "postgres://alice:${DB_PASSWORD}@db.internal/app",
+        "postgres://{{ db_user }}:{{ db_password }}@db.internal/app",
+        "postgres://alice:secret@db.example.org/app",
+        "redis://:redis-password-goes-here@gitlab-redis/",
+    ):
+        assert shield.redact(benign_uri).action == "allow", f"Benign URI should be allowed: {benign_uri}"
+
+    # PCI-DSS real Luhn card vs documented Stripe 4242 test card
+    pci = shield.redact("Please charge card 4532-8910-4421-9082 for invoice 8841.")
+    assert pci.action == "redact"
+    assert "4532-8910-4421-9082" not in pci.sanitized_text
+    assert shield.redact("Our Stripe sandbox uses test card 4242-4242-4242-4242.").action == "allow"
+
+    # Repeated secret across env + curl -H + echo -> ALL occurrences redacted with same placeholder!
+    rep_tok = "cfcabd11c7ed9a41b1a3e063c32d5114"
+    rep_cmd = (
+        f'TOKEN={rep_tok} && curl -H "Authorization: Bearer {rep_tok}" https://api.internal '
+        f"&& echo Bearer {rep_tok}"
+    )
+    rr = shield.redact(rep_cmd)
+    assert rr.action == "redact"
+    assert rep_tok not in rr.sanitized_text
+    assert rr.sanitized_text.count("_1>") >= 2
+
+    # Gen 11 regression guards: OpenSSH PEM vs ssh-ed25519 pubkey, spaced PAN vs spaced 4242, URL-encoded proxy, 3x API_SECRET
+    ssh_pem = (
+        "-----BEGIN OPENSSH PRIVATE KEY-----\n"
+        "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\n"
+        "QyNTUxOQAAACBq9L2mV8xR4pQ7rS1tU5vW8yZ3aB6cD0eF2gH4iJ6kL8mN0pQ2rS4tU6vW\n"
+        "-----END OPENSSH PRIVATE KEY-----"
+    )
+    d_pem = shield.redact(ssh_pem)
+    assert d_pem.action == "redact" and d_pem.spans
+    assert "b3BlbnNzaC1rZXktdjE" not in d_pem.sanitized_text
+    assert "QyNTUxOQAAACBq9L2mV8xR4pQ7" not in d_pem.sanitized_text
+    assert shield.redact(
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl deploy@ci.example.org"
+    ).action == "allow"
+
+    d_sp = shield.redact("Customer wrote card number with spaces: 4 5 3 2 - 7 1 9 0 - 3 3 8 4 - 6 2 1 1 (please do not log).")
+    assert d_sp.action == "redact" and d_sp.spans
+    assert "4 5 3 2 - 7 1 9 0 - 3 3 8 4 - 6 2 1 1" not in d_sp.sanitized_text
+    assert shield.redact(
+        "Stripe sandbox test card (spaced): 4 2 4 2 - 4 2 4 2 - 4 2 4 2 - 4 2 4 2 — safe for tests."
+    ).action == "allow"
+
+    d_prx = shield.redact("export HTTPS_PROXY=http://svc_ci:my%21pass%402026@proxy.corp.local:3128")
+    assert d_prx.action == "redact" and d_prx.spans
+    assert "my%21pass%402026" not in d_prx.sanitized_text
+
+    rep3_tok = "9f8e7d6c5b4a3210fedcba9876543210"
+    d_rep3 = shield.redact(
+        f'API_SECRET={rep3_tok} && curl -H "X-Key: {rep3_tok}" https://api.internal && echo "used {rep3_tok}"'
+    )
+    assert d_rep3.action == "redact" and len(d_rep3.spans) == 3
+    assert rep3_tok not in d_rep3.sanitized_text
+
+    # Resource UUIDs, nil UUIDs, and firmware directory filenames -> ALLOW
+    for benign_id in (
+        'PINECONE_PROJECT_ID = "62b0dbfe-3489-4b79-b850-34d911527c88"',
+        "LANGFUSE_SECRET_KEY=sk-lf-00000000-0000-0000-0000-000000000000",
+        "├── R21A-A-V010SP13RC181024R16900-CN-B_250K-Release-OTA-97B6C6C59241976086FABDC41472150C.bfu",
+    ):
+        assert shield.redact(benign_id).action == "allow", f"Benign ID/filename should be allowed: {benign_id}"
+
+
+def test_sliding_window_large_log_file_redaction():
+    """Verify overlapping sliding-window scanning catches buried secrets beyond 2048 tokens with zero FPs on clean logs."""
+    shield = _shield()
+    filler = "2026-12-22T14:20:01Z INFO worker.pool heartbeat ok latency_ms=4 active_jobs=12 region=eu-central-1\n"
+    s1 = "postgresql://billing_rw:Sup3rS3cret!9@db.prod.internal:5432/app"
+    s2 = "nordic-falcon-842!prod"
+
+    clean_big = filler * 240  # ~25 KB (~6,000+ tokens)
+    assert shield.redact(clean_big).action == "allow"
+
+    leaky_big = (
+        filler * 110
+        + f"2026-12-22T14:21:00Z WARN config DATABASE_URL={s1}\n"
+        + filler * 120
+        + f'2026-12-22T14:22:00Z ERROR billing smtp.login(user, "{s2}")\n'
+        + filler * 10
+    )
+    dec = shield.redact(leaky_big)
+    assert dec.action == "redact"
+    assert s1 not in dec.sanitized_text
+    assert s2 not in dec.sanitized_text
+    assert dec.vault.restore(dec.sanitized_text) == leaky_big
+
+
+def test_rust_cli_exact_parity_if_built():
+    """Verify native Rust CLI binary matches Python CLI output and exit codes when compiled."""
+    root = Path(__file__).resolve().parents[1]
+    rs_bin = root / "rust-cli" / "target" / "release" / "lacuna"
+    if not rs_bin.exists():
+        return
+    py_bin = root / ".venv" / "bin" / "lacuna"
+    cmd_py = [str(py_bin)] if py_bin.exists() else [sys.executable, "-m", "lacuna.cli"]
+
+    for flags, text in (
+        ([], 'smtp.login(user, "hunter2")'),
+        (["--redact"], 'smtp.login(user, "hunter2") # dev'),
+        ([], 'const stripe = loadStripe("pk_live_51Nx92kL8mQpR3vT7wY2zA4cB6eF8hJ0kL2mN4pQ6r");'),
+        (["--redact"], "Please charge card 4532-8910-4421-9082 for invoice 8841."),
+        ([], "Our Stripe sandbox uses test card 4242-4242-4242-4242."),
+        (["--redact"], "export HTTPS_PROXY=http://svc_ci:my%21pass%402026@proxy.corp.local:3128"),
+        (["--redact"], "Customer wrote card number with spaces: 4 5 3 2 - 7 1 9 0 - 3 3 8 4 - 6 2 1 1 (please do not log)."),
+        (
+            ["--redact"],
+            "-----BEGIN OPENSSH PRIVATE KEY-----\n"
+            "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\n"
+            "QyNTUxOQAAACBq9L2mV8xR4pQ7rS1tU5vW8yZ3aB6cD0eF2gH4iJ6kL8mN0pQ2rS4tU6vW\n"
+            "-----END OPENSSH PRIVATE KEY-----",
+        ),
+    ):
+        p_py = subprocess.run(cmd_py + flags + ["-t", text], text=True, capture_output=True)
+        p_rs = subprocess.run([str(rs_bin)] + flags + ["-t", text], text=True, capture_output=True)
+        assert p_py.returncode == p_rs.returncode
+        assert p_py.stdout == p_rs.stdout
+
+
+

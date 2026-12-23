@@ -1,0 +1,228 @@
+name: Release (macOS & Linux Binaries + PyPI)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  id-token: write
+  packages: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-binaries:
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Apple Silicon
+            os: macos-15
+            targets: "aarch64-apple-darwin"
+            native_target: aarch64-apple-darwin
+          - name: Linux x86_64
+            os: ubuntu-24.04
+            targets: "x86_64-unknown-linux-gnu"
+            native_target: x86_64-unknown-linux-gnu
+          - name: Linux arm64
+            os: ubuntu-24.04-arm
+            targets: "aarch64-unknown-linux-gnu"
+            native_target: aarch64-unknown-linux-gnu
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release tag
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Add target toolchains
+        shell: bash
+        run: |
+          for TARGET in ${{ matrix.targets }}; do
+            rustup target add "$TARGET"
+          done
+
+      - name: Cache Cargo registry & build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-cli -> target
+          key: ${{ matrix.os }}
+
+      - name: Install Linux TLS/build headers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libssl-dev
+
+      - name: Build & package release binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          NATIVE="${{ matrix.native_target }}"
+          mkdir -p dist
+
+          for TARGET in ${{ matrix.targets }}; do
+            echo "=== Building lacuna for ${TARGET} ==="
+            cargo build --release \
+              --manifest-path rust-cli/Cargo.toml \
+              --target "${TARGET}"
+
+            BIN_DIR="rust-cli/target/${TARGET}/release"
+            STAGE="dist/stage-${TARGET}"
+            ARCHIVE="lacuna-${TAG}-${TARGET}.tar.gz"
+
+            rm -rf "$STAGE"
+            mkdir -p "$STAGE"
+            cp "${BIN_DIR}/lacuna" "${STAGE}/lacuna"
+            chmod 755 "${STAGE}/lacuna"
+            cp LICENSE README.md "${STAGE}/"
+
+            if [ "${TARGET}" = "${NATIVE}" ]; then
+              "${STAGE}/lacuna" --version
+            fi
+
+            tar -czf "dist/${ARCHIVE}" -C "$STAGE" .
+            if command -v sha256sum >/dev/null 2>&1; then
+              (cd dist && sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256")
+            else
+              (cd dist && shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256")
+            fi
+            ls -lh "dist/${ARCHIVE}"
+            cat "dist/${ARCHIVE}.sha256"
+          done
+
+      - name: Upload binary artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ matrix.os }}
+          path: |
+            dist/lacuna-*.tar.gz
+            dist/lacuna-*.tar.gz.sha256
+          if-no-files-found: error
+
+  publish-github-release:
+    name: Publish GitHub Release
+    needs: [build-binaries]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release tag
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Download all platform binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: binaries-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Optionally package v1 ONNX model bundle from HF Hub
+        env:
+          HF_MODEL_REPO: ${{ vars.HF_MODEL_REPO }}
+          HF_MODEL_REV: ${{ vars.HF_MODEL_REVISION || 'main' }}
+        run: |
+          if [ -n "${HF_MODEL_REPO}" ]; then
+            echo "Fetching v1 ONNX model bundle from ${HF_MODEL_REPO}@${HF_MODEL_REV}..."
+            mkdir -p model-stage
+            for f in config.json crf_params.json crf_params.npz tokenizer.json model_int8.onnx; do
+              curl -fsSL --retry 3 "https://huggingface.co/${HF_MODEL_REPO}/resolve/${HF_MODEL_REV}/${f}" -o "model-stage/${f}"
+            done
+            python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          cfg = json.loads(Path("model-stage/config.json").read_text())
+          expected = cfg.get("files", {}).get("model_int8.onnx", {}).get("sha256")
+          if expected:
+              actual = hashlib.sha256(Path("model-stage/model_int8.onnx").read_bytes()).hexdigest()
+              assert actual == expected, f"SHA-256 mismatch: {actual} != {expected}"
+              print(f"Verified model_int8.onnx SHA-256: {actual}")
+          PY
+            tar -czf release-assets/lacuna-model-v1.tar.gz -C model-stage .
+            (cd release-assets && sha256sum lacuna-model-v1.tar.gz > lacuna-model-v1.tar.gz.sha256)
+          else
+            echo "Using hosted model-v1 GitHub Release asset for model weights."
+          fi
+
+      - name: Generate unified checksums.txt
+        run: |
+          (cd release-assets && sha256sum *.tar.gz | sort -k2 > checksums.txt)
+          cat release-assets/checksums.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Lacuna ${{ steps.meta.outputs.tag }}
+          make_latest: true
+          generate_release_notes: true
+          body: |
+            ## Install Binary (macOS & Linux)
+
+            ```bash
+            curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/install.sh | sh
+            ```
+
+            ### Supported Platforms
+            - **macOS Apple Silicon** (`aarch64-apple-darwin`)
+            - **Linux x86_64** (`x86_64-unknown-linux-gnu`)
+            - **Linux ARM64** (`aarch64-unknown-linux-gnu`)
+
+            Both the binary and the v1 QAT INT8 ONNX model bundle (`model-v1`) are SHA-256 verified during installation.
+          files: |
+            release-assets/*.tar.gz
+            release-assets/checksums.txt
+
+  build-and-publish-pypi:
+    name: Build & Publish PyPI Wheel
+    if: vars.ENABLE_PYPI_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/lacuna
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build wheel & sdist
+        run: uv build
+
+      - name: Publish to PyPI via Trusted Publishing (OIDC)
+        uses: pypa/gh-action-pypi-publish@release/v1

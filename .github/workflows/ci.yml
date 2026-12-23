@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check install.sh POSIX shell syntax
+        run: sh -n install.sh
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install package (zero-PyTorch ONNX runtime + dev)
+        run: |
+          uv venv --clear --python 3.12
+          uv pip install --python .venv/bin/python -e ".[dev]"
+
+      - name: Verify zero-leakage eval suite integrity
+        run: .venv/bin/lacuna benchmark --check-leakage
+
+      - name: Cache v1 ONNX model weights
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/lacuna/v1_onnx
+          key: lacuna-model-v1
+
+      - name: Download v1 ONNX model bundle (if not cached)
+        run: |
+          if [ ! -f ~/.cache/lacuna/v1_onnx/model_int8.onnx ]; then
+            .venv/bin/lacuna download
+          fi
+
+      - name: Run full test suite (unit, syntax-preservation, hard-negatives, adversarial, e2e)
+        run: PYTHONPATH=src:. .venv/bin/pytest -v tests/
+
+      - name: Build wheel and sdist cleanly
+        run: uv build
+
+  rust-check:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-cli -> target
+
+      - name: Install Linux TLS headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libssl-dev
+
+      - name: Check native Rust CLI compiles cleanly
+        run: cargo check --release --manifest-path rust-cli/Cargo.toml

@@ -1,0 +1,70 @@
+# Contributing to Lacuna
+
+Thank you for helping make pure-neural secret scanning and redaction faster, simpler, and more accurate!
+
+---
+
+## Development Setup
+
+### Minimal Runtime / Test Setup (Zero PyTorch — macOS, Linux, Windows)
+```bash
+make install
+make test
+```
+
+### Full Apple Silicon Training Setup (PyTorch MPS + MLX)
+```bash
+make install-train
+make test
+```
+
+---
+
+## Architecture Principles (Please Read Before Submitting a PR)
+
+1. **100% Pure-Neural Detection (No Heuristics or Static Regex Patches):**
+   Do **not** add runtime regex filters, hardcoded vendor prefix lists, placeholder string blocklists, or hand-coded span-boundary snapping to `src/lacuna/`. Detection improvements must come from architecture, loss design, or contrastive training data.
+2. **Strict Zero-Leakage Discipline:**
+   Never copy text from `eval/*.jsonl` into any training script or dataset. Every training pipeline must pass:
+   ```bash
+   make check-leakage
+   ```
+   confirming **0 exact SHA-256 overlaps** across all locked evaluation suites.
+3. **Keep the Runtime Minimal & CLI-First:**
+   The live runtime serves a **single `136.5 MB` QAT INT8 ONNX model** (`checkpoints/v1_onnx`, including the `Char-CNN`, Learned CRF, and Sub-Token UTF-8 Byte-Boundary Head) with 4 core Python packages (zero PyTorch) plus a standalone `21 MB` native Rust binary (`rust-cli/`), exposing a Unix-pipeable CLI (fail-fast exit `1` by default; `--redact` for sanitized `stdout`). Do not introduce HTTP servers or heavy runtime frameworks into core dependencies—keep training-only tools under `[project.optional-dependencies].train`.
+
+---
+
+## How to Contribute
+
+### 1. Add a Missing Edge Case or Regression Test
+Found a false positive (benign snippet mistakenly blocked/redacted) or a false negative (real-looking synthetic secret missed)?
+1. **Never use real production secrets**—always synthesize realistic fake tokens.
+2. Add a unit test in [tests/test_syntax_preservation.py](tests/test_syntax_preservation.py), [tests/test_adversarial_and_fp_hardening.py](tests/test_adversarial_and_fp_hardening.py), or [tests/test_end_to_end.py](tests/test_end_to_end.py) (use split prefixes for synthetic vendor tokens so GitHub Push Protection stays clean).
+3. Run `make test`, `make benchmark-fast`, and `make benchmark-syntax`, and include the before/after Markdown table in your PR description.
+
+### 2. Run a Local Iterative Training & Hard-Example Mining Cycle
+On an Apple Silicon Mac (32 GB+ recommended; 64 GB runs a full cycle in ~20 min):
+```bash
+# 1. Build a strictly eval-disjoint dataset with chunk-level & live failure mining against the previous gen
+PYTHONPATH=src:. .venv/bin/python -u src/training/run_gen13_polish.py --phase data
+
+# 2. Verify SHA-256 suite_manifest.json integrity & 0 eval overlap across all 16 locked suites
+lacuna benchmark --check-leakage --train-file data/gen13_pure_train.jsonl
+
+# 3. Train 4-way LwF-anchored QAT + UTF-8 byte-boundary head & export INT8 ONNX
+PYTHONPATH=src:. .venv/bin/python -u src/training/run_gen13_polish.py --phase train
+
+# 4. Run full 16-suite regression & shootout benchmark
+make benchmark
+```
+
+---
+
+## Pull Request Checklist
+
+- [ ] `make test` passes (all 56 unit, syntax-preservation, hard-negative, adversarial & Rust parity tests)
+- [ ] `make benchmark-fast` and `make benchmark-syntax` show no accuracy, syntax, or latency regressions
+- [ ] `make check-leakage` passes (`0 overlaps` + valid `eval/suite_manifest.json`) if any training data or eval suite was modified
+- [ ] No real secrets, credentials, or large checkpoint/dataset blobs are committed (check `git status`)
+- [ ] All docs and specs (`README.md`, `BENCHMARKS.md`, `website/index.html`, `docs/ARCHITECTURE.md`, `AGENTS.md`) updated if CLI flags, model generation, or benchmark results changed

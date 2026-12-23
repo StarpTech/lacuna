@@ -1,0 +1,14 @@
+.venv/
+.git/
+.pytest_cache/
+__pycache__/
+*.pyc
+dist/
+build/
+data/
+eval/
+tests/
+src/training/
+rust-cli/target/
+checkpoints/gen_*/
+checkpoints/v1_onnx/model.onnx

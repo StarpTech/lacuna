@@ -1,0 +1,26 @@
+# Python & environments
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+
+# Rust build artifacts
+rust-cli/target/
+
+# Large model weights, training datasets, third-party eval fixtures & cloned upstream scanner repos
+checkpoints/
+data/
+eval/*.jsonl
+*.onnx
+*.pt
+*.safetensors
+
+# OS / Editor / Local Agent State
+.DS_Store
+.vscode/
+.idea/
+.claude/

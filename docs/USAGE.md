@@ -1,0 +1,129 @@
+# Usage, Installation & Integrations
+
+## Installation
+
+### 1. Prebuilt Standalone Binary Installer (macOS & Linux — Zero Python)
+Installs the native `lacuna` binary (`~21 MB`, `~360 ms` cold start) into `~/.local/bin` and downloads the `136.5 MB` v1 QAT INT8 ONNX model bundle into `~/.cache/lacuna/v1_onnx` with SHA-256 verification:
+```bash
+curl -fsSL https://raw.githubusercontent.com/StarpTech/lacuna/main/install.sh | sh
+```
+Supported targets: macOS Apple Silicon (`aarch64-apple-darwin`), macOS Intel (`x86_64-apple-darwin`), Linux `x86_64` (`x86_64-unknown-linux-gnu`), Linux `arm64` (`aarch64-unknown-linux-gnu`).
+
+Common installer flags:
+```bash
+# Pin an exact release tag and install system-wide
+curl -fsSL https://raw.githubusercontent.com/StarpTech/lacuna/main/install.sh | \
+  sh -s -- --version v1.0.0 --install-dir /usr/local/bin
+
+# Install binary only (manage model weights separately via LACUNA_MODEL_DIR)
+curl -fsSL https://raw.githubusercontent.com/StarpTech/lacuna/main/install.sh | \
+  sh -s -- --no-model
+
+# Uninstall binary and cached model weights (add --keep-model to preserve weights)
+curl -fsSL https://raw.githubusercontent.com/StarpTech/lacuna/main/install.sh | \
+  sh -s -- --uninstall
+```
+
+### 2. Local Checkout (Zero PyTorch — macOS, Linux, Windows CPU)
+Requires Python `3.12` and [`uv`](https://docs.astral.sh/uv/). Core runtime dependencies are only **~35 MB** (`onnxruntime`, Rust `tokenizers`, `numpy`, `huggingface-hub`):
+```bash
+git clone https://github.com/StarpTech/lacuna.git && cd lacuna
+make install
+```
+
+### 3. Build Standalone Native Rust CLI From Source (`~360 ms` Cold Start, Zero Python)
+Requires Rust (`cargo`). Compiles the self-contained **21 MB** binary (`rust-cli/target/release/lacuna`) with statically linked ONNX Runtime, Hugging Face `tokenizers`, and pure-Rust Linear-Chain CRF Viterbi decoding:
+```bash
+make build-rust
+echo 'smtp.login(user, "hunter2") # dev' | rust-cli/target/release/lacuna --redact
+```
+
+### 4. PyPI (`uv tool` / `pipx`) *(Once Published — see [PUBLISHING.md](../PUBLISHING.md))*
+```bash
+uv tool install lacuna        # or: pipx install lacuna
+
+# Pre-download the ~136.5 MB QAT INT8 ONNX model once for offline / CI use
+lacuna download --repo StarpTech/lacuna-v1
+```
+
+### 5. Homebrew *(macOS & Linux — see [Formula/lacuna.rb](../Formula/lacuna.rb))*
+```bash
+brew install StarpTech/tap/lacuna
+```
+
+### 6. Docker (Zero Local Python, Hardened Non-Root CPU Container)
+```bash
+docker build -t lacuna:latest .
+
+# Fail-fast check mode (exits 1 on secret)
+echo 'DATABASE_URL=postgres://admin:Sup3rS3cret!9@db.prod.io:5432/app' | docker run --rm -i lacuna:latest
+
+# Pipeable redaction mode (exits 0, outputs redacted text)
+echo 'DATABASE_URL=postgres://admin:Sup3rS3cret!9@db.prod.io:5432/app' | docker run --rm -i lacuna:latest --redact
+```
+
+### 7. Git `pre-commit` Hook
+Add Lacuna to any repository's `.pre-commit-config.yaml` (backed by [.pre-commit-hooks.yaml](../.pre-commit-hooks.yaml)):
+```yaml
+repos:
+  - repo: https://github.com/StarpTech/lacuna
+    rev: v1.0.0
+    hooks:
+      - id: lacuna
+```
+
+### 8. Full Apple Silicon Training Setup (Optional)
+Includes PyTorch MPS + Apple MLX for local adversarial red-teaming, `google/gemma-4-E2B-it` distillation, and LwF-QAT retraining:
+```bash
+make install-train
+```
+
+---
+
+## CLI Reference
+
+Both `lacuna` (Python) and `lacuna` (native Rust) support the same Unix-pipeable flags and exit codes:
+
+| Command | Behavior | Exit Code |
+| :--- | :--- | :---: |
+| `echo '...' \| lacuna` | **Default fail-fast check:** exits immediately if any secret is found (SHA-256 alert to `stderr`, empty `stdout`). Passes clean text to `stdout`. | `0` clean / `1` secret found |
+| `lacuna -q file1.py file2.env` | **Quiet fail-fast file check** (CI / pre-commit): stops on the first secret across files without printing clean file contents. | `0` clean / `1` secret found |
+| `cat huge.log \| lacuna --redact` | **Pipeable redaction (`-r`):** automatically uses overlapping sliding windows on large files (`>512` tokens) and prints surgically redacted text (`<REDACTED_LABEL_N>`) to `stdout`. | `0` |
+| `echo '...' \| lacuna -r --json` | **Structured JSON output:** returns `action`, `sanitized_text`, `latency_ms`, and SHA-256 `findings` (never raw secrets). | `0` (or `1` if blocked without `-r`) |
+| `lacuna -t "inline text" -r` | Scan an inline string directly instead of stdin/files. | `0` |
+| `lacuna --onnx-file model.onnx` | Use exact FP32 ONNX weights (`538.5 MB`) instead of default `136.5 MB` QAT INT8. | `0` / `1` |
+| `lacuna --backend torch --device mps` | Use optional PyTorch GPU/MPS backend (requires `lacuna[torch]`). | `0` / `1` |
+| `lacuna download --repo <org>/<repo>` | Pre-download pinned ONNX + CRF bundle into `~/.cache/lacuna/`. | `0` |
+| `lacuna benchmark --suites fast --compare betterleaks,gitleaks` | Run reproducible benchmarks against static scanners. | `0` |
+
+### Environment Variables
+* `LACUNA_MODEL_DIR` — Custom path to an ONNX + CRF model bundle directory.
+* `LACUNA_ONNX_FILE` — Override ONNX filename (`model_int8.onnx` or `model.onnx`).
+* `LACUNA_HF_REPO` / `LACUNA_HF_REVISION` — Hugging Face Hub repo & pinned revision SHA for auto-download.
+
+---
+
+## Python Library (In-Process ~4–10 ms + Reversible Vault)
+
+For tight AI agent loops where you want `<10 ms` per prompt with zero CLI startup overhead, keep one `Lacuna` instance warm in memory:
+
+```python
+from lacuna import Lacuna, PolicyConfig, ActionMode
+
+shield = Lacuna()  # Zero-PyTorch QAT INT8 ONNX + Char-CNN + NumPy CRF (~136.5 MB)
+
+# 1. Surgical reversible redaction
+original = 'DATABASE_URL="postgresql://alice:p%40ssword@db.internal/app"'
+decision = shield.redact(original)
+
+print(decision.sanitized_text)
+# -> DATABASE_URL="<REDACTED_DB_CONNECTION_URI_1>"
+
+# Restore original secrets locally after the LLM responds:
+restored = decision.vault.restore(decision.sanitized_text)
+assert restored == original
+
+# 2. Hard block or passive SHA-256 audit
+blocked = shield.scan(original, PolicyConfig(mode=ActionMode.BLOCK))
+assert blocked.action == "block"
+```
