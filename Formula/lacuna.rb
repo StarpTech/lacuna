@@ -6,7 +6,7 @@ class Lacuna < Formula
 
   desc "Sub-10ms 100% pure-neural multilingual secret scanner & pipeable redactor CLI"
   homepage "https://github.com/StarpTech/lacuna"
-  url "https://files.pythonhosted.org/packages/source/l/lacuna/lacuna-1.0.0.tar.gz"
+  url "https://files.pythonhosted.org/packages/source/l/lacuna/lacuna-1.0.1.tar.gz"
   sha256 "<REPLACE_WITH_SDIST_SHA256>"
   license "Apache-2.0"
 

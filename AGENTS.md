@@ -17,6 +17,8 @@ This file defines non-negotiable architectural invariants, ML training disciplin
    - Keep `allow_hyphen_values = true` on `-t`/`--text` in `rust-cli/src/main.rs` so inline inputs starting with dashes (e.g. `-----BEGIN OPENSSH PRIVATE KEY-----`) are never misparsed as flags.
 4. **Zero Raw Secret Logging:**
    - Block alerts and `--json` audit findings must only ever emit the 16-char SHA-256 prefix (`secret_sha256_prefix`), never raw secret text.
+5. **Cross-CPU INT8 Quantization Safety (`reduce_range=True`):**
+   - Always pass `reduce_range=True` alongside `weight_type=QuantType.QInt8` and `per_channel=True` in `src/lacuna/export_crf_onnx.py`. Non-VNNI x86_64 CPUs (AVX2 / pre-VNNI AVX-512) execute `U8S8` `MatMulInteger` via 16-bit `VPMADDUBSW`, which overflows with full 8-bit weights (`255×127×2 > 32767`) but is mathematically overflow-free with 7-bit weights (`32640 < 32767`).
 
 ---
 

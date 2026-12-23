@@ -83,12 +83,12 @@ Evaluated head-to-head against official `betterleaks v2` and `gitleaks 8.30` bin
 
 | Benchmark | Gitleaks (`F1`) | Betterleaks (`F1`) | **Lacuna (`F1`)** | **Lacuna False Alarms** |
 | :--- | :---: | :---: | :---: | :---: |
-| **Real GitHub Code** (`CredData`, `n=500`) | 57.9% | 67.9% | **99.4%** | **0.4%** *(vs 3.6%)* |
+| **Real GitHub Code** (`CredData`, `n=500`) | 57.9% | 67.9% | **99.2%** | **0.4%** *(vs 3.6%)* |
 | **Betterleaks' Edge Cases** (`n=76`) | 23.8% | 88.0% | **100.0%** | **0.0%** *(vs 17.1%)* |
 | **8-Language AI Prompts** (`n=516`) | 50.0% | 58.3% | **100.0%** | **0.0%** *(vs 22.8%)* |
 | **Blind Context Secrets** (`X6`, `n=219`) | n/a | 39.6% | **98.2%** | **0.0%** *(vs 4.0%)* |
 
-Across all **16 locked suites**, Lacuna reaches **88.58% Macro F1**, **0.31% Core-4 FPR**, and **100% valid syntax** (`140/140`) on redacted code and config files in **4-10 ms** on CPU. See every suite, TruffleHog comparisons, and reproduction commands in **[BENCHMARKS.md](BENCHMARKS.md)**.
+Across all **16 locked suites**, Lacuna reaches **88.64% Macro F1**, **0.31% Core-4 FPR**, and **100% valid syntax** (`140/140`) on redacted code and config files in **4-10 ms** on CPU. See every suite, TruffleHog comparisons, and reproduction commands in **[BENCHMARKS.md](BENCHMARKS.md)**.
 
 ---
 

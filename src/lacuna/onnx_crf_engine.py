@@ -30,22 +30,22 @@ from lacuna.taxonomy import BIO_LABELS, DetectedSpan, PolicyConfig, RUBRIC_FLAGS
 DEFAULT_HF_REPO = os.environ.get("LACUNA_HF_REPO", "")
 DEFAULT_HF_REVISION = os.environ.get("LACUNA_HF_REVISION", "main")
 DEFAULT_GITHUB_REPO = os.environ.get("LACUNA_REPO", "StarpTech/lacuna")
-DEFAULT_MODEL_RELEASE_TAG = os.environ.get("LACUNA_MODEL_TAG", "model-v1")
-DEFAULT_MODEL_ARCHIVE = "lacuna-model-v1.tar.gz"
+DEFAULT_MODEL_RELEASE_TAG = os.environ.get("LACUNA_MODEL_TAG", "model-v2")
+DEFAULT_MODEL_ARCHIVE = "lacuna-model-v2.tar.gz"
 
 
 def default_cache_dir() -> Path:
     base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    return base / "lacuna" / "v1_onnx"
+    return base / "lacuna" / "v2_onnx"
 
 
 def default_onnx_bundle_dir() -> Path:
     root_ckpts = Path(__file__).resolve().parents[2] / "checkpoints"
-    for name in ("v1_onnx", "gen_13_onnx"):
+    for name in ("v2_onnx", "v1_onnx", "gen_13_onnx"):
         cand = root_ckpts / name
         if cand.exists():
             return cand
-    return root_ckpts / "v1_onnx"
+    return root_ckpts / "v2_onnx"
 
 
 def _download_model_from_github_release(dest: Path) -> Path:

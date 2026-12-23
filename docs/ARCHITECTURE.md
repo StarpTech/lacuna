@@ -18,8 +18,8 @@ Lacuna replaces static rules entirely with **one compact distilled neural model*
    * **Span Emission Head + Learned Linear-Chain CRF (`21 × 21` transition matrix):** Scores whole BIO tag sequences and runs exact **Viterbi decoding in pure NumPy or pure Rust (`<0.2 ms`)**, producing tight sequence-level boundaries with zero heuristic snapping.
    * **Contextual Sub-Token UTF-8 Byte-Boundary Head (`~29K` params, `+20 KB` ONNX, `Gen 12`):** Fuses each token's contextual transformer state with its per-byte `Char-CNN` features to output `char_logits: (B, L, 16)`. When BPE merges a secret's edge with adjacent code punctuation (such as `!",`, `";`, `"""`, or `</`), this head predicts the exact UTF-8 byte boundary inside the first and last token of every span — preserving **100.0%** valid syntax across JSON, YAML, TOML, Python, XML, INI, JS, SQL, and HCL without a single regex or hardcoded character list.
    * **Attention + Max-Pooled Sequence Rubric Head:** Jointly predicts `HAS_REAL_SECRET`, `PLACEHOLDER_OR_BENIGN_DECOY`, `OBFUSCATED_SECRET`, and `CRITICAL_BLOCK_TRIGGER` to suppress false positives on placeholders, lockfile digests, password hashes (`bcrypt`/`argon2`/PBKDF2/LDAP), Stripe `4242` test cards, Git SHAs, resource UUIDs, and template URIs.
-4. **Per-Channel Fake-INT8 LwF-QAT & ONNX Export (`136.5 MB`):**
-   Encoder `Linear` layers are fine-tuned with straight-through per-channel INT8 weight + dynamic activation fake quantization (QAT) while keeping `char_cnn`, `span_head`, `char_boundary_head`, `attn_pool`, `rubric_head`, and `crf` in exact FP32. The exported `136.5 MB` INT8 ONNX model runs in **3.8–10.5 ms p50 on CPU** with zero PyTorch and bit-for-bit parity between Python and the standalone Rust CLI.
+4. **Per-Channel Fake-INT8 LwF-QAT & Cross-CPU ONNX Export (`136.5 MB`):**
+   Encoder `Linear` layers are fine-tuned with straight-through per-channel INT8 weight + dynamic activation fake quantization (QAT) while keeping `char_cnn`, `span_head`, `char_boundary_head`, `attn_pool`, `rubric_head`, and `crf` in exact FP32. Dynamic ONNX quantization uses `QuantType.QInt8` with `per_channel=True` and `reduce_range=True` (7-bit weights `[-64, 63]`) so `U8S8` `MatMulInteger` stays mathematically overflow-free on non-VNNI x86_64 AVX2/AVX-512 CPUs (`VPMADDUBSW` 16-bit accumulator) as well as VNNI and ARM64 CPUs. The exported `136.5 MB` INT8 ONNX model runs in **4–11 ms p50 on CPU** with zero PyTorch and bit-for-bit parity between Python and the standalone Rust CLI.
 
 ---
 
@@ -69,7 +69,7 @@ Rather than hand-writing regex patches whenever a failure appeared, we ran **13 
 ├── eval/                         # 16 locked zero-leakage eval suites, suite_manifest.json & runners
 ├── tests/                        # 56 tests: unit, real-parser syntax preservation, 26+ hard negs, 20 KB seams & Rust parity
 ├── website/                      # Static landing page (https://lacuna-scanner.vercel.app/)
-├── checkpoints/v1_onnx/          # Exported v1 QAT INT8 ONNX model bundle (136.5 MB, gitignored)
+├── checkpoints/v2_onnx/          # Exported v2 QAT INT8 ONNX model bundle (136.5 MB, gitignored)
 ├── docs/                         # Detailed usage & architecture guides
 ├── Formula/lacuna.rb             # Homebrew Tap formula template
 ├── .pre-commit-hooks.yaml        # Git pre-commit hook manifest

@@ -19,7 +19,7 @@ from lacuna.onnx_crf_engine import (
 from lacuna.redactor import AuditFinding, RedactionVault, LacunaDecision
 from lacuna.taxonomy import ActionMode, DetectedSpan, PolicyConfig
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 
 class Lacuna:

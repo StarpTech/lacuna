@@ -31,7 +31,7 @@ make test
    ```
    confirming **0 exact SHA-256 overlaps** across all locked evaluation suites.
 3. **Keep the Runtime Minimal & CLI-First:**
-   The live runtime serves a **single `136.5 MB` QAT INT8 ONNX model** (`checkpoints/v1_onnx`, including the `Char-CNN`, Learned CRF, and Sub-Token UTF-8 Byte-Boundary Head) with 4 core Python packages (zero PyTorch) plus a standalone `21 MB` native Rust binary (`rust-cli/`), exposing a Unix-pipeable CLI (fail-fast exit `1` by default; `--redact` for sanitized `stdout`). Do not introduce HTTP servers or heavy runtime frameworks into core dependencies—keep training-only tools under `[project.optional-dependencies].train`.
+   The live runtime serves a **single `136.5 MB` QAT INT8 ONNX model** (`checkpoints/v2_onnx`, including the `Char-CNN`, Learned CRF, and Sub-Token UTF-8 Byte-Boundary Head, quantized with `reduce_range=True` for cross-CPU x86_64 AVX2/VNNI & ARM64 parity) with 4 core Python packages (zero PyTorch) plus a standalone `21 MB` native Rust binary (`rust-cli/`), exposing a Unix-pipeable CLI (fail-fast exit `1` by default; `--redact` for sanitized `stdout`). Do not introduce HTTP servers or heavy runtime frameworks into core dependencies—keep training-only tools under `[project.optional-dependencies].train`.
 
 ---
 

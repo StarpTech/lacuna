@@ -97,7 +97,7 @@ def _handle_download(argv: list[str]) -> int:
     p.add_argument("--repo", default=None, help="Hugging Face model repo ID (or set LACUNA_HF_REPO).")
     p.add_argument("--revision", default=None, help="Pinned git commit SHA or tag (default: main).")
     p.add_argument("--variant", default="int8", choices=["int8", "fp32"], help="Weight variant to download (default: int8 ~136 MB).")
-    p.add_argument("--dest", type=Path, default=None, help="Destination directory (default: ~/.cache/lacuna/v1_onnx).")
+    p.add_argument("--dest", type=Path, default=None, help="Destination directory (default: ~/.cache/lacuna/v2_onnx).")
     args = p.parse_args(argv)
     dest = download_model_bundle(repo_id=args.repo, revision=args.revision, target_dir=args.dest, variant=args.variant)
     print(f"[lacuna] Model bundle ready at {dest}")

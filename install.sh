@@ -11,8 +11,8 @@
 #   --repo <owner/repo>       GitHub repo hosting releases      (env: LACUNA_REPO)
 #   --version <vX.Y.Z|latest> Release tag to install            (env: LACUNA_VERSION, default: latest)
 #   --install-dir <dir>       Binary install directory          (env: LACUNA_INSTALL_DIR, default: ~/.local/bin)
-#   --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v1_onnx)
-#   --hf-repo <org/repo>      Download v1 model from HF Hub     (env: LACUNA_HF_REPO)
+#   --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v2_onnx)
+#   --hf-repo <org/repo>      Download v2 model from HF Hub     (env: LACUNA_HF_REPO)
 #   --hf-rev <rev>            Pinned Hugging Face revision      (env: LACUNA_HF_REVISION, default: main)
 #   --no-model                Install binary only (skip ~120 MB model download)
 #   --force-model             Re-download model weights even if already cached
@@ -25,10 +25,10 @@ set -eu
 
 REPO="${LACUNA_REPO:-StarpTech/lacuna}"
 VERSION="${LACUNA_VERSION:-latest}"
-MODEL_TAG="${LACUNA_MODEL_TAG:-model-v1}"
+MODEL_TAG="${LACUNA_MODEL_TAG:-model-v2}"
 INSTALL_DIR="${LACUNA_INSTALL_DIR:-${HOME}/.local/bin}"
 XDG_CACHE_BASE="${XDG_CACHE_HOME:-${HOME}/.cache}"
-MODEL_DIR="${LACUNA_MODEL_DIR:-${XDG_CACHE_BASE}/lacuna/v1_onnx}"
+MODEL_DIR="${LACUNA_MODEL_DIR:-${XDG_CACHE_BASE}/lacuna/v2_onnx}"
 HF_REPO="${LACUNA_HF_REPO:-}"
 HF_REV="${LACUNA_HF_REVISION:-main}"
 INSTALL_MODEL="1"
@@ -36,7 +36,7 @@ FORCE_MODEL="0"
 UNINSTALL="0"
 KEEP_MODEL="0"
 LOCAL_DIST=""
-MODEL_ARCHIVE="lacuna-model-v1.tar.gz"
+MODEL_ARCHIVE="lacuna-model-v2.tar.gz"
 
 usage() {
     cat <<'EOF'
@@ -52,8 +52,8 @@ Options (CLI flags or environment variables):
   --repo <owner/repo>       GitHub repo hosting releases      (env: LACUNA_REPO)
   --version <vX.Y.Z|latest> Release tag to install            (env: LACUNA_VERSION, default: latest)
   --install-dir <dir>       Binary install directory          (env: LACUNA_INSTALL_DIR, default: ~/.local/bin)
-  --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v1_onnx)
-  --hf-repo <org/repo>      Download v1 model from HF Hub     (env: LACUNA_HF_REPO)
+  --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v2_onnx)
+  --hf-repo <org/repo>      Download v2 model from HF Hub     (env: LACUNA_HF_REPO)
   --hf-rev <rev>            Pinned Hugging Face revision      (env: LACUNA_HF_REVISION, default: main)
   --no-model                Install binary only (skip ~120 MB model download)
   --force-model             Re-download model weights even if already cached
@@ -275,7 +275,7 @@ chmod 755 "${INSTALL_DIR}/lacuna.tmp"
 mv -f "${INSTALL_DIR}/lacuna.tmp" "${INSTALL_DIR}/lacuna"
 log "Installed binary -> ${INSTALL_DIR}/lacuna"
 
-# Install v1 QAT INT8 ONNX model bundle (~120 MB) unless --no-model was passed
+# Install v2 QAT INT8 ONNX model bundle (~120 MB) unless --no-model was passed
 if [ "$INSTALL_MODEL" = "1" ]; then
     if [ "$FORCE_MODEL" != "1" ] && [ -f "${MODEL_DIR}/model_int8.onnx" ] && [ -f "${MODEL_DIR}/crf_params.json" ] && [ -f "${MODEL_DIR}/tokenizer.json" ]; then
         log "Model bundle already present at ${MODEL_DIR} (skipping download; pass --force-model to refresh)."
@@ -290,7 +290,7 @@ if [ "$INSTALL_MODEL" = "1" ]; then
             tar -xzf "${TMP_DIR}/${MODEL_ARCHIVE}" -C "$MODEL_DIR"
             log "Installed model bundle -> ${MODEL_DIR}"
         elif [ -n "$HF_REPO" ]; then
-            log "Downloading v1 ONNX model bundle from Hugging Face (${HF_REPO}@${HF_REV})..."
+            log "Downloading v2 ONNX model bundle from Hugging Face (${HF_REPO}@${HF_REV})..."
             for fname in config.json crf_params.json crf_params.npz tokenizer.json model_int8.onnx; do
                 fetch_file "https://huggingface.co/${HF_REPO}/resolve/${HF_REV}/${fname}" "${MODEL_DIR}/${fname}" \
                     || err "Failed downloading ${fname} from Hugging Face repo ${HF_REPO}"
@@ -299,7 +299,7 @@ if [ "$INSTALL_MODEL" = "1" ]; then
         elif [ -z "$LOCAL_DIST" ]; then
             MODEL_URL="${BASE_URL}/${MODEL_ARCHIVE}"
             MODEL_BASE_URL="https://github.com/${REPO}/releases/download/${MODEL_TAG}"
-            log "Downloading v1 ONNX model bundle (~120 MB) from GitHub Releases..."
+            log "Downloading v2 ONNX model bundle (~120 MB) from GitHub Releases..."
             if fetch_file "$MODEL_URL" "${TMP_DIR}/${MODEL_ARCHIVE}" 2>/dev/null; then
                 if [ -f "${TMP_DIR}/checksums.txt" ]; then
                     verify_checksum "${TMP_DIR}/checksums.txt" "$MODEL_ARCHIVE" "${TMP_DIR}/${MODEL_ARCHIVE}"

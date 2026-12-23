@@ -1,6 +1,6 @@
 [project]
 name = "lacuna"
-version = "1.0.0"
+version = "1.0.1"
 description = "Sub-10ms 100% pure-neural multilingual secret scanner & pipeable redactor CLI (zero PyTorch required)"
 readme = "README.md"
 license = { text = "Apache-2.0" }

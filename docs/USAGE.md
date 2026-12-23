@@ -3,7 +3,7 @@
 ## Installation
 
 ### 1. Prebuilt Standalone Binary Installer (macOS & Linux — Zero Python)
-Installs the native `lacuna` binary (`~21 MB`, `~360 ms` cold start) into `~/.local/bin` and downloads the `136.5 MB` v1 QAT INT8 ONNX model bundle into `~/.cache/lacuna/v1_onnx` with SHA-256 verification:
+Installs the native `lacuna` binary (`~21 MB`, `~360 ms` cold start) into `~/.local/bin` and downloads the `136.5 MB` v2 QAT INT8 ONNX model bundle into `~/.cache/lacuna/v2_onnx` with SHA-256 verification:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/StarpTech/lacuna/main/install.sh | sh
 ```
@@ -13,7 +13,7 @@ Common installer flags:
 ```bash
 # Pin an exact release tag and install system-wide
 curl -fsSL https://raw.githubusercontent.com/StarpTech/lacuna/main/install.sh | \
-  sh -s -- --version v1.0.0 --install-dir /usr/local/bin
+  sh -s -- --version v1.0.1 --install-dir /usr/local/bin
 
 # Install binary only (manage model weights separately via LACUNA_MODEL_DIR)
 curl -fsSL https://raw.githubusercontent.com/StarpTech/lacuna/main/install.sh | \
@@ -43,7 +43,7 @@ echo 'smtp.login(user, "hunter2") # dev' | rust-cli/target/release/lacuna --reda
 uv tool install lacuna        # or: pipx install lacuna
 
 # Pre-download the ~136.5 MB QAT INT8 ONNX model once for offline / CI use
-lacuna download --repo StarpTech/lacuna-v1
+lacuna download --repo StarpTech/lacuna-v2
 ```
 
 ### 5. Homebrew *(macOS & Linux — see [Formula/lacuna.rb](../Formula/lacuna.rb))*
@@ -67,7 +67,7 @@ Add Lacuna to any repository's `.pre-commit-config.yaml` (backed by [.pre-commit
 ```yaml
 repos:
   - repo: https://github.com/StarpTech/lacuna
-    rev: v1.0.0
+    rev: v1.0.1
     hooks:
       - id: lacuna
 ```

@@ -27,15 +27,18 @@ jobs:
       - name: Verify zero-leakage eval suite integrity
         run: .venv/bin/lacuna benchmark --check-leakage
 
-      - name: Cache v1 ONNX model weights
+      - name: Log runner CPU model and AVX/VNNI capabilities
+        run: lscpu | grep -iE "(Model name|Architecture|Flags)" | head -n 5 || true
+
+      - name: Cache v2 ONNX model weights
         uses: actions/cache@v4
         with:
-          path: ~/.cache/lacuna/v1_onnx
-          key: lacuna-model-v1
+          path: ~/.cache/lacuna/v2_onnx
+          key: lacuna-model-v2
 
-      - name: Download v1 ONNX model bundle (if not cached)
+      - name: Download v2 ONNX model bundle (if not cached)
         run: |
-          if [ ! -f ~/.cache/lacuna/v1_onnx/model_int8.onnx ]; then
+          if [ ! -f ~/.cache/lacuna/v2_onnx/model_int8.onnx ]; then
             .venv/bin/lacuna download
           fi
 

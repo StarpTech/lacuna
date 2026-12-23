@@ -1,6 +1,6 @@
 [package]
 name = "lacuna"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "Sub-100ms cold-start native Rust CLI for Lacuna (Pure-Neural ONNX + Linear-Chain CRF)"
 license = "Apache-2.0"

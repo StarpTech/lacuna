@@ -199,11 +199,15 @@ def export_gen9_onnx_bundle(
     del _proto
 
     int8_path = out_dir / "model_int8.onnx"
+    # reduce_range=True (7-bit weights [-64, 63]) is mandatory for cross-CPU x86_64 safety:
+    # non-VNNI AVX2/AVX-512 CPUs execute U8S8 MatMulInteger via 16-bit VPMADDUBSW, which
+    # saturates/overflows with 8-bit weights (255*127*2 > 32767) but never overflows at 7-bit (32640 < 32767).
     quantize_dynamic(
         model_input=str(fp32_path),
         model_output=str(int8_path),
         weight_type=QuantType.QInt8,
         per_channel=True,
+        reduce_range=True,
         nodes_to_exclude=head_nodes,
         op_types_to_quantize=["MatMul", "Gemm", "Gather"],
     )
@@ -242,6 +246,7 @@ def export_gen9_onnx_bundle(
         "bio_labels": list(BIO_LABELS),
         "rubric_flags": list(RUBRIC_FLAGS),
         "default_onnx_file": "model_int8.onnx",
+        "quantization": {"weight_type": "QInt8", "per_channel": True, "reduce_range": True},
         "files": {
             "model.onnx": {
                 "size_mb": round(fp32_path.stat().st_size / (1024 * 1024), 2),
@@ -320,6 +325,6 @@ if __name__ == "__main__":
     root = Path(__file__).resolve().parents[2]
     export_gen9_onnx_bundle(
         ckpt_dir=root / "checkpoints" / "gen_13_single_tier_crf",
-        out_dir=root / "checkpoints" / "v1_onnx",
+        out_dir=root / "checkpoints" / "v2_onnx",
         generation=13,
     )
