@@ -25,6 +25,15 @@
 <meta name="twitter:image:alt" content="Lacuna: Keep secrets out of your AI agents. Local guard for AI agents. Below, a message with its password cut out of the page.">
 
 <meta name="theme-color" content="#ffffff">
+<script>
+// Before first paint: the visitor's saved choice, otherwise the system theme.
+{
+  let saved;
+  try { saved = localStorage.getItem('theme'); } catch {}
+  const dark = saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+}
+</script>
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -89,10 +98,13 @@
 
 <div class="sheet">
   <header class="band">
-    <a class="logo" href="#top" id="top"><img src="logo.svg" alt="Lacuna" width="156" height="36"></a>
+    <a class="logo" href="#top" id="top"><img class="on-light" src="logo.svg" alt="Lacuna" width="156" height="36"><img class="on-dark" src="logo-dark.svg" alt="Lacuna" width="156" height="36"></a>
     <nav>
       <a href="#install">Install</a>
       <a href="https://github.com/leverage-computer/lacuna">GitHub</a>
+      <button id="theme" type="button" role="switch" aria-checked="false" aria-label="Dark mode">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="on-light"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v2M12 20.5v2M1.5 12h2M20.5 12h2M4.6 4.6 6 6M18 18l1.4 1.4M4.6 19.4 6 18M18 6l1.4-1.4"/></g><path class="on-dark" d="M20.5 14A9 9 0 1 1 10 3.5 7 7 0 0 0 20.5 14z"/></svg>
+      </button>
     </nav>
   </header>
 
@@ -152,8 +164,8 @@ DB_PASS=<mark>&lt;REDACTED_GENERIC_PASSWORD_SECRET_1&gt;</mark></code></pre>
         <h2>Plugins for your agent</h2>
         <ul>
           <li><img src="icons/claude.svg" alt="" width="28" height="28">Claude Code</li>
-          <li><img src="icons/codex.svg" alt="" width="28" height="28">Codex</li>
-          <li><img src="icons/opencode.svg" alt="" width="28" height="28">OpenCode</li>
+          <li><img class="mono" src="icons/codex.svg" alt="" width="28" height="28">Codex</li>
+          <li><img class="mono" src="icons/opencode.svg" alt="" width="28" height="28">OpenCode</li>
         </ul>
         <p>Coming soon.</p>
       </div>

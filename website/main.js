@@ -24,6 +24,29 @@
     setCut(!wall.classList.contains('cut'));
   });
 
+  // Light and dark: follows the system until the visitor picks the other one.
+  const theme = document.getElementById('theme');
+  const system = matchMedia('(prefers-color-scheme: dark)');
+  const setTheme = (dark) => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    theme.ariaChecked = dark;
+    document.querySelector('meta[name="theme-color"]').content = dark ? '#101118' : '#ffffff';
+  };
+  const store = (action, ...args) => {
+    try { return localStorage[action]('theme', ...args); } catch { return null; }
+  };
+
+  setTheme(document.documentElement.dataset.theme === 'dark');
+  theme.addEventListener('click', () => {
+    const dark = document.documentElement.dataset.theme !== 'dark';
+    setTheme(dark);
+    if (dark === system.matches) store('removeItem');
+    else store('setItem', dark ? 'dark' : 'light');
+  });
+  system.addEventListener('change', () => {
+    if (!store('getItem')) setTheme(system.matches);
+  });
+
   document.querySelectorAll('[data-copy]').forEach((button) => {
     const code = document.getElementById(button.dataset.copy);
     button.addEventListener('click', async () => {
