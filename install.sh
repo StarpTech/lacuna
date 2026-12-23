@@ -197,6 +197,20 @@ fetch_file() {
     curl -fsSL --retry 3 --retry-delay 2 "$url" -o "$dest"
 }
 
+fetch_with_progress() {
+    url="$1"
+    dest="$2"
+    if [ -t 2 ]; then
+        curl -fL --progress-bar --retry 3 --retry-delay 2 "$url" -o "$dest"
+    else
+        curl -fsSL --retry 3 --retry-delay 2 "$url" -o "$dest"
+    fi
+}
+
+url_exists() {
+    curl -fsSL --range 0-0 -o /dev/null "$1" 2>/dev/null
+}
+
 resolve_latest_tag() {
     # Resolve latest tag via HTTP redirect (avoids unauthenticated GitHub API rate limits)
     latest_url="https://github.com/${REPO}/releases/latest"
@@ -250,7 +264,7 @@ else
     BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
 
     log "Downloading ${ARCHIVE_NAME} (${TARGET})..."
-    fetch_file "${BASE_URL}/${ARCHIVE_NAME}" "${TMP_DIR}/${ARCHIVE_NAME}" \
+    fetch_with_progress "${BASE_URL}/${ARCHIVE_NAME}" "${TMP_DIR}/${ARCHIVE_NAME}" \
         || err "Failed to download ${BASE_URL}/${ARCHIVE_NAME}"
 
     if fetch_file "${BASE_URL}/checksums.txt" "${TMP_DIR}/checksums.txt" 2>/dev/null; then
@@ -292,21 +306,36 @@ if [ "$INSTALL_MODEL" = "1" ]; then
         elif [ -n "$HF_REPO" ]; then
             log "Downloading v2 ONNX model bundle from Hugging Face (${HF_REPO}@${HF_REV})..."
             for fname in config.json crf_params.json crf_params.npz tokenizer.json model_int8.onnx; do
-                fetch_file "https://huggingface.co/${HF_REPO}/resolve/${HF_REV}/${fname}" "${MODEL_DIR}/${fname}" \
-                    || err "Failed downloading ${fname} from Hugging Face repo ${HF_REPO}"
+                if [ "$fname" = "model_int8.onnx" ] || [ "$fname" = "tokenizer.json" ]; then
+                    log "  -> ${fname}"
+                    fetch_with_progress "https://huggingface.co/${HF_REPO}/resolve/${HF_REV}/${fname}" "${MODEL_DIR}/${fname}" \
+                        || err "Failed downloading ${fname} from Hugging Face repo ${HF_REPO}"
+                else
+                    fetch_file "https://huggingface.co/${HF_REPO}/resolve/${HF_REV}/${fname}" "${MODEL_DIR}/${fname}" \
+                        || err "Failed downloading ${fname} from Hugging Face repo ${HF_REPO}"
+                fi
             done
             log "Installed model bundle -> ${MODEL_DIR}"
         elif [ -z "$LOCAL_DIST" ]; then
             MODEL_URL="${BASE_URL}/${MODEL_ARCHIVE}"
             MODEL_BASE_URL="https://github.com/${REPO}/releases/download/${MODEL_TAG}"
             log "Downloading v2 ONNX model bundle (~120 MB) from GitHub Releases..."
-            if fetch_file "$MODEL_URL" "${TMP_DIR}/${MODEL_ARCHIVE}" 2>/dev/null; then
+            use_release_model="0"
+            if [ -f "${TMP_DIR}/checksums.txt" ]; then
+                if awk -v f="$MODEL_ARCHIVE" '$2 == f || $2 == ("*" f) {found=1; exit} END {exit !found}' "${TMP_DIR}/checksums.txt"; then
+                    use_release_model="1"
+                fi
+            elif url_exists "$MODEL_URL"; then
+                use_release_model="1"
+            fi
+
+            if [ "$use_release_model" = "1" ] && fetch_with_progress "$MODEL_URL" "${TMP_DIR}/${MODEL_ARCHIVE}"; then
                 if [ -f "${TMP_DIR}/checksums.txt" ]; then
                     verify_checksum "${TMP_DIR}/checksums.txt" "$MODEL_ARCHIVE" "${TMP_DIR}/${MODEL_ARCHIVE}"
                 fi
                 tar -xzf "${TMP_DIR}/${MODEL_ARCHIVE}" -C "$MODEL_DIR"
                 log "Installed model bundle -> ${MODEL_DIR}"
-            elif fetch_file "${MODEL_BASE_URL}/${MODEL_ARCHIVE}" "${TMP_DIR}/${MODEL_ARCHIVE}"; then
+            elif fetch_with_progress "${MODEL_BASE_URL}/${MODEL_ARCHIVE}" "${TMP_DIR}/${MODEL_ARCHIVE}"; then
                 if fetch_file "${MODEL_BASE_URL}/checksums.txt" "${TMP_DIR}/model_checksums.txt" 2>/dev/null; then
                     verify_checksum "${TMP_DIR}/model_checksums.txt" "$MODEL_ARCHIVE" "${TMP_DIR}/${MODEL_ARCHIVE}"
                 fi
