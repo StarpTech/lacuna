@@ -9,6 +9,8 @@
 
 Block or surgically redact secrets in **4-10 ms on CPU**. Fully offline, zero regex, zero allowlists.
 
+<a href="https://leverage.computer/"><img src="https://leverage.computer/icon.svg" alt="" height="20" align="center"></a>&nbsp; Made by the team at **[Leverage](https://leverage.computer/)**, the AI-native operating system for startups
+
 [![Website](https://img.shields.io/badge/website-lacuna--scanner.vercel.app-1a35c8?style=flat-square)](https://lacuna-scanner.vercel.app/)
 [![Release](https://img.shields.io/github/v/release/StarpTech/lacuna?style=flat-square&color=1a35c8)](https://github.com/StarpTech/lacuna/releases/latest)
 [![Runtime](https://img.shields.io/badge/model-136%20MB%20ONNX%20%7C%20CPU-16a34a?style=flat-square)](docs/ARCHITECTURE.md)
@@ -112,8 +114,6 @@ Read the full breakdown in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
 <div align="center">
 
-Made by the team at **[Leverage](https://leverage.computer/)**, the AI-native operating system for startups.
-
-<sub>Licensed under the [Apache 2.0 License](LICENSE).</sub>
+Licensed under the [Apache 2.0 License](LICENSE).
 
 </div>
