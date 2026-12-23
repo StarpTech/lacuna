@@ -102,20 +102,23 @@ s b {
 #toggle:hover { background: var(--ink); color: var(--paper); }
 
 /* A quiet band of its own between the hero and the usage sections. */
-.proof { background: var(--raised); }
+.proof { background: var(--raised); padding-block: clamp(40px, 4.4vw, 64px); }
+.proof > svg { position: absolute; }
 .guard, .proof ul { display: grid; gap: 40px clamp(32px, 4.4vw, 64px); }
-.guard { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: clamp(32px, 4vw, 60px); }
+.guard { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: clamp(28px, 2.6vw, 40px); }
 /* Each dot is a password. It stops on the line or falls past it. */
 .guard figure { margin: 0; }
 .guard svg { display: block; width: 100%; }
-.guard path { stroke: var(--ink); stroke-width: 2; }
+.guard path { stroke: var(--accent); stroke-width: 2; }
+.broken path { stroke: var(--soft); stroke-dasharray: 14 9; }
+.broken .glow { display: none; }
 .stop { fill: var(--accent); }
 .leak { fill: var(--leak); }
-.guard figcaption { display: flex; justify-content: space-between; margin-bottom: 28px; font-size: 20px; font-weight: 700; }
+.guard figcaption { display: flex; justify-content: space-between; margin-bottom: 14px; font-size: 20px; font-weight: 700; }
 .guard strong { color: var(--leak); }
-.proof p { max-width: none; margin-top: clamp(32px, 3.4vw, 52px); color: var(--soft); font-size: 15px; }
+.proof p { max-width: none; margin-top: 28px; color: var(--soft); font-size: 15px; }
 .proof p a { white-space: nowrap; }
-.proof ul { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: clamp(48px, 5vw, 76px) 0 0; padding: 0; list-style: none; color: var(--soft); }
+.proof ul { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: clamp(32px, 3vw, 44px) 0 0; padding: 0; list-style: none; color: var(--soft); }
 .proof li strong { display: block; margin-bottom: 6px; color: var(--ink); font-size: clamp(24px, 2.5vw, 36px); line-height: 1.1; letter-spacing: -.03em; white-space: nowrap; }
 
 .use { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 56px clamp(32px, 4.4vw, 64px); }
