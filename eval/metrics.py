@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Sequence
 
 from eval.gold_benchmark import GoldExample
@@ -29,6 +29,10 @@ class EvalReport:
     exact_span_f1: float = 0.0
     zero_leak_rate: float = 0.0
     syntax_valid_rate: float | None = None
+    prompt_fp_ids: list[str] = field(default_factory=list)
+    prompt_fn_ids: list[str] = field(default_factory=list)
+    syntax_fail_ids: list[str] = field(default_factory=list)
+    span_split_ids: list[str] = field(default_factory=list)
 
 
 def _spans_overlap(a_start: int, a_end: int, b_start: int, b_end: int, min_iou: float = 0.5) -> bool:
@@ -53,6 +57,10 @@ def evaluate_predictions(
     exact_tp = exact_fp = exact_fn = 0
     zero_leak_ok = zero_leak_total = 0
     syntax_ok = syntax_total = 0
+    prompt_fp_ids: list[str] = []
+    prompt_fn_ids: list[str] = []
+    syntax_fail_ids: list[str] = []
+    span_split_ids: list[str] = []
 
     bucket_hits: dict[str, int] = defaultdict(int)
     bucket_totals: dict[str, int] = defaultdict(int)
@@ -76,9 +84,11 @@ def evaluate_predictions(
                 bucket_hits[ex.bucket] += 1
             else:
                 fn += 1
+                prompt_fn_ids.append(ex.id)
         else:
             if pred_flag:
                 fp += 1
+                prompt_fp_ids.append(ex.id)
                 if is_hn:
                     hn_fp += 1
             else:
@@ -86,6 +96,9 @@ def evaluate_predictions(
                 bucket_hits[ex.bucket] += 1
             if is_hn:
                 hn_total += 1
+
+        if gold_flag and len(ex.spans) == 1 and len(pred_spans) > 1:
+            span_split_ids.append(ex.id)
 
         # 1. Loose IoU >= 0.45 span matching
         matched_gold: set[int] = set()
@@ -129,6 +142,8 @@ def evaluate_predictions(
                 ok, _ = verify_syntax_fn(fmt, red)
                 if ok:
                     syntax_ok += 1
+                else:
+                    syntax_fail_ids.append(ex.id)
 
     prompt_recall = tp / max(1, tp + fn)
     prompt_precision = tp / max(1, tp + fp)
@@ -178,6 +193,10 @@ def evaluate_predictions(
         exact_span_f1=round(exact_span_f1, 4),
         zero_leak_rate=round(zero_leak_rate, 4),
         syntax_valid_rate=syntax_valid_rate,
+        prompt_fp_ids=prompt_fp_ids,
+        prompt_fn_ids=prompt_fn_ids,
+        syntax_fail_ids=syntax_fail_ids,
+        span_split_ids=span_split_ids,
     )
 
 

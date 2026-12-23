@@ -1,0 +1,336 @@
+"""Automated Retain/Drop Regression Gate for Lacuna Model Generations.
+
+Compares a candidate model's JSON benchmark audit against the promoted baseline audit
+(`eval/v3_baseline_audit.json` by default), checking:
+  1. Zero-leakage & `eval/suite_manifest.json` integrity (when `--train-file` is passed or locally present)
+  2. Aggregate quality thresholds across Core-4, Blind-7, All-16, X8 Syntax, and X9 Chat/IDs
+  3. Per-suite emergency circuit breakers (no suite may drop > 1.5% F1 or spike > 2.5% FPR)
+  4. Per-row flip audit (exact count & IDs of FIXED vs REGRESSED examples across every suite)
+  5. Optional clean-codebase zero-FP sweep on Lacuna's own clean production source files
+  6. CPU latency guardrail
+
+Usage:
+  # Compare an existing candidate audit JSON against the promoted baseline:
+  PYTHONPATH=src:. .venv/bin/python -m eval.regression_gate \
+    --baseline eval/v3_baseline_audit.json \
+    --candidate eval/latest_benchmark.json
+
+  # Run full 17-suite benchmark on a new checkpoint and gate it in one command:
+  PYTHONPATH=src:. .venv/bin/python -m eval.regression_gate \
+    --checkpoint checkpoints/gen_15_onnx \
+    --train-file data/gen15_pure_train.jsonl
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from eval.run_benchmarks import check_zero_leakage, run_cli
+from lacuna import Lacuna
+from lacuna.taxonomy import PolicyConfig
+
+CORE4_SUITES = ("creddata", "edges", "agentic", "public")
+BLIND7_SUITES = (
+    "x1-kingfisher",
+    "x2-arthur",
+    "x3-yelp",
+    "x4-umd-pci",
+    "x5-creddetx",
+    "x6-egemma-sec",
+    "x7-lookalikes",
+)
+ALL16_SUITES = (
+    "creddata",
+    "edges",
+    "agentic",
+    "syntax",
+    "public",
+    "gold",
+    "stress",
+    "betterleaks-rules",
+    "gitleaks-rules",
+    "x1-kingfisher",
+    "x2-arthur",
+    "x3-yelp",
+    "x4-umd-pci",
+    "x5-creddetx",
+    "x6-egemma-sec",
+    "x7-lookalikes",
+)
+
+# Clean production source files in this repo (contain zero example secrets; must produce 0 FPs!)
+CLEAN_CODEBASE_FILES = (
+    "src/lacuna/taxonomy.py",
+    "src/lacuna/redactor.py",
+    "src/lacuna/crf_model.py",
+    "src/lacuna/onnx_crf_engine.py",
+    "src/lacuna/pure_neural_engine.py",
+    "src/lacuna/gemma4_teacher.py",
+    "rust-cli/src/main.rs",
+    "website/style.css",
+    "website/main.js",
+)
+
+
+def _mean_metric(suites: dict[str, Any], names: tuple[str, ...], field: str, pct: bool = True) -> float | None:
+    vals = [
+        float(suites[k]["lacuna"][field])
+        for k in names
+        if k in suites and field in suites[k].get("lacuna", {}) and suites[k]["lacuna"][field] is not None
+    ]
+    if not vals:
+        return None
+    m = float(np.mean(vals))
+    return m * 100.0 if pct else m
+
+
+def _suite_fail_set(suite_obj: dict[str, Any]) -> tuple[set[str], set[str], set[str], set[str]]:
+    lac = suite_obj.get("lacuna", {})
+    return (
+        set(lac.get("prompt_fp_ids", [])),
+        set(lac.get("prompt_fn_ids", [])),
+        set(lac.get("syntax_fail_ids", [])),
+        set(lac.get("span_split_ids", [])),
+    )
+
+
+def run_clean_codebase_sweep(root: Path, checkpoint: Path | None = None, onnx_file: str | None = None) -> list[tuple[str, list[str]]]:
+    """Scan clean production source files in the repo and return any false-positive files."""
+    shield = Lacuna(checkpoint_dir=checkpoint, onnx_file=onnx_file)
+    policy = PolicyConfig()
+    hits: list[tuple[str, list[str]]] = []
+    for rel in CLEAN_CODEBASE_FILES:
+        p = root / rel
+        if not p.is_file():
+            continue
+        dec = shield.scan(p.read_text(encoding="utf-8", errors="replace"), policy)
+        if dec.action != "allow":
+            hits.append((rel, [f"{sp.label}:{sp.text[:24]!r}" for sp in dec.spans]))
+    return hits
+
+
+def evaluate_gate(
+    baseline_path: Path,
+    candidate_path: Path,
+    *,
+    root: Path,
+    train_file: Path | None = None,
+    checkpoint: Path | None = None,
+    onnx_file: str | None = None,
+    skip_codebase_sweep: bool = False,
+    skip_leakage: bool = False,
+) -> tuple[bool, list[str]]:
+    base_raw = json.loads(baseline_path.read_text(encoding="utf-8"))
+    cand_raw = json.loads(candidate_path.read_text(encoding="utf-8"))
+    base_s = base_raw["suites"]
+    cand_s = cand_raw["suites"]
+    common = [k for k in cand_s if k in base_s]
+
+    failures: list[str] = []
+
+    # 1. Zero-leakage & manifest audit
+    if not skip_leakage:
+        leaks = check_zero_leakage(root, train_file)
+        if leaks > 0:
+            failures.append(f"Leakage / manifest integrity check failed ({leaks} violations)")
+
+    # 2. Per-suite A/B table & per-row flip accounting
+    print("\n### Lacuna Regression Gate — A/B Scorecard\n")
+    print("| Suite | Base F1 (FPR) | Cand F1 (FPR) | Δ F1 | Δ FPR | Cand Exact | Flips (+fix / -reg) |")
+    print("| :--- | :---: | :---: | :---: | :---: | :---: | :---: |")
+
+    total_fixed = 0
+    total_regressed = 0
+    regressed_details: list[str] = []
+
+    for k in common:
+        b = base_s[k]["lacuna"]
+        c = cand_s[k]["lacuna"]
+        b_f1, c_f1 = b["prompt_f1"] * 100.0, c["prompt_f1"] * 100.0
+        b_fpr, c_fpr = b["benign_fpr"] * 100.0, c["benign_fpr"] * 100.0
+        d_f1 = c_f1 - b_f1
+        d_fpr = c_fpr - b_fpr
+        c_ex = c.get("exact_span_f1", 0.0) * 100.0
+
+        bfp, bfn, bsyn, bspl = _suite_fail_set(base_s[k])
+        cfp, cfn, csyn, cspl = _suite_fail_set(cand_s[k])
+        b_prompt_fail = bfp | bfn
+        c_prompt_fail = cfp | cfn
+        fixed_ids = sorted(b_prompt_fail - c_prompt_fail)
+        reg_ids = sorted(c_prompt_fail - b_prompt_fail)
+        syn_reg = sorted(csyn - bsyn)
+        spl_reg = sorted(cspl - bspl)
+        total_fixed += len(fixed_ids)
+        total_regressed += len(reg_ids)
+
+        if reg_ids:
+            regressed_details.append(f"  - `{k}` prompt regressions ({len(reg_ids)}): {reg_ids[:8]}")
+        if syn_reg:
+            regressed_details.append(f"  - `{k}` syntax regressions ({len(syn_reg)}): {syn_reg[:8]}")
+        if spl_reg:
+            regressed_details.append(f"  - `{k}` single-span split regressions ({len(spl_reg)}): {spl_reg[:8]}")
+
+        print(
+            f"| `{k}` | {b_f1:.1f}% ({b_fpr:.1f}%) | {c_f1:.1f}% ({c_fpr:.1f}%) | "
+            f"{d_f1:+.2f}% | {d_fpr:+.2f}% | {c_ex:.1f}% | +{len(fixed_ids)} / -{len(reg_ids)} |"
+        )
+
+        # Per-suite emergency circuit breaker
+        if d_f1 < -1.50:
+            failures.append(f"Suite `{k}` F1 dropped {d_f1:+.2f}% (limit: -1.50%)")
+        if d_fpr > 2.50:
+            failures.append(f"Suite `{k}` FPR spiked {d_fpr:+.2f}% (limit: +2.50%)")
+
+    # 3. Aggregate metrics
+    b_c4_f1, c_c4_f1 = _mean_metric(base_s, CORE4_SUITES, "prompt_f1"), _mean_metric(cand_s, CORE4_SUITES, "prompt_f1")
+    b_c4_fpr, c_c4_fpr = _mean_metric(base_s, CORE4_SUITES, "benign_fpr"), _mean_metric(cand_s, CORE4_SUITES, "benign_fpr")
+    b_b7_f1, c_b7_f1 = _mean_metric(base_s, BLIND7_SUITES, "prompt_f1"), _mean_metric(cand_s, BLIND7_SUITES, "prompt_f1")
+    b_a16_f1, c_a16_f1 = _mean_metric(base_s, ALL16_SUITES, "prompt_f1"), _mean_metric(cand_s, ALL16_SUITES, "prompt_f1")
+    b_a16_ex, c_a16_ex = _mean_metric(base_s, ALL16_SUITES, "exact_span_f1"), _mean_metric(cand_s, ALL16_SUITES, "exact_span_f1")
+    b_p50, c_p50 = _mean_metric(base_s, CORE4_SUITES, "p50_ms", pct=False), _mean_metric(cand_s, CORE4_SUITES, "p50_ms", pct=False)
+
+    print("\n### Aggregate Gates\n")
+    if b_c4_f1 is not None and c_c4_f1 is not None and b_c4_fpr is not None and c_c4_fpr is not None:
+        print(f"- **Core-4 Macro F1:** {b_c4_f1:.2f}% -> **{c_c4_f1:.2f}%** ({c_c4_f1 - b_c4_f1:+.2f}%) | Avg FPR: {b_c4_fpr:.2f}% -> **{c_c4_fpr:.2f}%** ({c_c4_fpr - b_c4_fpr:+.2f}%)")
+        if (c_c4_f1 - b_c4_f1) < -0.15:
+            failures.append(f"Core-4 Macro F1 regressed {c_c4_f1 - b_c4_f1:+.2f}% (limit: -0.15%)")
+        if c_c4_fpr > 0.50 or (c_c4_fpr - b_c4_fpr) > 0.15:
+            failures.append(f"Core-4 Avg FPR failed: {c_c4_fpr:.2f}% (delta {c_c4_fpr - b_c4_fpr:+.2f}%, cap 0.50% / +0.15%)")
+
+    if b_b7_f1 is not None and c_b7_f1 is not None:
+        print(f"- **Blind-7 Macro F1:** {b_b7_f1:.2f}% -> **{c_b7_f1:.2f}%** ({c_b7_f1 - b_b7_f1:+.2f}%)")
+        if (c_b7_f1 - b_b7_f1) < -0.10:
+            failures.append(f"Blind-7 Macro F1 regressed {c_b7_f1 - b_b7_f1:+.2f}% (limit: -0.10%)")
+
+    if b_a16_f1 is not None and c_a16_f1 is not None:
+        print(f"- **All-16 Macro F1:** {b_a16_f1:.2f}% -> **{c_a16_f1:.2f}%** ({c_a16_f1 - b_a16_f1:+.2f}%)")
+        if (c_a16_f1 - b_a16_f1) < -0.10:
+            failures.append(f"All-16 Macro F1 regressed {c_a16_f1 - b_a16_f1:+.2f}% (limit: -0.10%)")
+
+    if b_a16_ex is not None and c_a16_ex is not None:
+        print(f"- **All-16 Exact Span F1:** {b_a16_ex:.2f}% -> **{c_a16_ex:.2f}%** ({c_a16_ex - b_a16_ex:+.2f}%)")
+        if (c_a16_ex - b_a16_ex) < -0.25:
+            failures.append(f"All-16 Exact Span F1 regressed {c_a16_ex - b_a16_ex:+.2f}% (limit: -0.25%)")
+
+    if "syntax" in base_s and "syntax" in cand_s:
+        b_syn = (base_s["syntax"]["lacuna"].get("syntax_valid_rate") or 0.0) * 100.0
+        c_syn = (cand_s["syntax"]["lacuna"].get("syntax_valid_rate") or 0.0) * 100.0
+        c_syn_fpr = cand_s["syntax"]["lacuna"]["benign_fpr"] * 100.0
+        print(f"- **X8 Syntax OK:** {b_syn:.2f}% -> **{c_syn:.2f}%** ({c_syn - b_syn:+.2f}%) | FPR: **{c_syn_fpr:.2f}%**")
+        if c_syn < 99.0 or (c_syn - b_syn) < -0.80:
+            failures.append(f"X8 Syntax OK failed: {c_syn:.2f}% (min 99.0%, max drop -0.80%)")
+        if c_syn_fpr > 0.0:
+            failures.append(f"X8 Hard-Negative FPR must stay 0.0% (got {c_syn_fpr:.2f}%)")
+
+    if "x9-chat-ids" in base_s and "x9-chat-ids" in cand_s:
+        bx9, cx9 = base_s["x9-chat-ids"]["lacuna"], cand_s["x9-chat-ids"]["lacuna"]
+        d_x9_f1 = (cx9["prompt_f1"] - bx9["prompt_f1"]) * 100.0
+        d_x9_fpr = (cx9["benign_fpr"] - bx9["benign_fpr"]) * 100.0
+        d_x9_ex = (cx9["exact_span_f1"] - bx9["exact_span_f1"]) * 100.0
+        b_spl = len(bx9.get("span_split_ids", []))
+        c_spl = len(cx9.get("span_split_ids", []))
+        print(
+            f"- **X9 Chat/IDs/UUID/SHA/IBAN:** F1 {bx9['prompt_f1']*100:.2f}% -> **{cx9['prompt_f1']*100:.2f}%** ({d_x9_f1:+.2f}%) | "
+            f"FPR {bx9['benign_fpr']*100:.2f}% -> **{cx9['benign_fpr']*100:.2f}%** ({d_x9_fpr:+.2f}%) | "
+            f"Exact {bx9['exact_span_f1']*100:.2f}% -> **{cx9['exact_span_f1']*100:.2f}%** | Span Splits: {b_spl} -> {c_spl}"
+        )
+        if d_x9_f1 < -0.20:
+            failures.append(f"X9 F1 regressed {d_x9_f1:+.2f}% (limit: -0.20%)")
+        if d_x9_fpr > 0.50:
+            failures.append(f"X9 FPR regressed {d_x9_fpr:+.2f}% (limit: +0.50%)")
+        if d_x9_ex < -0.50:
+            failures.append(f"X9 Exact Span F1 regressed {d_x9_ex:+.2f}% (limit: -0.50%)")
+        if c_spl > b_spl:
+            failures.append(f"X9 single-span splits increased: {b_spl} -> {c_spl}")
+
+    if b_p50 is not None and c_p50 is not None:
+        print(f"- **Core-4 CPU p50 Latency:** {b_p50:.2f} ms -> **{c_p50:.2f} ms**")
+        if c_p50 > max(b_p50 * 1.25, b_p50 + 2.0):
+            failures.append(f"Core-4 CPU p50 latency regressed: {b_p50:.2f}ms -> {c_p50:.2f}ms")
+
+    print(f"- **Per-Row Prompt Flips:** **+{total_fixed} fixed / -{total_regressed} regressed** (net {total_fixed - total_regressed:+d})")
+    if regressed_details:
+        print("\n### Regressed Row IDs (Inspect Before Promotion)")
+        for line in regressed_details:
+            print(line)
+
+    # 4. Clean codebase real-file zero-FP sweep
+    if not skip_codebase_sweep:
+        hits = run_clean_codebase_sweep(root, checkpoint=checkpoint, onnx_file=onnx_file)
+        print(f"\n- **Clean Codebase Sweep ({len(CLEAN_CODEBASE_FILES)} repo files):** {len(hits)} false positives")
+        if hits:
+            for rel, sp_strs in hits:
+                print(f"  - FP in `{rel}`: {sp_strs}")
+            failures.append(f"Clean codebase sweep flagged {len(hits)} clean repo file(s)")
+
+    passed = len(failures) == 0
+    print("\n" + ("=" * 72))
+    if passed:
+        print("GATE VERDICT: PASS — Candidate clears all regression gates (ELIGIBLE TO PROMOTE)")
+    else:
+        print("GATE VERDICT: FAIL — DO NOT PROMOTE")
+        for f in failures:
+            print(f"  [FAIL] {f}")
+    print("=" * 72)
+    return passed, failures
+
+
+def main(argv: list[str] | None = None) -> int:
+    root = Path(__file__).resolve().parents[1]
+    parser = argparse.ArgumentParser(description="Automated Retain/Drop Regression Gate for Lacuna.")
+    parser.add_argument(
+        "--baseline",
+        type=Path,
+        default=root / "eval" / "v3_baseline_audit.json",
+        help="Promoted baseline benchmark JSON (default: eval/v3_baseline_audit.json).",
+    )
+    parser.add_argument(
+        "--candidate",
+        type=Path,
+        default=None,
+        help="Candidate benchmark JSON. If omitted (or with --run), runs `lacuna benchmark --suites all` first.",
+    )
+    parser.add_argument("--suites", default="all", help="Suites to run when executing benchmark directly (default: all).")
+    parser.add_argument("--run", action="store_true", help="Force running the benchmark even if --candidate exists.")
+    parser.add_argument("--checkpoint", type=Path, default=None, help="Model directory to benchmark & sweep.")
+    parser.add_argument("--onnx-file", default=None, help="Optional ONNX filename (model_int8.onnx or model.onnx).")
+    parser.add_argument("--train-file", type=Path, default=None, help="Training JSONL path for zero-leakage verification.")
+    parser.add_argument("--skip-codebase-sweep", action="store_true", help="Skip scanning clean repo source files.")
+    parser.add_argument("--skip-leakage", action="store_true", help="Skip zero-leakage / manifest verification.")
+    args = parser.parse_args(argv)
+
+    cand_path = args.candidate
+    if args.run or cand_path is None or not cand_path.exists():
+        cand_path = cand_path or (root / "eval" / "latest_benchmark.json")
+        bench_argv = ["--suites", args.suites, "--json-out", str(cand_path)]
+        if args.checkpoint is not None:
+            bench_argv.extend(["--checkpoint", str(args.checkpoint)])
+        if args.onnx_file is not None:
+            bench_argv.extend(["--onnx-file", args.onnx_file])
+        run_cli(bench_argv)
+
+    if not args.baseline.exists():
+        print(f"[Gate Error] Baseline JSON not found: {args.baseline}", file=sys.stderr)
+        return 2
+
+    passed, _ = evaluate_gate(
+        args.baseline,
+        cand_path,
+        root=root,
+        train_file=args.train_file,
+        checkpoint=args.checkpoint,
+        onnx_file=args.onnx_file,
+        skip_codebase_sweep=args.skip_codebase_sweep,
+        skip_leakage=args.skip_leakage,
+    )
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

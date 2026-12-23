@@ -67,8 +67,8 @@ Rather than hand-writing regex patches whenever a failure appeared, we ran **14 
 │   │   └── pure_neural_engine.py # Optional PyTorch GPU/MPS backend
 │   └── training/                 # Iterative adversarial training, 4-way LwF-QAT & multi-corpus pipelines
 ├── rust-cli/                     # Standalone 21 MB native Rust CLI (`lacuna`, ~360 ms cold start on Apple M5 Pro)
-├── eval/                         # 16 locked zero-leakage eval suites, suite_manifest.json & runners
-├── tests/                        # 64 tests: unit, real-parser syntax preservation, 33+ hard negs, 20 KB seams, installer & Rust parity
+├── eval/                         # 17 locked zero-leakage eval suites, suite_manifest.json, regression_gate.py & runners
+├── tests/                        # 67 tests: unit, real-parser syntax preservation, 33+ hard negs, clean-codebase sweep, 20 KB seams, gate, installer & Rust parity
 ├── website/                      # Static landing page (https://lacuna-scanner.vercel.app/)
 ├── checkpoints/v3_onnx/          # Exported v3 QAT INT8 ONNX model bundle (136.5 MB, gitignored)
 ├── docs/                         # Detailed usage & architecture guides
@@ -77,5 +77,5 @@ Rather than hand-writing regex patches whenever a failure appeared, we ran **14 
 ├── Dockerfile                    # Slim zero-PyTorch CPU CLI container
 ├── Makefile                      # Install, Rust build, export, dist, test & benchmark shortcuts
 ├── AGENTS.md                     # Architectural invariants, LwF-QAT discipline & immutable release rules
-└── BENCHMARKS.md                 # Full 16-suite methodology & retain/drop ablation audit
+└── BENCHMARKS.md                 # Full 17-suite methodology, X9 regression gate & retain/drop ablation audit
 ```

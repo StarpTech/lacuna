@@ -1,5 +1,5 @@
 export PATH := $(HOME)/.local/bin:/opt/homebrew/bin:$(PATH)
-.PHONY: install install-train export-onnx build-rust build-dist test test-syntax benchmark-fast benchmark-syntax benchmark-blind benchmark check-leakage docker-build
+.PHONY: install install-train export-onnx build-rust build-dist test test-syntax benchmark-fast benchmark-syntax benchmark-blind benchmark-x9 benchmark gate gate-run check-leakage docker-build
 
 PYTHON := .venv/bin/python
 LACUNA := .venv/bin/lacuna
@@ -41,8 +41,19 @@ benchmark-syntax:
 benchmark-blind:
 	$(LACUNA) benchmark --suites blind
 
+benchmark-x9:
+	$(LACUNA) benchmark --suites x9
+
 benchmark:
 	$(LACUNA) benchmark --suites all --compare betterleaks,gitleaks --json-out eval/latest_benchmark.json
+
+# Compare eval/latest_benchmark.json against promoted baseline (eval/v3_baseline_audit.json)
+gate:
+	PYTHONPATH=src:. $(PYTHON) -m eval.regression_gate --baseline eval/v3_baseline_audit.json --candidate eval/latest_benchmark.json
+
+# Run full 17-suite benchmark on the active checkpoint and gate it against promoted baseline
+gate-run:
+	PYTHONPATH=src:. $(PYTHON) -m eval.regression_gate --baseline eval/v3_baseline_audit.json --run
 
 check-leakage:
 	$(LACUNA) benchmark --check-leakage

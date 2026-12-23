@@ -1,20 +1,23 @@
-"""Maintainable, Reproducible Benchmark Runner for Lacuna (16 Locked Suites + Zero-Leakage & Syntax Audit).
+"""Maintainable, Reproducible Benchmark Runner for Lacuna (17 Locked Suites + Zero-Leakage & Syntax Audit).
 
 Usage:
-  # Fast core real-world + edge + syntax shootout (~20s on CPU)
+  # Fast core real-world + edge + syntax + X9 chat/IDs shootout (~20s on CPU)
   lacuna benchmark --suites fast --compare betterleaks,gitleaks
 
-  # Blind external 8-suite audit (X1-X8: Kingfisher, Arthur-AI, Yelp, UM-DLP, CredDetX, egemma, Syntax)
+  # Locked X9 chat, entity IDs, UUID/SHA, IBAN & single-span regression suite (~3s on CPU)
+  lacuna benchmark --suites x9
+
+  # Blind external 7-suite audit (X1-X7: Kingfisher, Arthur-AI, Yelp, UM-DLP, CredDetX, egemma)
   lacuna benchmark --suites blind
 
-  # Syntax-preservation & hard-negative code audit
+  # Syntax-preservation & hard-negative code audit (X8)
   lacuna benchmark --suites syntax
 
-  # Full 16-suite benchmark
-  lacuna benchmark --suites all --json-out eval/latest.json
+  # Full 17-suite benchmark
+  lacuna benchmark --suites all --json-out eval/latest_benchmark.json
 
   # Verify strict SHA-256 + secret-value zero-leakage and suite manifest integrity
-  lacuna benchmark --check-leakage --train-file data/gen13_pure_train.jsonl
+  lacuna benchmark --check-leakage --train-file data/gen14_pure_train.jsonl
 """
 
 from __future__ import annotations
@@ -44,6 +47,15 @@ def _load_agentic_no_pii(root: Path) -> list[GoldExample]:
     gold = load_gold_benchmark(root / "eval" / "gold_eval.jsonl")
     stress = load_gold_benchmark(root / "eval" / "stress_eval.jsonl")
     return [e for e in gold if e.bucket != "pii"] + [e for e in stress if e.bucket != "wild_pii"]
+
+
+def _load_x9_chat_ids(root: Path) -> list[GoldExample]:
+    path = root / "eval" / "x9_chat_ids_regression.jsonl"
+    if not path.exists():
+        from eval.build_x9_suite import build_and_save_x9
+
+        build_and_save_x9(root=root, update_manifest=False)
+    return load_gold_benchmark(path)
 
 
 # Declarative registry: add a new suite in 1 line here!
@@ -129,13 +141,19 @@ SUITE_REGISTRY: dict[str, tuple[str, Callable[[Path], list[GoldExample]], bool]]
         lambda r: load_gold_benchmark(r / "eval" / "blind_x7_lookalikes.jsonl"),
         False,
     ),
+    "x9-chat-ids": (
+        "Locked X9: Real-World Chat, Entity IDs, UUID/SHA, IBAN Boundaries & Single-Span Regression Suite",
+        _load_x9_chat_ids,
+        False,
+    ),
 }
 
 PRESETS: dict[str, list[str]] = {
-    "fast": ["creddata", "edges", "agentic", "syntax"],
-    "core": ["creddata", "edges", "agentic", "public", "gold", "stress", "syntax"],
+    "fast": ["creddata", "edges", "agentic", "syntax", "x9-chat-ids"],
+    "core": ["creddata", "edges", "agentic", "public", "gold", "stress", "syntax", "x9-chat-ids"],
     "blind": ["x1-kingfisher", "x2-arthur", "x3-yelp", "x4-umd-pci", "x5-creddetx", "x6-egemma-sec", "x7-lookalikes"],
-    "real": ["creddata", "edges", "agentic", "syntax", "public", "gold", "stress", "x5-creddetx", "x6-egemma-sec", "x7-lookalikes"],
+    "real": ["creddata", "edges", "agentic", "syntax", "x9-chat-ids", "public", "gold", "stress", "x5-creddetx", "x6-egemma-sec", "x7-lookalikes"],
+    "x9": ["x9-chat-ids"],
     "all": list(SUITE_REGISTRY.keys()),
 }
 
@@ -155,6 +173,7 @@ LOCKED_EVAL_FILES: tuple[str, ...] = (
     "blind_x6_egemma_secrets.jsonl",
     "blind_x7_lookalikes.jsonl",
     "syntax_code_eval.jsonl",
+    "x9_chat_ids_regression.jsonl",
 )
 
 
@@ -188,6 +207,8 @@ def check_zero_leakage(root: Path, train_file: Path | None = None) -> int:
             print(f"[Manifest Audit] Verified SHA-256 integrity of local suites against {manifest_path.name}.")
 
     default_candidates = [
+        root / "data" / "gen15_pure_train.jsonl",
+        root / "data" / "gen14_pure_train.jsonl",
         root / "data" / "gen13_pure_train.jsonl",
         root / "data" / "gen12_pure_train.jsonl",
         root / "data" / "gen11_pure_train.jsonl",

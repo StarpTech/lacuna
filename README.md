@@ -112,10 +112,10 @@ Read the full breakdown in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 | Guide | What's inside |
 | :--- | :--- |
 | **[Usage & Integrations](docs/USAGE.md)** | CLI flags, in-process Python SDK + reversible vault, Docker, Homebrew, `pre-commit` |
-| **[Full 16-Suite Benchmarks](BENCHMARKS.md)** | All 16 suites, syntax-preservation checks, ablations, and `make benchmark-fast` |
+| **[Full 17-Suite Benchmarks](BENCHMARKS.md)** | All 17 suites, X9 chat/IDs regression gate, syntax checks, ablations, and `make gate` |
 | **[Architecture & Training](docs/ARCHITECTURE.md)** | Model design, UTF-8 byte-boundary head, INT8 QAT, and 14-round iterative training history |
 | **[Security](SECURITY.md)** | Zero-egress guarantees, fail-fast defaults, and vulnerability reporting |
-| **[Contributing](CONTRIBUTING.md)** | Dev setup, 64-test suite, pure-neural rules, and running local training rounds |
+| **[Contributing](CONTRIBUTING.md)** | Dev setup, 67-test suite, pure-neural rules, and running local training rounds |
 
 ---
 

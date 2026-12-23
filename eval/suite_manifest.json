@@ -60,6 +60,10 @@
     "syntax_code_eval.jsonl": {
       "rows": 240,
       "sha256": "07f3a91fead188985c7f71b8415e7620c4cfd7f932ce35bd9cd1bc7eb796558c"
+    },
+    "x9_chat_ids_regression.jsonl": {
+      "rows": 270,
+      "sha256": "615e738644a87617c13fded8fa9716ef186eb31cc6f02eebfe06bf1776969f14"
     }
   }
 }

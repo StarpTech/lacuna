@@ -33,10 +33,11 @@ This file defines non-negotiable architectural invariants, ML training disciplin
 2. **Prevent Catastrophic Forgetting with LwF-QAT:**
    - When polishing an existing promoted generation on newly discovered edge cases, **do not** run un-anchored multi-epoch fine-tuning without teacher distillation (it erases placeholder calibration on blind suites like `X4_um_dlp_pci` and `X2_arthur_sec`).
    - Instead, use **Learning-without-Forgetting (LwF) Fake-INT8 QAT** (see `src/training/run_gen13_polish.py` / `src/training/run_gen12_robust.py`): run the previous promoted INT8 ONNX model as a frozen teacher providing token-level emission KL + 4-dim rubric KL + per-byte `char_logits` KL + gentle CRF transition anchoring on all replay rows, while training newly mined contrastives on pure ground truth.
-3. **Empirical 16-Suite & Syntax-Preservation Retain/Drop Gate:**
-   - Never promote a new model generation without an A/B comparison across all 16 locked suites (`Core-4`, `Blind-7`, `X8 Syntax Code`, `All-16`, `Exact Span F1`, real-parser `Syntax OK`, FPR, latency) showing it advances overall quality without unacceptable FPR regressions.
-   - Always run `make test` (all 64 tests: unit, real-parser syntax preservation across JSON/YAML/TOML/Python/XML/INI/JS/SQL/HCL, 33+ hard-negative zero-FP checks, metamorphic invariance, 20 KB chunk-seam straddling, Unicode UTF-8 alignment, installer Intel Mac safety, and Python == Rust CLI parity).
-   - Keep `eval/suite_manifest.json` SHA-256 checksums intact (`lacuna benchmark --check-leakage` verifies both manifest integrity and 0 training-eval overlap).
+3. **Empirical 17-Suite & Automated Retain/Drop Regression Gate (`make gate`):**
+   - Never promote a new model generation without passing the automated Retain/Drop Regression Gate (`eval/regression_gate.py` via `make gate` / `make gate-run`) against the locked baseline audit (`eval/v3_baseline_audit.json`).
+   - The gate diffs every candidate across all **17 locked suites** (`Core-4`, `Blind-7`, `X8 Syntax Code`, `All-16`, and **`X9 Chat/IDs/UUID/SHA/IBAN/Single-Span`**, 270 deterministic rows), enforces aggregate & per-suite circuit breakers (F1, FPR, Exact Span F1, real-parser `Syntax OK`, zero-increase `X9` single-span splits, CPU latency), prints exact per-row `+fixed / -regressed` IDs, and sweeps Lacuna's own clean production source files for `0` false positives.
+   - Always run `make test` (all 67 tests: unit, real-parser syntax preservation across JSON/YAML/TOML/Python/XML/INI/JS/SQL/HCL, 33+ hard-negative zero-FP checks, clean repo source-file zero-FP sweep, metamorphic invariance, 20 KB chunk-seam straddling, Unicode UTF-8 alignment, X9 builder & regression gate checks, installer Intel Mac safety, and Python == Rust CLI parity).
+   - Keep `eval/suite_manifest.json` SHA-256 checksums intact (`lacuna benchmark --check-leakage` verifies both manifest integrity and 0 training-eval overlap across all 16 locked JSONL files / 17 suites).
 
 ---
 
@@ -79,9 +80,10 @@ Update every version and default model path in one atomic commit so existing use
   - `.github/workflows/ci.yml` (`~/.cache/lacuna/v<N>_onnx` cache key) & `.github/workflows/release.yml` (release body text)
   - `Dockerfile` & `.dockerignore`
 - **Website, Benchmarks, Docs & Specs (never leave stale version numbers):**
+  - `eval/v<N>_baseline_audit.json` (save the promoted 17-suite audit JSON and update default `--baseline` in `Makefile` and `eval/regression_gate.py`)
   - `website/index.html` (false-alarm callout, CredData / Arthur-AI / Agentic chart bars, total suite count, redaction copy)
   - `README.md` (verified benchmark table, suite count, concise layout without em-dashes)
-  - `BENCHMARKS.md` (all 16 suites, retain/drop ablation row for the new version, reproduction commands)
+  - `BENCHMARKS.md` (all 17 suites, retain/drop ablation row for the new version, reproduction commands)
   - `docs/ARCHITECTURE.md` (model architecture details, iterative training evolution table, repository structure)
   - `docs/USAGE.md`, `CONTRIBUTING.md`, `SECURITY.md`, `PUBLISHING.md` (version tags, `v<N>_onnx` paths, test/suite counts)
 
@@ -91,6 +93,7 @@ sh -n install.sh
 make build-rust
 make test
 lacuna benchmark --check-leakage --train-file data/gen<N>_pure_train.jsonl
+make gate
 make benchmark-fast
 ```
 Confirm `rust-cli/target/release/lacuna --version` outputs `lacuna X.Y.Z`.

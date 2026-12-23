@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import json
+from pathlib import Path
 import pytest
 
 from lacuna import Lacuna
@@ -220,3 +222,113 @@ def test_unicode_cjk_emoji_utf8_offset_alignment(shield: Lacuna):
     assert '🔐 本番環境 🚀 config = {"password": "<REDACTED_' in dec.sanitized_text
     assert '", "note": "日本語テスト ✅"}' in dec.sanitized_text
     assert dec.vault.restore(dec.sanitized_text) == prompt
+
+
+def test_clean_repo_production_files_produce_zero_false_positives(shield: Lacuna):
+    """Lacuna's own clean production source files (Python, Rust, CSS, JS) must produce 0 FPs."""
+    from eval.regression_gate import CLEAN_CODEBASE_FILES
+
+    root = Path(__file__).resolve().parents[1]
+    scanned = 0
+    hits: list[tuple[str, list[str]]] = []
+    for rel in CLEAN_CODEBASE_FILES:
+        p = root / rel
+        if not p.is_file():
+            continue
+        scanned += 1
+        dec = shield.scan(p.read_text(encoding="utf-8", errors="replace"))
+        if dec.action != "allow":
+            hits.append((rel, [f"{sp.label}:{sp.text[:24]!r}" for sp in dec.spans]))
+    assert scanned >= 8, f"Expected at least 8 clean repo files, found {scanned}"
+    assert not hits, f"False positive(s) on clean repo source files: {hits}"
+
+
+def test_x9_suite_builder_deterministic_and_aligned():
+    """Locked X9 regression suite builder must be deterministic with valid exact span alignments."""
+    from eval.build_x9_suite import build_x9_examples
+
+    exs1 = build_x9_examples()
+    exs2 = build_x9_examples()
+    assert len(exs1) == 270
+    assert [e.id for e in exs1] == [e.id for e in exs2]
+    assert [e.text for e in exs1] == [e.text for e in exs2]
+    assert len({e.id for e in exs1}) == len(exs1)
+    assert len({e.text.strip() for e in exs1}) == len(exs1)
+    neg = [e for e in exs1 if not e.has_real_secret]
+    pos = [e for e in exs1 if e.has_real_secret]
+    assert len(neg) == 150
+    assert len(pos) == 120
+    for ex in pos:
+        assert ex.spans, f"Positive X9 example {ex.id} has no spans"
+        for sp in ex.spans:
+            assert ex.text[sp.start : sp.end] == sp.text, f"Misaligned span in {ex.id}"
+
+
+def test_regression_gate_passes_clean_and_blocks_regressions(tmp_path: Path):
+    """Automated retain/drop regression gate must pass equal/better candidates and reject regressions."""
+    from eval.regression_gate import ALL16_SUITES, evaluate_gate
+
+    def _suite_entry(
+        f1: float,
+        fpr: float,
+        exact: float = 0.85,
+        syn: float | None = None,
+        p50: float = 8.0,
+        fp_ids: list[str] | None = None,
+        fn_ids: list[str] | None = None,
+        split_ids: list[str] | None = None,
+    ) -> dict:
+        return {
+            "lacuna": {
+                "prompt_f1": f1,
+                "benign_fpr": fpr,
+                "exact_span_f1": exact,
+                "syntax_valid_rate": syn,
+                "p50_ms": p50,
+                "prompt_fp_ids": fp_ids or [],
+                "prompt_fn_ids": fn_ids or [],
+                "syntax_fail_ids": [],
+                "span_split_ids": split_ids or [],
+            }
+        }
+
+    base_suites = {k: _suite_entry(0.95, 0.002) for k in ALL16_SUITES}
+    base_suites["syntax"] = _suite_entry(1.0, 0.0, exact=0.93, syn=0.993)
+    base_suites["x9-chat-ids"] = _suite_entry(0.87, 0.23, exact=0.81, split_ids=[])
+
+    base_path = tmp_path / "base.json"
+    base_path.write_text(json.dumps({"suites": base_suites}), encoding="utf-8")
+
+    # 1. Identical candidate passes cleanly
+    ok, fails = evaluate_gate(
+        base_path,
+        base_path,
+        root=tmp_path,
+        skip_codebase_sweep=True,
+        skip_leakage=True,
+    )
+    assert ok and not fails
+
+    # 2. Regressed candidate fails multiple hard gates
+    bad_suites = json.loads(json.dumps(base_suites))
+    bad_suites["creddata"]["lacuna"]["prompt_f1"] = 0.93
+    bad_suites["creddata"]["lacuna"]["benign_fpr"] = 0.02
+    bad_suites["x2-arthur"]["lacuna"]["prompt_f1"] = 0.92
+    bad_suites["syntax"]["lacuna"]["syntax_valid_rate"] = 0.98
+    bad_suites["x9-chat-ids"]["lacuna"]["span_split_ids"] = ["x9_pos_span_01", "x9_pos_span_02"]
+    bad_path = tmp_path / "bad.json"
+    bad_path.write_text(json.dumps({"suites": bad_suites}), encoding="utf-8")
+
+    ok_bad, fails_bad = evaluate_gate(
+        base_path,
+        bad_path,
+        root=tmp_path,
+        skip_codebase_sweep=True,
+        skip_leakage=True,
+    )
+    assert not ok_bad
+    joined = "\n".join(fails_bad)
+    assert "x2-arthur" in joined
+    assert "Core-4" in joined
+    assert "X8 Syntax OK" in joined
+    assert "X9 single-span splits" in joined

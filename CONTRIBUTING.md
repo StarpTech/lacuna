@@ -49,22 +49,22 @@ On an Apple Silicon Mac (32 GB+ recommended; 64 GB runs a full cycle in ~20 min)
 # 1. Build a strictly eval-disjoint dataset with live failure mining against the previous gen
 PYTHONPATH=src:. .venv/bin/python -u src/training/run_gen14_polish.py --phase data
 
-# 2. Verify SHA-256 suite_manifest.json integrity & 0 eval overlap across all 16 locked suites
+# 2. Verify SHA-256 suite_manifest.json integrity & 0 eval overlap across all 17 locked suites
 lacuna benchmark --check-leakage --train-file data/gen14_pure_train.jsonl
 
 # 3. Train 4-way LwF-anchored QAT + UTF-8 byte-boundary head & export INT8 ONNX
 PYTHONPATH=src:. .venv/bin/python -u src/training/run_gen14_polish.py --phase train
 
-# 4. Run full 16-suite regression & shootout benchmark
-make benchmark
+# 4. Run full 17-suite benchmark & automated retain/drop regression gate (vs eval/v3_baseline_audit.json)
+make gate-run
 ```
 
 ---
 
 ## Pull Request Checklist
 
-- [ ] `make test` passes (all 64 unit, syntax-preservation, hard-negative, adversarial, installer & Rust parity tests)
-- [ ] `make benchmark-fast` and `make benchmark-syntax` show no accuracy, syntax, or latency regressions
+- [ ] `make test` passes (all 67 unit, syntax-preservation, hard-negative, clean-codebase, adversarial, regression-gate, installer & Rust parity tests)
+- [ ] `make benchmark-fast` and `make benchmark-x9` (or `make gate` for model changes) show no accuracy, syntax, or latency regressions
 - [ ] `make check-leakage` passes (`0 overlaps` + valid `eval/suite_manifest.json`) if any training data or eval suite was modified
 - [ ] No real secrets, credentials, or large checkpoint/dataset blobs are committed (check `git status`)
 - [ ] All docs and specs (`README.md`, `BENCHMARKS.md`, `website/index.html`, `docs/ARCHITECTURE.md`, `AGENTS.md`) updated if CLI flags, model generation, or benchmark results changed
