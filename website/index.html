@@ -48,14 +48,14 @@
    "name": "Lacuna",
    "url": "https://lacuna-scanner.vercel.app/",
    "description": "Local open-source secret guard for AI coding agents. Blocks or redacts secrets in prompts, file reads, and tool outputs in 4–10 ms on CPU, offline, with zero regex.",
-   "softwareVersion": "1.0.0",
+   "softwareVersion": "1.0.1",
    "keywords": "AI agent security, coding agent secret guard, prompt DLP, secret redaction, Claude Code, Codex, OpenCode, secret scanner, local ONNX",
    "image": "https://lacuna-scanner.vercel.app/og.png?v=3",
    "applicationCategory": "SecurityApplication",
    "operatingSystem": "macOS, Linux",
    "isAccessibleForFree": true,
    "license": "https://www.apache.org/licenses/LICENSE-2.0",
-   "sameAs": "https://github.com/StarpTech/lacuna",
+   "sameAs": "https://github.com/leverage-computer/lacuna",
    "offers": {
     "@type": "Offer",
     "price": "0",
@@ -71,7 +71,7 @@
   {
    "@type": "SoftwareSourceCode",
    "name": "Lacuna",
-   "codeRepository": "https://github.com/StarpTech/lacuna",
+   "codeRepository": "https://github.com/leverage-computer/lacuna",
    "programmingLanguage": [
     "Rust",
     "Python"
@@ -89,26 +89,17 @@
 
 <div class="sheet">
   <header class="band">
-    <a class="logo" href="#top" id="top">lacuna</a>
-    <p class="soon">Plugins coming soon
-      <img src="icons/claude.svg" alt="Claude Code" title="Claude Code" width="20" height="20">
-      <img src="icons/codex.svg" alt="Codex" title="Codex" width="20" height="20">
-      <img src="icons/opencode.svg" alt="OpenCode" title="OpenCode" width="16" height="20">
-    </p>
+    <a class="logo" href="#top" id="top"><img src="logo.svg" alt="Lacuna" width="156" height="36"></a>
     <nav>
-      <a href="#agent-loop">Agent loop</a>
-      <a href="#benchmarks">Benchmarks</a>
-      <a href="https://github.com/StarpTech/lacuna">GitHub</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/leverage-computer/lacuna">GitHub</a>
     </nav>
   </header>
 
   <main>
     <section class="band hero">
       <h1>Keep secrets out of your AI agents</h1>
-      <div>
-        <a class="button" href="#install">Install Lacuna</a>
-        <p>Local guard for prompts, file reads, and tool outputs. <strong>4–10 ms</strong> on CPU.</p>
-      </div>
+      <p>A small local model that cuts passwords and keys out of text before your agent sees it.</p>
     </section>
 
     <section class="band demo" aria-label="Example" data-nosnippet>
@@ -125,98 +116,47 @@
       <button id="toggle" type="button">Put the secrets back</button>
     </section>
 
-    <section class="band how">
-      <div>
-        <h2>A small model that learned from its own mistakes</h2>
-        <p>Lacuna has <strong>42 million</strong> active parameters. It builds on the open multilingual model mmBERT-small, refined on one Mac over <strong>13 rounds</strong> of red-teaming and retraining.</p>
-        <p><a href="https://github.com/StarpTech/lacuna/blob/main/docs/ARCHITECTURE.md">Read how it works</a></p>
+    <section class="band proof">
+      <h2>Finds 99 of 100 secrets. The best regex scanner finds 53.</h2>
+      <svg width="0" height="0" aria-hidden="true"><pattern id="tint" width="180" height="180" patternUnits="userSpaceOnUse"><rect width="180" height="180" fill="#1a35c8"/><image href="tint.svg" width="180" height="180"/></pattern></svg>
+      <div class="fields">
+        <figure>
+          <svg viewBox="0 0 596 112" role="img" aria-label="99 of 100 secrets caught"><path class="missed" d="M213 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3z"/><path fill="url(#tint)" d="M3 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM33 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM63 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM93 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM123 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM153 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM183 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM213 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM243 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM273 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM303 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM333 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM363 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM393 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM423 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM453 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM483 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM513 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM543 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM573 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM3 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM33 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM63 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM93 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM123 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM153 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM183 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM213 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM243 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM273 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM303 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM333 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM363 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM393 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM423 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM453 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM483 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM513 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM543 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM573 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM3 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM33 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM63 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM93 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM123 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM153 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM183 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM213 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM243 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM273 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM303 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM333 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM363 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM393 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM423 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM453 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM483 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM513 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM543 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM573 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM3 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM33 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM63 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM93 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM123 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM153 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM183 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM243 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM273 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM303 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM333 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM363 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM393 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM423 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM453 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM483 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM513 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM543 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM573 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM3 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM33 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM63 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM93 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM123 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM153 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM183 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM213 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM243 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM273 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM303 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM333 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM363 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM393 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM423 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM453 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM483 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM513 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM543 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM573 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3z"/></svg>
+          <figcaption>Lacuna<strong>99</strong></figcaption>
+        </figure>
+        <figure>
+          <svg viewBox="0 0 596 112" role="img" aria-label="53 of 100 secrets caught"><path class="missed" d="M3 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM63 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM93 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM153 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM213 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM243 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM333 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM393 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM453 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM513 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM573 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM33 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM63 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM123 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM213 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM243 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM303 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM333 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM393 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM423 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM453 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM513 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM543 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM573 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM93 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM183 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM213 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM273 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM303 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM333 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM363 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM393 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM453 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM33 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM123 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM183 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM243 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM303 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM543 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM3 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM33 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM213 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM363 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM393 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM483 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM513 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM573 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3z"/><path fill="url(#tint)" d="M33 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM123 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM183 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM273 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM303 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM363 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM423 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM483 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM543 0h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM3 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM93 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM153 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM183 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM273 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM363 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM483 24h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM3 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM33 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM63 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM123 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM153 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM243 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM423 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM483 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM513 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM543 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM573 48h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM3 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM63 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM93 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM153 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM213 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM273 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM333 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM363 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM393 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM423 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM453 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM483 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM513 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM573 72h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM63 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM93 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM123 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM153 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM183 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM243 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM273 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM303 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM333 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM423 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM453 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3zM543 96h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-20a3 3 0 0 1-3-3v-10a3 3 0 0 1 3-3z"/></svg>
+          <figcaption>Best regex scanner<strong>53</strong></figcaption>
+        </figure>
       </div>
-      <ol>
-        <li><h3>Attack</h3><p>Larger local models wrote disguised secrets and harmless lookalikes, aimed at what the current version got wrong.</p></li>
-        <li><h3>Learn</h3><p>New code, messages and prompts exposed its misses and false alarms. Those became training data for the next round.</p></li>
-        <li><h3>Test on separate data</h3><p>The latest version learned from <strong>54,008 examples</strong> across several datasets. None of the examples we test on are among them.</p></li>
-      </ol>
-    </section>
-
-    <section class="band keep">
-      <div>
-        <h2>Doesn’t interrupt your agent on lookalikes</h2>
-        <p class="figure">0%</p>
-        <p>false alarms on Betterleaks’ own edge cases, against 17.1% for Betterleaks, and 9× fewer on real GitHub code (0.4% vs 3.6%). Your agent keeps moving past lockfiles, hashes, and env templates with no regexes or allowlists to maintain.</p>
-      </div>
-      <dl>
-        <div><dt>Environment variable</dt><dd>password = "${DB_PASSWORD}"</dd></div>
-        <div><dt>Placeholder</dt><dd>api_key: "your-api-key-here"</dd></div>
-        <div><dt>Stripe test card</dt><dd>4242 4242 4242 4242</dd></div>
-        <div><dt>Git commit</dt><dd>9f2c1e7ab4d05c3388e1f6b7a2d94c0e5b81f3a6</dd></div>
-        <div><dt>Resource ID</dt><dd>3f2b8c1e-94d7-4a60-b1f5-7e0c2d9a6b48</dd></div>
-        <div><dt>Password hash</dt><dd>pbkdf2_sha256$600000$kJ8sQ2vN$1mYt0cXhVb3p…</dd></div>
-      </dl>
-    </section>
-
-    <section class="band" id="benchmarks">
-      <h2>Finds what regex misses in prompts and code</h2>
-      <p class="lead">Traditional scanners were built for git commits, not conversational prompts and tool outputs. Scored by F1 (catching real secrets while avoiding false alarms). Higher is better.</p>
-      <div class="charts">
-        <table>
-          <caption>Enterprise AI prompts<small>Arthur AI, 588 samples</small></caption>
-          <tbody>
-            <tr class="us" style="--v:92.9%"><th scope="row">Lacuna</th><td>92.9%</td></tr>
-            <tr style="--v:12.6%"><th scope="row">Betterleaks</th><td>12.6%</td></tr>
-            <tr style="--v:12.1%"><th scope="row">Gitleaks</th><td>12.1%</td></tr>
-            <tr style="--v:0%"><th scope="row">TruffleHog</th><td>0.0%</td></tr>
-          </tbody>
-        </table>
-        <table>
-          <caption>Prompts in 8 languages<small>Agentic suite, 516 samples</small></caption>
-          <tbody>
-            <tr class="us" style="--v:100%"><th scope="row">Lacuna</th><td>100.0%</td></tr>
-            <tr style="--v:58.3%"><th scope="row">Betterleaks</th><td>58.3%</td></tr>
-            <tr style="--v:50%"><th scope="row">Gitleaks</th><td>50.0%</td></tr>
-            <tr style="--v:32.1%"><th scope="row">TruffleHog</th><td>32.1%</td></tr>
-          </tbody>
-        </table>
-        <table>
-          <caption>Real GitHub code<small>CredData, 500 samples</small></caption>
-          <tbody>
-            <tr class="us" style="--v:99.2%"><th scope="row">Lacuna</th><td>99.2%</td></tr>
-            <tr style="--v:67.9%"><th scope="row">Betterleaks</th><td>67.9%</td></tr>
-            <tr style="--v:57.9%"><th scope="row">Gitleaks</th><td>57.9%</td></tr>
-            <tr style="--v:0%"><th scope="row">TruffleHog</th><td>0.0%</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <p class="note"><span class="phone">Only the best other scanner is shown here. </span>None of the test data was used in training. TruffleHog ran with <code>--no-verification</code>. Gitleaks and Betterleaks still score higher on the test suites built from their own rules. <a href="https://github.com/StarpTech/lacuna/blob/main/BENCHMARKS.md">See all 16 suites</a></p>
-    </section>
-
-    <section class="band pipe" id="agent-loop">
-      <h2>Guards every step of an agent loop</h2>
-      <p class="lead">Drop Lacuna into Claude Code, Codex, or OpenCode hooks today over stdin, or run it in CI and pre-commit. Native agent plugins coming soon.</p>
-      <div class="ways">
-        <div>
-          <h3>Block prompts and commands</h3>
-          <p>Stop pasted credentials, hardcoded shell commands, or outbound requests before anything leaves your machine. Exits 1 on any secret.</p>
-          <pre tabindex="0"><code># UserPromptSubmit or PreToolUse hook
-cat prompt.txt | lacuna &amp;&amp; run-agent prompt.txt
-
-<span>[lacuna] BLOCKED (&lt;stdin&gt;): detected
-GENERIC_PASSWORD_SECRET sha256=f52fbd32b2b3b86f</span></code></pre>
-        </div>
-        <div>
-          <h3>Redact file reads and tool outputs</h3>
-          <p>Scrub .env files, configs, and printenv stdout before they reach the model. JSON, YAML, TOML, and Python stay 100% valid so your agent keeps running.</p>
-          <pre tabindex="0"><code># PostToolUse hook (Read config.json / printenv)
-cat config.json | lacuna --redact
-
-<span>{"password": "&lt;REDACTED_GENERIC_PASSWORD_SECRET_1&gt;",
- "host": "db.internal"}</span></code></pre>
-        </div>
-      </div>
-      <ul class="facts">
-        <li><strong>4–10 ms</strong> per prompt or tool output on a plain CPU, once loaded</li>
-        <li><strong>100%</strong> valid JSON, YAML, TOML, Python, and XML after redaction</li>
-        <li><strong>Offline</strong> in a 21 MB Rust binary + 136 MB model; raw secrets never hit logs</li>
+      <p>Secrets caught in real GitHub code. <a href="https://github.com/leverage-computer/lacuna/blob/main/BENCHMARKS.md">All 16 benchmarks</a></p>
+      <ul>
+        <li><strong>0.4%</strong>false alarms, against 3.6%</li>
+        <li><strong>4–10 ms</strong>on a plain CPU</li>
+        <li><strong>8 languages</strong>from English to Korean</li>
+        <li><strong>Offline</strong>nothing leaves your machine</li>
       </ul>
+    </section>
+
+    <section class="band use">
+      <div>
+        <h2>Pipe it to any agent</h2>
+        <pre tabindex="0"><code>cat .env | lacuna --redact |
+  claude -p "Why does login fail?"</code></pre>
+        <p>What Claude gets:</p>
+        <pre tabindex="0"><code>DB_HOST=db.internal
+DB_USER=app
+DB_PASS=<mark>&lt;REDACTED_GENERIC_PASSWORD_SECRET_1&gt;</mark></code></pre>
+      </div>
+      <div id="plugins">
+        <h2>Plugins for your agent</h2>
+        <ul>
+          <li><img src="icons/claude.svg" alt="" width="28" height="28">Claude Code</li>
+          <li><img src="icons/codex.svg" alt="" width="28" height="28">Codex</li>
+          <li><img src="icons/opencode.svg" alt="" width="28" height="28">OpenCode</li>
+        </ul>
+        <p>Coming soon.</p>
+      </div>
     </section>
   </main>
 </div>
@@ -224,16 +164,16 @@ cat config.json | lacuna --redact
 <section class="band install" id="install">
   <div class="label">
     <h2>Install on macOS or Linux</h2>
-    <p>No Python, no GPU, no account.</p>
+    <p>A 21 MB binary and a 136 MB model. No Python, no GPU, no account.</p>
     <div class="cmd">
-      <code id="cmd" tabindex="0">curl -fsSL https://raw.githubusercontent.com/StarpTech/lacuna/main/install.sh | sh</code>
-      <button id="copy" type="button">Copy</button>
+      <code id="cmd" tabindex="0">curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh</code>
+      <button type="button" data-copy="cmd">Copy</button>
     </div>
     <footer>
-      <a href="https://github.com/StarpTech/lacuna/blob/main/docs/USAGE.md">Python, Docker and pre-commit</a>
-      <a href="https://github.com/StarpTech/lacuna/blob/main/docs/ARCHITECTURE.md">How it works</a>
-      <a href="https://github.com/StarpTech/lacuna/blob/main/SECURITY.md">Security</a>
-      <a href="https://github.com/StarpTech/lacuna/blob/main/LICENSE">Apache 2.0</a>
+      <a href="https://github.com/leverage-computer/lacuna/blob/main/docs/USAGE.md">Python, Docker and pre-commit</a>
+      <a href="https://github.com/leverage-computer/lacuna/blob/main/docs/ARCHITECTURE.md">How it works</a>
+      <a href="https://github.com/leverage-computer/lacuna/blob/main/SECURITY.md">Security</a>
+      <a href="https://github.com/leverage-computer/lacuna/blob/main/LICENSE">Apache 2.0</a>
     </footer>
   </div>
 </section>

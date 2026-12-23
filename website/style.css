@@ -24,23 +24,22 @@ body {
   padding-inline: max(24px, 5vw, calc((100vw - 1280px) / 2));
 }
 h1, h2 { margin: 0; font-weight: 700; line-height: 1.05; letter-spacing: -.025em; text-wrap: balance; }
-h1 { font-size: clamp(42px, 6.4vw, 88px); line-height: 1; letter-spacing: -.035em; }
-h2 { font-size: clamp(30px, 3.6vw, 48px); max-width: 18ch; }
-h3 { margin: 0; font-size: 20px; line-height: 1.3; }
+h1 { font-size: clamp(40px, 5.2vw, 72px); line-height: 1; letter-spacing: -.035em; }
+h2 { font-size: clamp(28px, 2.9vw, 42px); }
 p { margin: 0; max-width: 60ch; text-wrap: pretty; }
 a { color: inherit; text-underline-offset: .2em; text-decoration-thickness: 1px; }
 a:hover { color: var(--blue); }
 :focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; border-radius: 4px; }
-code, pre, dd { font-family: var(--mono); }
-button, .button {
+code, pre { font-family: var(--mono); }
+button {
   display: inline-flex; align-items: center; justify-content: center;
   min-height: 48px; padding: 0 22px;
   border: 0; border-radius: 6px;
   background: var(--blue); color: #fff;
   font: 500 16px/1 "Libre Franklin", "Helvetica Neue", Arial, sans-serif;
-  text-decoration: none; cursor: pointer;
+  cursor: pointer;
 }
-button:hover, .button:hover { background: var(--ink); color: #fff; }
+button:hover { background: var(--ink); color: #fff; }
 
 /* The page is one sheet of paper lying on a security-tint underlayer. */
 .sheet { position: relative; background: var(--paper); box-shadow: 0 10px 30px #050c4099; }
@@ -48,18 +47,15 @@ button:hover, .button:hover { background: var(--ink); color: #fff; }
 header.band { display: flex; justify-content: space-between; align-items: center; padding-block: 20px; }
 nav { display: flex; gap: 28px; }
 nav a { padding-block: 10px; text-decoration: none; }
-.soon { display: flex; align-items: center; gap: 12px; margin-left: auto; margin-right: 36px; color: var(--soft); font-size: 15px; }
-.logo { font-size: 24px; font-weight: 700; letter-spacing: -.03em; text-decoration: none; }
+.logo, .logo img { display: block; }
 
-.hero { padding-block: clamp(28px, 4vw, 56px) clamp(40px, 4.5vw, 64px); }
-.hero div { display: flex; align-items: center; gap: 16px 24px; margin-top: clamp(24px, 2.8vw, 36px); }
-.hero .button { flex: none; }
-.hero p { font-size: 18px; }
+.hero { padding-block: clamp(28px, 3.4vw, 48px) clamp(24px, 2.6vw, 36px); }
+.hero p { margin-top: 16px; color: var(--soft); font-size: clamp(18px, 1.5vw, 21px); }
 
-.demo { padding-top: 0; }
+.demo { padding-block: 0 clamp(48px, 6vw, 88px); }
 .wall {
   max-width: none;
-  font-size: clamp(25px, 3.05vw, 42px); line-height: 1.5; letter-spacing: -.015em;
+  font-size: clamp(20px, 1.9vw, 26px); line-height: 1.55; letter-spacing: -.015em;
   text-wrap: wrap;
 }
 .wall > span { display: block; }
@@ -80,99 +76,65 @@ s b {
   transition: transform .6s cubic-bezier(.5, 0, .9, .6), opacity .25s .35s;
   transition-delay: calc(var(--i, 0) * 110ms), calc(var(--i, 0) * 110ms + .35s);
 }
-#toggle { margin-top: 32px; background: none; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink); }
+#toggle { min-height: 44px; margin-top: 24px; padding: 0 18px; background: none; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink); }
 #toggle:hover { background: var(--ink); color: #fff; }
 
-.how { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px 72px; align-items: start; padding-top: 0; }
-.how p { margin-top: 16px; color: var(--soft); }
-.how a, .how strong { color: var(--ink); }
-.how a:hover { color: var(--blue); }
-.how ol { margin: 0; padding: 0; border-bottom: 1px solid var(--rule); list-style: none; }
-.how li { padding: 18px 0 20px; border-top: 1px solid var(--rule); }
-.how li p { margin-top: 4px; }
+/* One picture: 100 secrets on each side, blue where they were caught. The numbers share its two halves. */
+.proof { padding-top: 0; }
+.proof > svg { position: absolute; }
+.fields, .proof ul { display: grid; gap: 32px clamp(32px, 4.4vw, 64px); }
+.fields { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: clamp(28px, 3vw, 44px); }
+figure { margin: 0; }
+figure svg { display: block; width: 100%; }
+.missed { fill: #dfe1e8; }
+figcaption { display: flex; justify-content: space-between; margin-top: 14px; font-size: 18px; }
+.proof p { margin-top: 12px; color: var(--soft); font-size: 15px; }
+.proof ul { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: clamp(48px, 5vw, 76px) 0 0; padding: 0; list-style: none; color: var(--soft); }
+.proof li strong { display: block; margin-bottom: 6px; color: var(--ink); font-size: clamp(24px, 2.5vw, 36px); line-height: 1.1; letter-spacing: -.03em; white-space: nowrap; }
 
-.keep { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 40px 72px; align-items: end; }
-.figure { margin: clamp(24px, 4vw, 56px) 0 12px; color: var(--blue); font-size: clamp(96px, 13vw, 184px); font-weight: 700; line-height: .8; letter-spacing: -.05em; }
-dl { margin: 0; border-bottom: 1px solid var(--rule); }
-dl div { padding: 15px 0; border-top: 1px solid var(--rule); }
-dt { color: var(--soft); font-size: 15px; }
-dd { margin: 2px 0 0; font-size: clamp(15px, 1.45vw, 19px); overflow-wrap: anywhere; }
-
-.lead { margin-top: 16px; color: var(--soft); }
-.charts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 48px 56px; margin-top: 48px; }
-table { width: 100%; border-collapse: collapse; }
-caption { padding-bottom: 14px; text-align: start; font-size: 20px; font-weight: 700; line-height: 1.3; }
-caption small { display: block; color: var(--soft); font-size: 15px; font-weight: 400; }
-th, td { padding: 0; font-weight: 400; text-align: start; }
-tr { display: grid; grid-template-columns: 1fr auto; padding-top: 12px; }
-td { font-variant-numeric: tabular-nums; }
-tr::after { content: ""; grid-column: 1 / -1; height: 14px; margin-top: 4px; width: max(2px, var(--v)); border-radius: 0 4px 4px 0; background: #b3b6c2; }
-.us { font-weight: 700; }
-.us th, .us td { font-weight: 700; }
-.us::after { background: var(--blue); }
-.note { margin-top: 44px; color: var(--soft); font-size: 16px; max-width: 76ch; }
-
-.ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 56px; margin-top: 44px; }
-.ways > div { display: grid; grid-row: span 3; grid-template-rows: subgrid; }
-.ways p { color: var(--soft); }
-pre { margin: 18px 0 0; padding: 22px; overflow-x: auto; border-radius: 6px; background: #eef0fb; font-size: 14px; line-height: 1.65; }
-pre span { color: var(--blue); }
-.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px 56px; margin: 64px 0 0; padding: 0; list-style: none; color: var(--soft); }
-.facts strong { display: block; margin-bottom: 8px; color: var(--ink); font-size: clamp(32px, 3.6vw, 48px); line-height: 1.05; letter-spacing: -.025em; }
+/* Same two halves as the picture above. */
+.use { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 56px clamp(32px, 4.4vw, 64px); padding-top: 0; }
+.use pre { margin: 24px 0 0; font-size: min(15px, calc((100vw - 48px) / 27)); line-height: 1.7; overflow-x: auto; }
+.use p { margin-top: 20px; color: var(--soft); }
+.use p + pre { margin-top: 6px; }
+.use mark { background: none; color: var(--blue); }
+.use ul { display: grid; gap: 18px; margin: 28px 0 0; padding: 0; list-style: none; font-size: 20px; }
+.use li { display: flex; align-items: center; gap: 14px; }
+.use li img { object-fit: contain; }
 
 .install { background: var(--tint); }
 .label { padding: clamp(24px, 4vw, 56px); border-radius: 8px; background: var(--paper); box-shadow: 0 14px 34px #050c4099; }
-.label h2 { max-width: none; }
 .label > p { margin-top: 12px; color: var(--soft); }
 .cmd { display: flex; align-items: center; gap: 16px; margin-top: 32px; padding: 10px 10px 10px 20px; border: 1px solid var(--rule); border-radius: 8px; }
-.cmd code { flex: 1; font-size: 16px; overflow-wrap: anywhere; }
+.cmd code { flex: 1; font-size: 15px; overflow-wrap: anywhere; }
 .cmd button { flex: none; min-width: 96px; }
 footer { display: flex; flex-wrap: wrap; gap: 4px 28px; margin-top: 28px; font-size: 16px; }
 footer a { padding-block: 8px; }
 
 @media (max-width: 860px) {
-  .how, .keep, .charts, .ways, .facts { grid-template-columns: minmax(0, 1fr); }
-  .hero div { flex-direction: column-reverse; align-items: start; }
+  .fields, .use { grid-template-columns: minmax(0, 1fr); }
+  .proof ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cmd { flex-direction: column; align-items: stretch; padding: 16px; }
-  .ways > div + div { margin-top: 40px; }
   nav { gap: 20px; }
-  header.band { flex-wrap: wrap; }
-  .soon { order: 1; width: 100%; margin: 4px 0 0; }
   .wall { line-height: 1.4; }
   .wall > span + span { margin-top: .45em; }
 }
-.phone { display: none; }
-/* Phones: one idea per screen. Secondary examples and links drop out. */
+/* Phones: fewer examples, same story. */
 @media (max-width: 600px) {
-  .phone { display: inline; }
-  .band, .how { padding-block: 28px; }
   header.band { padding-block: 12px; }
-  .soon, nav a[href^="#"], .tail,
-  .wall > span:nth-child(2), .wall > span:nth-child(n + 6),
-  .keep dl div:nth-child(3), .keep dl div:nth-child(n + 5),
-  .charts tr:nth-child(n + 3) { display: none; }
+  .tail, .wall > span:nth-child(2), .wall > span:nth-child(n + 6) { display: none; }
 
   .hero { padding-block: 24px 28px; }
-  .demo { padding-top: 0; }
+  .demo { padding-block: 0 48px; }
   .wall { font-size: min(22px, calc((100vw - 48px) / 17.7)); white-space: nowrap; }
   #toggle { margin-top: 24px; }
 
-  .how, .keep { gap: 28px; }
-  .figure { margin-top: 28px; }
-  dd { font-size: min(15px, 3.5vw); }
-  .charts { gap: 32px; margin-top: 28px; }
-  .note { margin-top: 32px; }
-
-  .ways { margin-top: 32px; }
-  .ways > div + div { margin-top: 32px; }
-  pre { padding: 16px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .facts { gap: 20px; margin-top: 40px; }
-  .facts li { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 16px; align-items: baseline; }
-  .facts strong { margin: 0; font-size: 28px; }
+  .proof ul { gap: 28px 20px; }
+  .proof li strong { font-size: 22px; }
 
   .install { padding-block: 40px; }
   .cmd { margin-top: 24px; }
-  .cmd code { flex: none; overflow-x: auto; white-space: nowrap; font-size: 15px; }
+  .cmd code { flex: none; overflow-x: auto; white-space: nowrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

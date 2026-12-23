@@ -24,16 +24,17 @@
     setCut(!wall.classList.contains('cut'));
   });
 
-  const copy = document.getElementById('copy');
-  const cmd = document.getElementById('cmd');
-  copy.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(cmd.textContent);
-      copy.textContent = 'Copied';
-    } catch {
-      getSelection().selectAllChildren(cmd);
-      copy.textContent = 'Selected';
-    }
-    setTimeout(() => { copy.textContent = 'Copy'; }, 2000);
+  document.querySelectorAll('[data-copy]').forEach((button) => {
+    const code = document.getElementById(button.dataset.copy);
+    button.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(code.textContent);
+        button.textContent = 'Copied';
+      } catch {
+        getSelection().selectAllChildren(code);
+        button.textContent = 'Selected';
+      }
+      setTimeout(() => { button.textContent = 'Copy'; }, 2000);
+    });
   });
 }

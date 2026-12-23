@@ -12,7 +12,7 @@ Block or surgically redact secrets in **4-10 ms on CPU**. Fully offline, zero re
 <a href="https://leverage.computer/"><img src="https://leverage.computer/icon.svg" alt="" height="20" align="texttop"></a>&nbsp; Made by the team at **[Leverage](https://leverage.computer/)**, the AI-native operating system for startups
 
 [![Website](https://img.shields.io/badge/website-lacuna--scanner.vercel.app-1a35c8?style=flat-square)](https://lacuna-scanner.vercel.app/)
-[![Release](https://img.shields.io/github/v/release/StarpTech/lacuna?style=flat-square&color=1a35c8)](https://github.com/StarpTech/lacuna/releases/latest)
+[![Release](https://img.shields.io/github/v/release/leverage-computer/lacuna?style=flat-square&color=1a35c8)](https://github.com/leverage-computer/lacuna/releases/latest)
 [![Runtime](https://img.shields.io/badge/model-136%20MB%20ONNX%20%7C%20CPU-16a34a?style=flat-square)](docs/ARCHITECTURE.md)
 [![License](https://img.shields.io/badge/license-Apache%202.0-5a5d69?style=flat-square)](LICENSE)
 
@@ -33,7 +33,7 @@ Traditional secret scanners rely on hundreds of hand-written regexes and entropy
 Lacuna replaces every regex and allowlist with a single **136 MB neural model** (`42M` active parameters) trained to read context instead of matching prefixes.
 
 * **Catches what pattern matching misses:** Plain passwords, API keys, connection URIs, private keys, and financial PII across **8+ languages** (`EN, DE, FR, ES, PT, JA, ZH, KO`).
-* **Ignores lookalikes automatically:** Leaves `${ENV_VAR}` templates, `package-lock.json` checksums, password hashes (`bcrypt`, `argon2`, `PBKDF2`), Git SHAs, UUIDs, and Stripe test cards untouched, hitting **0.0% false alarms** on Betterleaks' own edge cases.
+* **Ignores lookalikes automatically:** Leaves `${ENV_VAR}` templates, `package-lock.json` checksums, password hashes (`bcrypt`, `argon2`, `PBKDF2`), and Stripe test cards untouched, hitting **0.0% false alarms** on Betterleaks' own edge cases. Git SHAs and UUIDs pass when the text says what they are (`git revert 9f2c...`, `order_id: 3f2b...`), but on their own, or in a generic JSON `"id"` field or URL path, they can still be flagged.
 * **Redacts without breaking your code:** A learned byte-boundary head trims secrets to the exact byte while keeping quotes, commas, semicolons, and brackets intact (**100%** valid JSON, YAML, TOML, Python, XML, and SQL after redaction).
 * **Fast, native, and 100% offline:** Runs in **4-10 ms** on a plain CPU via a **21 MB** standalone binary (macOS & Linux) or lightweight Python library. No GPU, no cloud calls, and raw secrets never reach logs.
 
@@ -44,7 +44,7 @@ Lacuna replaces every regex and allowlist with a single **136 MB neural model** 
 Install the standalone binary (macOS & Linux, no Python or GPU required):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/StarpTech/lacuna/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh
 ```
 
 ### Block leaks by default
@@ -71,6 +71,12 @@ Drop it straight into agent prompts, shell pipes, or hooks:
 ```bash
 cat prompt.txt | lacuna && run-my-agent prompt.txt
 cat debug.log  | lacuna --redact | llm "Explain why auth failed"
+```
+
+Claude Code hooks only block on exit code `2`, so add `|| exit 2`. For example, as a `UserPromptSubmit` hook (needs `jq`):
+
+```bash
+jq -r .prompt | lacuna -q || exit 2
 ```
 
 > Using **Python**, **Docker**, **Homebrew**, or **`pre-commit`**? See **[docs/USAGE.md](docs/USAGE.md)** for the in-process `<10 ms` Python SDK (with reversible redaction vault) and all integrations.
