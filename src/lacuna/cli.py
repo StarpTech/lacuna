@@ -10,7 +10,7 @@ Redaction mode (-r / --redact):
   -> Prints surgically redacted text to stdout and exits 0 (ready to pipe into any LLM/tool).
 
 Helper subcommands:
-  lacuna download --repo leverage-computer/lacuna-v2
+  lacuna download
   lacuna benchmark --suites fast --compare betterleaks,gitleaks
 """
 
@@ -93,11 +93,14 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _handle_download(argv: list[str]) -> int:
-    p = argparse.ArgumentParser(prog="lacuna download", description="Pre-download model weights from Hugging Face Hub.")
-    p.add_argument("--repo", default=None, help="Hugging Face model repo ID (or set LACUNA_HF_REPO).")
-    p.add_argument("--revision", default=None, help="Pinned git commit SHA or tag (default: main).")
+    p = argparse.ArgumentParser(
+        prog="lacuna download",
+        description="Pre-download SHA-256-verified model weights from Hugging Face Hub (default: leverage-computer/lacuna).",
+    )
+    p.add_argument("--repo", default=None, help="Hugging Face model repo ID (default: leverage-computer/lacuna; override via LACUNA_HF_REPO).")
+    p.add_argument("--revision", default=None, help="Pinned git commit SHA or tag (default: pinned v3 commit).")
     p.add_argument("--variant", default="int8", choices=["int8", "fp32"], help="Weight variant to download (default: int8 ~136 MB).")
-    p.add_argument("--dest", type=Path, default=None, help="Destination directory (default: ~/.cache/lacuna/v2_onnx).")
+    p.add_argument("--dest", type=Path, default=None, help="Destination directory (default: ~/.cache/lacuna/v3_onnx).")
     args = p.parse_args(argv)
     dest = download_model_bundle(repo_id=args.repo, revision=args.revision, target_dir=args.dest, variant=args.variant)
     print(f"[lacuna] Model bundle ready at {dest}")

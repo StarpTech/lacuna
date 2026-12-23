@@ -11,10 +11,10 @@
 #   --repo <owner/repo>       GitHub repo hosting releases      (env: LACUNA_REPO)
 #   --version <vX.Y.Z|latest> Release tag to install            (env: LACUNA_VERSION, default: latest)
 #   --install-dir <dir>       Binary install directory          (env: LACUNA_INSTALL_DIR, default: ~/.local/bin)
-#   --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v2_onnx)
-#   --hf-repo <org/repo>      Download v2 model from HF Hub     (env: LACUNA_HF_REPO)
-#   --hf-rev <rev>            Pinned Hugging Face revision      (env: LACUNA_HF_REVISION, default: main)
-#   --no-model                Install binary only (skip ~120 MB model download)
+#   --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v3_onnx)
+#   --hf-repo <org/repo>      Hugging Face model repo           (env: LACUNA_HF_REPO, default: leverage-computer/lacuna)
+#   --hf-rev <rev>            Pinned Hugging Face revision/tag  (env: LACUNA_HF_REVISION, default: v3 pinned SHA)
+#   --no-model                Install binary only (skip ~150 MB model download)
 #   --force-model             Re-download model weights even if already cached
 #   --uninstall               Remove installed binary and cached model bundle
 #   --keep-model              With --uninstall, keep cached model weights on disk
@@ -25,18 +25,21 @@ set -eu
 
 REPO="${LACUNA_REPO:-leverage-computer/lacuna}"
 VERSION="${LACUNA_VERSION:-latest}"
-MODEL_TAG="${LACUNA_MODEL_TAG:-model-v2}"
+MODEL_TAG="${LACUNA_MODEL_TAG:-model-v3}"
 INSTALL_DIR="${LACUNA_INSTALL_DIR:-${HOME}/.local/bin}"
 XDG_CACHE_BASE="${XDG_CACHE_HOME:-${HOME}/.cache}"
-MODEL_DIR="${LACUNA_MODEL_DIR:-${XDG_CACHE_BASE}/lacuna/v2_onnx}"
-HF_REPO="${LACUNA_HF_REPO:-}"
-HF_REV="${LACUNA_HF_REVISION:-main}"
+MODEL_DIR="${LACUNA_MODEL_DIR:-${XDG_CACHE_BASE}/lacuna/v3_onnx}"
+DEFAULT_HF_REPO="leverage-computer/lacuna"
+DEFAULT_HF_REV="def5d36229622b3fc6cae03fca6028c11c4251c7"
+DEFAULT_MODEL_INT8_SHA256="45a75312b5a3319fec58570c7dd43613dad5ab57502d7591d82edac36c297443"
+HF_REPO="${LACUNA_HF_REPO:-${DEFAULT_HF_REPO}}"
+HF_REV="${LACUNA_HF_REVISION:-${DEFAULT_HF_REV}}"
 INSTALL_MODEL="1"
 FORCE_MODEL="0"
 UNINSTALL="0"
 KEEP_MODEL="0"
 LOCAL_DIST=""
-MODEL_ARCHIVE="lacuna-model-v2.tar.gz"
+MODEL_ARCHIVE="lacuna-model-v3.tar.gz"
 
 usage() {
     cat <<'EOF'
@@ -52,10 +55,10 @@ Options (CLI flags or environment variables):
   --repo <owner/repo>       GitHub repo hosting releases      (env: LACUNA_REPO)
   --version <vX.Y.Z|latest> Release tag to install            (env: LACUNA_VERSION, default: latest)
   --install-dir <dir>       Binary install directory          (env: LACUNA_INSTALL_DIR, default: ~/.local/bin)
-  --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v2_onnx)
-  --hf-repo <org/repo>      Download v2 model from HF Hub     (env: LACUNA_HF_REPO)
-  --hf-rev <rev>            Pinned Hugging Face revision      (env: LACUNA_HF_REVISION, default: main)
-  --no-model                Install binary only (skip ~120 MB model download)
+  --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v3_onnx)
+  --hf-repo <org/repo>      Hugging Face model repo           (env: LACUNA_HF_REPO, default: leverage-computer/lacuna)
+  --hf-rev <rev>            Pinned Hugging Face revision/tag  (env: LACUNA_HF_REVISION, default: v3 pinned SHA)
+  --no-model                Install binary only (skip ~150 MB model download)
   --force-model             Re-download model weights even if already cached
   --uninstall               Remove installed binary and cached model bundle
   --keep-model              With --uninstall, keep cached model weights on disk
@@ -154,7 +157,7 @@ detect_target() {
         arm64|aarch64)  arch_part="aarch64" ;;
         x86_64|amd64)
             if [ "$os" = "Darwin" ]; then
-                err "Prebuilt Intel macOS (x86_64-apple-darwin) binaries are not published by ORT 1.31. Use Docker or the Python CLI: uv tool install --python 3.12 git+https://github.com/leverage-computer/lacuna"
+                err 'Prebuilt Intel macOS (x86_64-apple-darwin) binaries are not published by ORT 1.31. Use Docker or install the zero-PyTorch Python CLI from GitHub: uv tool install git+https://github.com/leverage-computer/lacuna.git'
             fi
             arch_part="x86_64"
             ;;
@@ -289,7 +292,7 @@ chmod 755 "${INSTALL_DIR}/lacuna.tmp"
 mv -f "${INSTALL_DIR}/lacuna.tmp" "${INSTALL_DIR}/lacuna"
 log "Installed binary -> ${INSTALL_DIR}/lacuna"
 
-# Install v2 QAT INT8 ONNX model bundle (~120 MB) unless --no-model was passed
+# Install v3 QAT INT8 ONNX model bundle (~150 MB) from Hugging Face Hub unless --no-model was passed
 if [ "$INSTALL_MODEL" = "1" ]; then
     if [ "$FORCE_MODEL" != "1" ] && [ -f "${MODEL_DIR}/model_int8.onnx" ] && [ -f "${MODEL_DIR}/crf_params.json" ] && [ -f "${MODEL_DIR}/tokenizer.json" ]; then
         log "Model bundle already present at ${MODEL_DIR} (skipping download; pass --force-model to refresh)."
@@ -303,46 +306,80 @@ if [ "$INSTALL_MODEL" = "1" ]; then
             fi
             tar -xzf "${TMP_DIR}/${MODEL_ARCHIVE}" -C "$MODEL_DIR"
             log "Installed model bundle -> ${MODEL_DIR}"
-        elif [ -n "$HF_REPO" ]; then
-            log "Downloading v2 ONNX model bundle from Hugging Face (${HF_REPO}@${HF_REV})..."
-            for fname in config.json crf_params.json crf_params.npz tokenizer.json model_int8.onnx; do
-                if [ "$fname" = "model_int8.onnx" ] || [ "$fname" = "tokenizer.json" ]; then
-                    log "  -> ${fname}"
-                    fetch_with_progress "https://huggingface.co/${HF_REPO}/resolve/${HF_REV}/${fname}" "${MODEL_DIR}/${fname}" \
-                        || err "Failed downloading ${fname} from Hugging Face repo ${HF_REPO}"
-                else
-                    fetch_file "https://huggingface.co/${HF_REPO}/resolve/${HF_REV}/${fname}" "${MODEL_DIR}/${fname}" \
-                        || err "Failed downloading ${fname} from Hugging Face repo ${HF_REPO}"
-                fi
-            done
-            log "Installed model bundle -> ${MODEL_DIR}"
         elif [ -z "$LOCAL_DIST" ]; then
-            MODEL_URL="${BASE_URL}/${MODEL_ARCHIVE}"
-            MODEL_BASE_URL="https://github.com/${REPO}/releases/download/${MODEL_TAG}"
-            log "Downloading v2 ONNX model bundle (~120 MB) from GitHub Releases..."
-            use_release_model="0"
-            if [ -f "${TMP_DIR}/checksums.txt" ]; then
-                if awk -v f="$MODEL_ARCHIVE" '$2 == f || $2 == ("*" f) {found=1; exit} END {exit !found}' "${TMP_DIR}/checksums.txt"; then
-                    use_release_model="1"
+            hf_ok="0"
+            if [ -n "$HF_REPO" ]; then
+                HF_STAGE="${TMP_DIR}/hf-model"
+                mkdir -p "$HF_STAGE"
+                HF_BASE="https://huggingface.co/${HF_REPO}/resolve/${HF_REV}"
+                log "Downloading v3 ONNX model bundle (~150 MB) from Hugging Face (${HF_REPO}@${HF_REV})..."
+                hf_dl_ok="1"
+                for fname in config.json crf_params.json crf_params.npz tokenizer_config.json tokenizer.json model_int8.onnx; do
+                    if [ "$fname" = "model_int8.onnx" ] || [ "$fname" = "tokenizer.json" ]; then
+                        log "  -> ${fname}"
+                        if ! fetch_with_progress "${HF_BASE}/${fname}" "${HF_STAGE}/${fname}"; then
+                            hf_dl_ok="0"
+                            break
+                        fi
+                    else
+                        if ! fetch_file "${HF_BASE}/${fname}" "${HF_STAGE}/${fname}"; then
+                            hf_dl_ok="0"
+                            break
+                        fi
+                    fi
+                done
+
+                if [ "$hf_dl_ok" = "1" ]; then
+                    if [ "$HF_REPO" = "$DEFAULT_HF_REPO" ] && [ "$HF_REV" = "$DEFAULT_HF_REV" ]; then
+                        actual_int8="$(sha256_file "${HF_STAGE}/model_int8.onnx")"
+                        if [ "$actual_int8" != "$DEFAULT_MODEL_INT8_SHA256" ]; then
+                            err "SHA-256 mismatch for model_int8.onnx! expected=${DEFAULT_MODEL_INT8_SHA256} actual=${actual_int8}"
+                        fi
+                        log "Verified pinned SHA-256 for model_int8.onnx"
+                    fi
+                    if fetch_file "${HF_BASE}/checksums.txt" "${HF_STAGE}/checksums.txt" 2>/dev/null; then
+                        for fname in config.json crf_params.json crf_params.npz tokenizer_config.json tokenizer.json model_int8.onnx; do
+                            verify_checksum "${HF_STAGE}/checksums.txt" "$fname" "${HF_STAGE}/${fname}"
+                        done
+                    fi
+                    for fname in config.json crf_params.json crf_params.npz tokenizer_config.json tokenizer.json model_int8.onnx; do
+                        mv -f "${HF_STAGE}/${fname}" "${MODEL_DIR}/${fname}"
+                    done
+                    log "Installed model bundle -> ${MODEL_DIR}"
+                    hf_ok="1"
+                else
+                    log "Warning: Hugging Face download failed; falling back to GitHub Releases (${MODEL_TAG})..."
                 fi
-            elif url_exists "$MODEL_URL"; then
-                use_release_model="1"
             fi
 
-            if [ "$use_release_model" = "1" ] && fetch_with_progress "$MODEL_URL" "${TMP_DIR}/${MODEL_ARCHIVE}"; then
+            if [ "$hf_ok" != "1" ]; then
+                MODEL_URL="${BASE_URL}/${MODEL_ARCHIVE}"
+                MODEL_BASE_URL="https://github.com/${REPO}/releases/download/${MODEL_TAG}"
+                log "Downloading v3 ONNX model bundle (~120 MB) from GitHub Releases..."
+                use_release_model="0"
                 if [ -f "${TMP_DIR}/checksums.txt" ]; then
-                    verify_checksum "${TMP_DIR}/checksums.txt" "$MODEL_ARCHIVE" "${TMP_DIR}/${MODEL_ARCHIVE}"
+                    if awk -v f="$MODEL_ARCHIVE" '$2 == f || $2 == ("*" f) {found=1; exit} END {exit !found}' "${TMP_DIR}/checksums.txt"; then
+                        use_release_model="1"
+                    fi
+                elif url_exists "$MODEL_URL"; then
+                    use_release_model="1"
                 fi
-                tar -xzf "${TMP_DIR}/${MODEL_ARCHIVE}" -C "$MODEL_DIR"
-                log "Installed model bundle -> ${MODEL_DIR}"
-            elif fetch_with_progress "${MODEL_BASE_URL}/${MODEL_ARCHIVE}" "${TMP_DIR}/${MODEL_ARCHIVE}"; then
-                if fetch_file "${MODEL_BASE_URL}/checksums.txt" "${TMP_DIR}/model_checksums.txt" 2>/dev/null; then
-                    verify_checksum "${TMP_DIR}/model_checksums.txt" "$MODEL_ARCHIVE" "${TMP_DIR}/${MODEL_ARCHIVE}"
+
+                if [ "$use_release_model" = "1" ] && fetch_with_progress "$MODEL_URL" "${TMP_DIR}/${MODEL_ARCHIVE}"; then
+                    if [ -f "${TMP_DIR}/checksums.txt" ]; then
+                        verify_checksum "${TMP_DIR}/checksums.txt" "$MODEL_ARCHIVE" "${TMP_DIR}/${MODEL_ARCHIVE}"
+                    fi
+                    tar -xzf "${TMP_DIR}/${MODEL_ARCHIVE}" -C "$MODEL_DIR"
+                    log "Installed model bundle -> ${MODEL_DIR}"
+                elif fetch_with_progress "${MODEL_BASE_URL}/${MODEL_ARCHIVE}" "${TMP_DIR}/${MODEL_ARCHIVE}"; then
+                    if fetch_file "${MODEL_BASE_URL}/checksums.txt" "${TMP_DIR}/model_checksums.txt" 2>/dev/null; then
+                        verify_checksum "${TMP_DIR}/model_checksums.txt" "$MODEL_ARCHIVE" "${TMP_DIR}/${MODEL_ARCHIVE}"
+                    fi
+                    tar -xzf "${TMP_DIR}/${MODEL_ARCHIVE}" -C "$MODEL_DIR"
+                    log "Installed model bundle -> ${MODEL_DIR}"
+                else
+                    err "Failed downloading v3 model bundle from Hugging Face (${HF_REPO}@${HF_REV}) or GitHub Releases (${MODEL_TAG})."
                 fi
-                tar -xzf "${TMP_DIR}/${MODEL_ARCHIVE}" -C "$MODEL_DIR"
-                log "Installed model bundle -> ${MODEL_DIR}"
-            else
-                err "Failed downloading ${MODEL_ARCHIVE} from release ${VERSION} or ${MODEL_TAG}."
             fi
         fi
     fi

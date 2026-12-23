@@ -197,6 +197,82 @@ def test_python_sdk_reversible_vault_and_adopted_betterleaks_v2_edges():
     ):
         assert shield.redact(benign_id).action == "allow", f"Benign ID/filename should be allowed: {benign_id}"
 
+    # Gen 14 regression guards: full-span IBANs (including DE89 prefix), numeric-sub unique-sig JWT,
+    # and single-label opaque Bearer token + buried multi-line log DB URI
+    for iban_text, iban_val in (
+        ("Überweisung an DE89 3704 0044 0532 0130 00 bis Freitag", "DE89 3704 0044 0532 0130 00"),
+        ('{"iban": "DE89370400440532013000"}', "DE89370400440532013000"),
+        ("IBAN: NL91 ABNA 0417 1643 00", "NL91 ABNA 0417 1643 00"),
+    ):
+        d_iban = shield.redact(iban_text)
+        assert d_iban.action == "redact", f"IBAN missed: {iban_text}"
+        assert len(d_iban.spans) == 1, f"IBAN split across spans: {d_iban.spans}"
+        assert d_iban.spans[0].label == "WEB_PII_SENSITIVE"
+        assert d_iban.spans[0].text == iban_val
+        assert "DE89" not in d_iban.sanitized_text and "NL91" not in d_iban.sanitized_text
+
+    # Bare zero-context Dutch IBAN must still redact every segment (no leaked NL91/ABNA prefix) on both ARM64 & x86_64
+    d_bare_nl = shield.redact("NL91 ABNA 0417 1643 00")
+    assert d_bare_nl.action == "redact"
+    for seg in ("NL91", "ABNA", "0417", "1643", "00"):
+        assert seg not in d_bare_nl.sanitized_text
+    assert d_bare_nl.vault.restore(d_bare_nl.sanitized_text) == "NL91 ABNA 0417 1643 00"
+
+    sample_sub_jwt = (
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
+        "eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4ifQ."
+        "oV8gz4FkQ1okTBGzvAmwufUxbvJDCTbyvHNsG9eh6Yo"
+    )
+    d_jwt = shield.redact(f"token: {sample_sub_jwt}")
+    assert d_jwt.action == "redact" and len(d_jwt.spans) == 1
+    assert d_jwt.spans[0].label == "AUTH_BEARER_JWT"
+    assert d_jwt.spans[0].text == sample_sub_jwt
+
+    bearer_tok = "H4487q7J58m1CiAhzCueQpBenQtYh5Xj8TPQxjq4i9D"
+    d_bearer = shield.redact(f"curl -H 'Authorization: Bearer {bearer_tok}' https://api.example.com/v1/me")
+    assert d_bearer.action == "redact" and len(d_bearer.spans) == 1
+    assert d_bearer.spans[0].label == "AUTH_BEARER_JWT"
+    assert d_bearer.spans[0].text == bearer_tok
+
+    log_lines = [
+        f"2026-12-23T14:{10+i:02d}:{10+i:02d}Z INFO req=a203787241d67b{i:02x} path=/v1/items/{190+i} status=200 dur=12ms"
+        for i in range(15)
+    ]
+    buried_uri = "postgres://svc:Kw7!plinth-Oak@db.internal:5432/app"
+    log_doc = "\n".join(log_lines[:8] + [f"2026-12-23T14:31:31Z ERROR db connect failed dsn={buried_uri}"] + log_lines[8:])
+    d_log = shield.redact(log_doc)
+    assert d_log.action == "redact" and len(d_log.spans) == 1
+    assert d_log.spans[0].label == "DB_CONNECTION_URI"
+    assert d_log.spans[0].text == buried_uri
+
+
+def test_install_script_intel_mac_does_not_execute_pip(tmp_path):
+    """Regression test: Intel macOS error path in install.sh must NEVER execute pip via command substitution."""
+    root = Path(__file__).resolve().parents[1]
+    install_sh = root / "install.sh"
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    pip_marker = tmp_path / "pip_was_called"
+
+    uname_stub = fake_bin / "uname"
+    uname_stub.write_text(
+        '#!/bin/sh\nif [ "${1:-}" = "-s" ]; then echo Darwin\n'
+        'elif [ "${1:-}" = "-m" ]; then echo x86_64\n'
+        'else /usr/bin/uname "$@"; fi\n',
+        encoding="utf-8",
+    )
+    uname_stub.chmod(0o755)
+
+    pip_stub = fake_bin / "pip"
+    pip_stub.write_text(f'#!/bin/sh\necho "$*" > "{pip_marker}"\n', encoding="utf-8")
+    pip_stub.chmod(0o755)
+
+    env = {"PATH": f"{fake_bin}:/usr/bin:/bin", "HOME": str(tmp_path)}
+    proc = subprocess.run(["sh", str(install_sh)], env=env, text=True, capture_output=True)
+    assert proc.returncode != 0
+    assert not pip_marker.exists(), f"install.sh executed pip on Intel macOS: {pip_marker.read_text()}"
+    assert "Intel macOS" in proc.stderr
+
 
 def test_sliding_window_large_log_file_redaction():
     """Verify overlapping sliding-window scanning catches buried secrets beyond 2048 tokens with zero FPs on clean logs."""

@@ -200,6 +200,7 @@ fn resolve_model_dir(explicit: Option<&Path>) -> Result<PathBuf, String> {
         }
     }
     if let Ok(cwd) = env::current_dir() {
+        cands.push(cwd.join("checkpoints").join("v3_onnx"));
         cands.push(cwd.join("checkpoints").join("v2_onnx"));
         cands.push(cwd.join("checkpoints").join("v1_onnx"));
         cands.push(cwd.join("checkpoints").join("gen_13_onnx"));
@@ -207,12 +208,14 @@ fn resolve_model_dir(explicit: Option<&Path>) -> Result<PathBuf, String> {
     if let Ok(exe) = env::current_exe() {
         if let Some(bin_dir) = exe.parent() {
             if let Some(prefix) = bin_dir.parent() {
+                cands.push(prefix.join("share").join("lacuna").join("v3_onnx"));
                 cands.push(prefix.join("share").join("lacuna").join("v2_onnx"));
                 cands.push(prefix.join("share").join("lacuna").join("v1_onnx"));
                 cands.push(prefix.join("share").join("lacuna").join("gen_13_onnx"));
             }
         }
         if let Some(root) = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()).and_then(|p| p.parent()) {
+            cands.push(root.join("checkpoints").join("v3_onnx"));
             cands.push(root.join("checkpoints").join("v2_onnx"));
             cands.push(root.join("checkpoints").join("v1_onnx"));
             cands.push(root.join("checkpoints").join("gen_13_onnx"));
@@ -222,6 +225,7 @@ fn resolve_model_dir(explicit: Option<&Path>) -> Result<PathBuf, String> {
         let base = env::var("XDG_CACHE_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from(home).join(".cache"));
+        cands.push(base.join("lacuna").join("v3_onnx"));
         cands.push(base.join("lacuna").join("v2_onnx"));
         cands.push(base.join("lacuna").join("v1_onnx"));
         cands.push(base.join("lacuna").join("gen_13_onnx"));

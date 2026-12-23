@@ -4,10 +4,28 @@
   --ink: #14151a;
   --soft: #5a5d69;
   --rule: #dcdde3;
+  --raised: #f2f3f8;
+  --leak: #c93a22;
   --blue: #1a35c8;
+  --accent: var(--blue);
   --tint: var(--blue) url(tint.svg) 0 0 / 360px fixed;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
 }
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #101118;
+  --ink: #f0f2fa;
+  --soft: #a5a9ba;
+  --rule: #353848;
+  --raised: #1a1c27;
+  --leak: #ff8a70;
+  --accent: #a3b1ff;
+}
+[data-theme="dark"] .on-light, :root:not([data-theme="dark"]) .on-dark { display: none; }
+/* The large pattern would glare next to dark paper; the cutouts keep full color. */
+[data-theme="dark"] .install { background: linear-gradient(#0a0b1499, #0a0b1499), var(--tint); }
+[data-theme="dark"] .mono { filter: invert(1); }
 
 * { box-sizing: border-box; min-width: 0; }
 html { scroll-behavior: smooth; }
@@ -28,8 +46,8 @@ h1 { font-size: clamp(40px, 5.2vw, 72px); line-height: 1; letter-spacing: -.035e
 h2 { font-size: clamp(28px, 2.9vw, 42px); }
 p { margin: 0; max-width: 60ch; text-wrap: pretty; }
 a { color: inherit; text-underline-offset: .2em; text-decoration-thickness: 1px; }
-a:hover { color: var(--blue); }
-:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; border-radius: 4px; }
+a:hover { color: var(--accent); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
 code, pre { font-family: var(--mono); }
 button {
   display: inline-flex; align-items: center; justify-content: center;
@@ -39,23 +57,26 @@ button {
   font: 500 16px/1 "Libre Franklin", "Helvetica Neue", Arial, sans-serif;
   cursor: pointer;
 }
-button:hover { background: var(--ink); color: #fff; }
+button:hover { background: var(--ink); color: var(--paper); }
 
 /* The page is one sheet of paper lying on a security-tint underlayer. */
 .sheet { position: relative; background: var(--paper); box-shadow: 0 10px 30px #050c4099; }
 
 header.band { display: flex; justify-content: space-between; align-items: center; padding-block: 20px; }
-nav { display: flex; gap: 28px; }
+nav { display: flex; align-items: center; gap: 28px; }
 nav a { padding-block: 10px; text-decoration: none; }
 .logo, .logo img { display: block; }
+#theme { min-height: 44px; margin: 0 -12px; padding: 0 12px; background: none; color: inherit; }
+#theme:hover { color: var(--accent); }
+:root:not([data-theme]) #theme { display: none; }
 
 .hero { padding-block: clamp(28px, 3.4vw, 48px) clamp(24px, 2.6vw, 36px); }
-.hero p { margin-top: 16px; color: var(--soft); font-size: clamp(18px, 1.5vw, 21px); }
+.hero p { max-width: none; margin-top: 18px; color: var(--soft); font-size: clamp(20px, 1.85vw, 25px); line-height: 1.4; }
 
 .demo { padding-block: 0 clamp(48px, 6vw, 88px); }
 .wall {
   max-width: none;
-  font-size: clamp(20px, 1.9vw, 26px); line-height: 1.55; letter-spacing: -.015em;
+  font-size: clamp(17px, 1.5vw, 21px); line-height: 1.7; letter-spacing: -.01em;
   text-wrap: wrap;
 }
 .wall > span { display: block; }
@@ -71,33 +92,40 @@ s b {
   background: var(--paper); font-weight: 400;
   transition: transform .35s ease-out, opacity .2s;
 }
+.still s b { transition: none; }
 .cut s b {
   transform: translateY(1.5em) rotate(var(--r, 5deg)); opacity: 0;
   transition: transform .6s cubic-bezier(.5, 0, .9, .6), opacity .25s .35s;
   transition-delay: calc(var(--i, 0) * 110ms), calc(var(--i, 0) * 110ms + .35s);
 }
 #toggle { min-height: 44px; margin-top: 24px; padding: 0 18px; background: none; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink); }
-#toggle:hover { background: var(--ink); color: #fff; }
+#toggle:hover { background: var(--ink); color: var(--paper); }
 
-/* One picture: 100 secrets on each side, blue where they were caught. The numbers share its two halves. */
-.proof { padding-top: 0; }
+/* A quiet band of its own between the hero and the usage sections. */
+.proof { background: var(--raised); padding-block: clamp(40px, 4.4vw, 64px); }
 .proof > svg { position: absolute; }
-.fields, .proof ul { display: grid; gap: 32px clamp(32px, 4.4vw, 64px); }
-.fields { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: clamp(28px, 3vw, 44px); }
-figure { margin: 0; }
-figure svg { display: block; width: 100%; }
-.missed { fill: #dfe1e8; }
-figcaption { display: flex; justify-content: space-between; margin-top: 14px; font-size: 18px; }
-.proof p { margin-top: 12px; color: var(--soft); font-size: 15px; }
-.proof ul { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: clamp(48px, 5vw, 76px) 0 0; padding: 0; list-style: none; color: var(--soft); }
+.guard, .proof ul { display: grid; gap: 40px clamp(32px, 4.4vw, 64px); }
+.guard { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: clamp(28px, 2.6vw, 40px); }
+/* Each dot is a password. It stops on the line or falls past it. */
+.guard figure { margin: 0; }
+.guard svg { display: block; width: 100%; }
+.guard path { stroke: var(--accent); stroke-width: 2; }
+.broken path { stroke: var(--soft); stroke-dasharray: 14 9; }
+.broken .glow { display: none; }
+.stop { fill: var(--accent); }
+.leak { fill: var(--leak); }
+.guard figcaption { display: flex; justify-content: space-between; margin-bottom: 14px; font-size: 20px; font-weight: 700; }
+.guard strong { color: var(--leak); }
+.proof p { max-width: none; margin-top: 28px; color: var(--soft); font-size: 15px; }
+.proof p a { white-space: nowrap; }
+.proof ul { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: clamp(32px, 3vw, 44px) 0 0; padding: 0; list-style: none; color: var(--soft); }
 .proof li strong { display: block; margin-bottom: 6px; color: var(--ink); font-size: clamp(24px, 2.5vw, 36px); line-height: 1.1; letter-spacing: -.03em; white-space: nowrap; }
 
-/* Same two halves as the picture above. */
-.use { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 56px clamp(32px, 4.4vw, 64px); padding-top: 0; }
-.use pre { margin: 24px 0 0; font-size: min(15px, calc((100vw - 48px) / 27)); line-height: 1.7; overflow-x: auto; }
+.use { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 56px clamp(32px, 4.4vw, 64px); }
+.use pre { margin: 24px 0 0; font-size: min(15px, calc((100vw - 48px) / 29.5)); line-height: 1.7; overflow-x: auto; }
 .use p { margin-top: 20px; color: var(--soft); }
 .use p + pre { margin-top: 6px; }
-.use mark { background: none; color: var(--blue); }
+.use mark { background: none; color: var(--accent); }
 .use ul { display: grid; gap: 18px; margin: 28px 0 0; padding: 0; list-style: none; font-size: 20px; }
 .use li { display: flex; align-items: center; gap: 14px; }
 .use li img { object-fit: contain; }
@@ -112,7 +140,7 @@ footer { display: flex; flex-wrap: wrap; gap: 4px 28px; margin-top: 28px; font-s
 footer a { padding-block: 8px; }
 
 @media (max-width: 860px) {
-  .fields, .use { grid-template-columns: minmax(0, 1fr); }
+  .use, .guard { grid-template-columns: minmax(0, 1fr); }
   .proof ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cmd { flex-direction: column; align-items: stretch; padding: 16px; }
   nav { gap: 20px; }
@@ -122,7 +150,8 @@ footer a { padding-block: 8px; }
 /* Phones: fewer examples, same story. */
 @media (max-width: 600px) {
   header.band { padding-block: 12px; }
-  .tail, .wall > span:nth-child(2), .wall > span:nth-child(n + 6) { display: none; }
+  .logo img { width: 130px; height: auto; }
+  .tail, .wall > span:nth-child(2) { display: none; }
 
   .hero { padding-block: 24px 28px; }
   .demo { padding-block: 0 48px; }
@@ -135,6 +164,9 @@ footer a { padding-block: 8px; }
   .install { padding-block: 40px; }
   .cmd { margin-top: 24px; }
   .cmd code { flex: none; overflow-x: auto; white-space: nowrap; }
+}
+@media (max-width: 350px) {
+  nav a[href="#install"] { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

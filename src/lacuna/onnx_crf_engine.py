@@ -25,28 +25,27 @@ from tokenizers import Tokenizer
 from lacuna.redactor import LacunaDecision, apply_policy, join_window_spans, merge_overlapping_spans
 from lacuna.taxonomy import BIO_LABELS, DetectedSpan, PolicyConfig, RUBRIC_FLAGS
 
-# Default Hugging Face Hub repository & pinned revision for zero-config auto-download.
-# Update these two constants after uploading `checkpoints/v1_onnx/` to Hugging Face Hub
-# (see PUBLISHING.md). Overridable via LACUNA_HF_REPO / LACUNA_HF_REVISION env vars.
-DEFAULT_HF_REPO = os.environ.get("LACUNA_HF_REPO", "")
-DEFAULT_HF_REVISION = os.environ.get("LACUNA_HF_REVISION", "main")
+# Default Hugging Face Hub repository & pinned v3 revision for zero-config auto-download.
+# Overridable via LACUNA_HF_REPO / LACUNA_HF_REVISION env vars.
+DEFAULT_HF_REPO = os.environ.get("LACUNA_HF_REPO", "leverage-computer/lacuna")
+DEFAULT_HF_REVISION = os.environ.get("LACUNA_HF_REVISION", "def5d36229622b3fc6cae03fca6028c11c4251c7")
 DEFAULT_GITHUB_REPO = os.environ.get("LACUNA_REPO", "leverage-computer/lacuna")
-DEFAULT_MODEL_RELEASE_TAG = os.environ.get("LACUNA_MODEL_TAG", "model-v2")
-DEFAULT_MODEL_ARCHIVE = "lacuna-model-v2.tar.gz"
+DEFAULT_MODEL_RELEASE_TAG = os.environ.get("LACUNA_MODEL_TAG", "model-v3")
+DEFAULT_MODEL_ARCHIVE = "lacuna-model-v3.tar.gz"
 
 
 def default_cache_dir() -> Path:
     base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    return base / "lacuna" / "v2_onnx"
+    return base / "lacuna" / "v3_onnx"
 
 
 def default_onnx_bundle_dir() -> Path:
     root_ckpts = Path(__file__).resolve().parents[2] / "checkpoints"
-    for name in ("v2_onnx", "v1_onnx", "gen_13_onnx"):
+    for name in ("v3_onnx", "v2_onnx", "v1_onnx", "gen_13_onnx"):
         cand = root_ckpts / name
         if cand.exists():
             return cand
-    return root_ckpts / "v2_onnx"
+    return root_ckpts / "v3_onnx"
 
 
 def _download_model_from_github_release(dest: Path) -> Path:
@@ -92,26 +91,50 @@ def _download_model_from_github_release(dest: Path) -> Path:
     return dest
 
 
+def _sha256_path(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _verify_bundle_checksums(dest: Path, onnx_name: str) -> None:
+    cfg_path = dest / "config.json"
+    if not cfg_path.exists():
+        return
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    files_meta = cfg.get("files", {})
+    for fname in (onnx_name, "crf_params.npz"):
+        expected = files_meta.get(fname, {}).get("sha256")
+        fpath = dest / fname
+        if expected and fpath.exists():
+            actual = _sha256_path(fpath)
+            if actual != expected:
+                raise RuntimeError(f"SHA-256 mismatch for {fname}: expected={expected} actual={actual}")
+
+
 def download_model_bundle(
     repo_id: str | None = None,
     revision: str | None = None,
     target_dir: Path | None = None,
     variant: str = "int8",
 ) -> Path:
-    """Download the v1 ONNX + CRF + Byte-Boundary model bundle (HF Hub if repo set, else GitHub Releases)."""
+    """Download the v3 ONNX + CRF + Byte-Boundary model bundle (Hugging Face Hub by default, GitHub Releases fallback)."""
     dest = target_dir or default_cache_dir()
-    resolved_repo = (repo_id or os.environ.get("LACUNA_HF_REPO", "") or DEFAULT_HF_REPO).strip()
+    resolved_repo = (repo_id if repo_id is not None else os.environ.get("LACUNA_HF_REPO", DEFAULT_HF_REPO)).strip()
     if not resolved_repo:
         if variant != "int8":
             raise FileNotFoundError(
-                "FP32 weights require a Hugging Face Hub repo (`--repo <org>/lacuna-v1`). "
-                "GitHub Releases hosts the compact 136.5 MB QAT INT8 bundle."
+                "FP32 weights require a Hugging Face Hub repo (`--repo leverage-computer/lacuna`). "
+                "GitHub Releases hosts only the compact 136.5 MB QAT INT8 bundle."
             )
         return _download_model_from_github_release(dest)
 
     from huggingface_hub import snapshot_download
 
     dest.mkdir(parents=True, exist_ok=True)
+    onnx_name = "model_int8.onnx" if variant == "int8" else "model.onnx"
     allow = [
         "config.json",
         "crf_params.npz",
@@ -119,16 +142,23 @@ def download_model_bundle(
         "tokenizer.json",
         "tokenizer_config.json",
         "special_tokens_map.json",
+        onnx_name,
     ]
-    allow.append("model_int8.onnx" if variant == "int8" else "model.onnx")
+    resolved_rev = revision or os.environ.get("LACUNA_HF_REVISION", DEFAULT_HF_REVISION)
 
-    snapshot_download(
-        repo_id=resolved_repo,
-        revision=revision or os.environ.get("LACUNA_HF_REVISION", DEFAULT_HF_REVISION),
-        local_dir=str(dest),
-        allow_patterns=allow,
-    )
-    return dest
+    try:
+        snapshot_download(
+            repo_id=resolved_repo,
+            revision=resolved_rev,
+            local_dir=str(dest),
+            allow_patterns=allow,
+        )
+        _verify_bundle_checksums(dest, onnx_name)
+        return dest
+    except Exception:
+        if variant == "int8" and repo_id is None:
+            return _download_model_from_github_release(dest)
+        raise
 
 
 def resolve_onnx_model_dir(model_dir: Path | str | None = None, auto_download: bool = True) -> Path:
