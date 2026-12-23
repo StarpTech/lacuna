@@ -1,17 +1,17 @@
 {
-  // Example text: the secrets are cut out once on load, the button puts them back or cuts them again.
+  // Example line: the secret is cut out shortly after a line appears, the button puts it back or cuts it again.
   const wall = document.getElementById('wall');
   const toggle = document.getElementById('toggle');
+  const picks = [...document.getElementById('pick').children];
   const slips = [...wall.querySelectorAll('s')];
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  let pending;
 
-  slips.forEach((s, i) => {
-    s.style.setProperty('--i', i);
-    s.style.setProperty('--r', `${i % 2 ? -6 : 5}deg`);
-  });
+  slips.forEach((s, i) => s.style.setProperty('--r', `${i % 2 ? -5 : 4}deg`));
 
   const setCut = (cut) => {
     wall.classList.toggle('cut', cut);
-    toggle.textContent = cut ? 'Put the secrets back' : 'Cut the secrets out';
+    toggle.textContent = cut ? 'Put the secret back' : 'Cut the secret out';
     slips.forEach((s) => {
       s.firstElementChild.ariaHidden = cut;
       s.role = cut ? 'img' : null;
@@ -19,17 +19,24 @@
     });
   };
 
-  let opening;
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) setCut(true);
-  else {
+  const show = (index) => {
+    clearTimeout(pending);
+    picks.forEach((pick, i) => {
+      pick.ariaPressed = i === index;
+      wall.children[i].classList.toggle('on', i === index);
+    });
+    if (reduced.matches) return setCut(true);
     wall.classList.add('still');
     setCut(false);
     wall.offsetWidth; // apply the uncut state without its transition
     wall.classList.remove('still');
-    opening = setTimeout(setCut, 1000, true);
-  }
+    pending = setTimeout(setCut, 1000, true);
+  };
+
+  show(0);
+  picks.forEach((pick, i) => pick.addEventListener('click', () => show(i)));
   toggle.addEventListener('click', () => {
-    clearTimeout(opening);
+    clearTimeout(pending);
     setCut(!wall.classList.contains('cut'));
   });
 
