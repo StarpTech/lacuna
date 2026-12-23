@@ -108,4 +108,12 @@ Read the full breakdown in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 | **[Security](SECURITY.md)** | Zero-egress guarantees, fail-fast defaults, and vulnerability reporting |
 | **[Contributing](CONTRIBUTING.md)** | Dev setup, 56-test suite, pure-neural rules, and running local training rounds |
 
-Licensed under the **[Apache 2.0 License](LICENSE)**.
+---
+
+<div align="center">
+
+Made by the team at **[Leverage](https://leverage.computer/)**, the AI-native operating system for startups.
+
+<sub>Licensed under the [Apache 2.0 License](LICENSE).</sub>
+
+</div>
