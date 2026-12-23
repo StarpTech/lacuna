@@ -153,12 +153,12 @@
     <section class="band use">
       <div>
         <h2>Pipe it to any agent</h2>
-        <pre tabindex="0"><code>cat .env | lacuna --redact |
-  claude -p "Why does login fail?"</code></pre>
+        <pre tabindex="0"><code>kubectl logs api | lacuna --redact |
+  claude -p "Why does it crash?"</code></pre>
         <p>What Claude gets:</p>
-        <pre tabindex="0"><code>DB_HOST=db.internal
-DB_USER=app
-DB_PASS=<mark>&lt;REDACTED_GENERIC_PASSWORD_SECRET_1&gt;</mark></code></pre>
+        <pre tabindex="0"><code>Error: connect ECONNREFUSED db:5432
+user: 'app',
+password: '<mark>&lt;REDACTED_GENERIC_PASSWORD_SECRET_1&gt;</mark>'</code></pre>
       </div>
       <div id="plugins">
         <h2>Plugins for your agent</h2>

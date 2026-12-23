@@ -113,7 +113,7 @@ figcaption { display: flex; justify-content: space-between; margin-top: 14px; fo
 
 /* Same two halves as the picture above. */
 .use { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 56px clamp(32px, 4.4vw, 64px); padding-top: 0; }
-.use pre { margin: 24px 0 0; font-size: min(15px, calc((100vw - 48px) / 27)); line-height: 1.7; overflow-x: auto; }
+.use pre { margin: 24px 0 0; font-size: min(15px, calc((100vw - 48px) / 29.5)); line-height: 1.7; overflow-x: auto; }
 .use p { margin-top: 20px; color: var(--soft); }
 .use p + pre { margin-top: 6px; }
 .use mark { background: none; color: var(--accent); }
