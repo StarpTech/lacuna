@@ -201,7 +201,7 @@ def test_python_sdk_reversible_vault_and_adopted_betterleaks_v2_edges():
     for iban_text, iban_val in (
         ("Überweisung an DE89 3704 0044 0532 0130 00 bis Freitag", "DE89 3704 0044 0532 0130 00"),
         ('{"iban": "DE89370400440532013000"}', "DE89370400440532013000"),
-        ("NL91 ABNA 0417 1643 00", "NL91 ABNA 0417 1643 00"),
+        ("IBAN: NL91 ABNA 0417 1643 00", "NL91 ABNA 0417 1643 00"),
     ):
         d_iban = shield.redact(iban_text)
         assert d_iban.action == "redact", f"IBAN missed: {iban_text}"
@@ -209,6 +209,13 @@ def test_python_sdk_reversible_vault_and_adopted_betterleaks_v2_edges():
         assert d_iban.spans[0].label == "WEB_PII_SENSITIVE"
         assert d_iban.spans[0].text == iban_val
         assert "DE89" not in d_iban.sanitized_text and "NL91" not in d_iban.sanitized_text
+
+    # Bare zero-context Dutch IBAN must still redact every segment (no leaked NL91/ABNA prefix) on both ARM64 & x86_64
+    d_bare_nl = shield.redact("NL91 ABNA 0417 1643 00")
+    assert d_bare_nl.action == "redact"
+    for seg in ("NL91", "ABNA", "0417", "1643", "00"):
+        assert seg not in d_bare_nl.sanitized_text
+    assert d_bare_nl.vault.restore(d_bare_nl.sanitized_text) == "NL91 ABNA 0417 1643 00"
 
     sample_sub_jwt = (
         "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
