@@ -49,6 +49,8 @@ const MIN_REAL_SECRET_PROB: f32 = 0.45;
 const CHUNK_TRIGGER_TOKENS: usize = 512;
 const CHUNK_CHARS: usize = 650;
 const CHUNK_OVERLAP_CHARS: usize = 150;
+const LONG_SECRET_CHARS: usize = 64;
+const FOLLOW_CHARS: usize = 300;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -825,6 +827,45 @@ impl RustOnnxCrfEngine {
         windows
     }
 
+    /// Extend a secret that continues past the window that found it.
+    ///
+    /// A later window sees only the middle of a long key, and the model reads that as a decoy.
+    /// So show the opening and the last part read before the unread text, until the model closes the secret.
+    fn follow_long_secret(&mut self, text: &str, span: DetectedSpan) -> Result<DetectedSpan, String> {
+        if span.text.chars().count() < LONG_SECRET_CHARS {
+            return Ok(span);
+        }
+        let opening = char_prefix(&span.text, CHUNK_OVERLAP_CHARS);
+        let mut end = span.end;
+        while end < text.len() {
+            let read = &text[span.start + opening.len()..end];
+            let last_read = &read[read.char_indices().rev().nth(CHUNK_OVERLAP_CHARS - 1).map_or(0, |(b, _)| b)..];
+            let seam = opening.len() + last_read.len();
+            let window = format!("{opening}{last_read}{}", char_prefix(&text[end..], FOLLOW_CHARS));
+            let enc = self
+                .tokenizer
+                .encode(window.as_str(), true)
+                .map_err(|e| format!("Chunk tokenization error: {e}"))?;
+            let (found, _) =
+                self.scan_single_window(&window, enc.get_ids(), enc.get_attention_mask(), enc.get_offsets())?;
+            let grown = found
+                .iter()
+                .filter(|s| s.label == span.label && s.start <= seam && seam < s.end)
+                .map(|s| s.end)
+                .max()
+                .unwrap_or(seam);
+            if grown == seam {
+                break;
+            }
+            end += grown - seam;
+        }
+        Ok(DetectedSpan {
+            end,
+            text: text[span.start..end].to_string(),
+            ..span
+        })
+    }
+
     fn scan(&mut self, text: &str) -> Result<(Vec<DetectedSpan>, [f32; 4], f64), String> {
         let t0 = Instant::now();
         let enc = self
@@ -865,7 +906,11 @@ impl RustOnnxCrfEngine {
                 agg[2] = agg[2].max(c_rub[2]);
                 agg[3] = agg[3].max(c_rub[3]);
             }
-            (all_spans, agg)
+            let mut followed = Vec::new();
+            for sp in join_window_spans(text, all_spans) {
+                followed.push(self.follow_long_secret(text, sp)?);
+            }
+            (join_window_spans(text, followed), agg)
         };
 
         let merged = merge_overlapping_spans(
@@ -877,6 +922,32 @@ impl RustOnnxCrfEngine {
         let elapsed_ms = (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
         Ok((merged, rubric, elapsed_ms))
     }
+}
+
+fn char_prefix(text: &str, n_chars: usize) -> &str {
+    text.char_indices().nth(n_chars).map_or(text, |(b, _)| &text[..b])
+}
+
+/// Join the parts of one secret that overlapping windows found separately.
+fn join_window_spans(text: &str, mut spans: Vec<DetectedSpan>) -> Vec<DetectedSpan> {
+    spans.sort_by_key(|s| (s.start, s.end));
+    let mut joined: Vec<DetectedSpan> = Vec::new();
+    let mut last_by_label: HashMap<String, usize> = HashMap::new();
+    for sp in spans {
+        match last_by_label.get(&sp.label) {
+            Some(&i) if sp.start < joined[i].end => {
+                let prev = &mut joined[i];
+                prev.end = prev.end.max(sp.end);
+                prev.text = text[prev.start..prev.end].to_string();
+                prev.confidence = prev.confidence.max(sp.confidence);
+            }
+            _ => {
+                last_by_label.insert(sp.label.clone(), joined.len());
+                joined.push(sp);
+            }
+        }
+    }
+    joined
 }
 
 fn merge_overlapping_spans(mut spans: Vec<DetectedSpan>) -> Vec<DetectedSpan> {

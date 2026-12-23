@@ -38,12 +38,13 @@ make build-rust
 echo 'smtp.login(user, "hunter2") # dev' | rust-cli/target/release/lacuna --redact
 ```
 
-### 4. PyPI (`uv tool` / `pipx`) *(Once Published — see [PUBLISHING.md](../PUBLISHING.md))*
+### 4. Python CLI With `uv`
+Install from this repository. The name `lacuna` on PyPI belongs to an unrelated project.
 ```bash
-uv tool install lacuna        # or: pipx install lacuna
+uv tool install --python 3.12 git+https://github.com/leverage-computer/lacuna
 
 # Pre-download the ~136.5 MB QAT INT8 ONNX model once for offline / CI use
-lacuna download --repo leverage-computer/lacuna-v2
+lacuna download
 ```
 
 ### 5. Homebrew *(macOS & Linux — see [Formula/lacuna.rb](../Formula/lacuna.rb))*

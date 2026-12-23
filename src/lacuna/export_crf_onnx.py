@@ -311,7 +311,7 @@ base_model: jhu-clsp/mmBERT-small
 ## Usage
 
 ```bash
-uv tool install lacuna
+uv tool install --python 3.12 git+https://github.com/leverage-computer/lacuna
 echo 'smtp.login(user, "hunter2") # dev' | lacuna --redact
 ```
 """

@@ -26,7 +26,8 @@ class Lacuna:
     """High-level ergonomic entrypoint for Lacuna.
 
     Defaults to the zero-PyTorch ONNX + NumPy CRF engine (`backend="onnx"`, ~136 MB INT8,
-    ~4-10 ms CPU). Pass `backend="torch"` (requires `pip install lacuna[torch]`) to
+    ~4-10 ms CPU). Pass `backend="torch"` (requires
+    `uv pip install "lacuna[torch] @ git+https://github.com/leverage-computer/lacuna"`) to
     run on Apple Silicon MPS or NVIDIA CUDA GPUs.
     """
 

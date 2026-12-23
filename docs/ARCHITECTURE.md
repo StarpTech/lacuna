@@ -11,7 +11,7 @@ Lacuna replaces static rules entirely with **one compact distilled neural model*
 ## Model Design (`v1.0.0` Single-Tier QAT INT8 ONNX + Char-CNN + Learned CRF + Byte-Boundary Head)
 
 1. **Bidirectional Multilingual Encoder (`jhu-clsp/mmBERT-small`):**
-   Reads full left-and-right context natively across 1,800+ languages in a single pass. Inputs exceeding 512 tokens automatically switch to overlapping newline-aligned sliding windows (`chunk_chars=650, overlap=150`) so arbitrarily large files and logs are scanned without truncation or overhead on short prompts.
+   Reads full left-and-right context natively across 1,800+ languages in a single pass. Inputs exceeding 512 tokens automatically switch to overlapping newline-aligned sliding windows (`chunk_chars=650, overlap=150`) so arbitrarily large files and logs are scanned without truncation or overhead on short prompts. When a secret of 64+ characters may outgrow its window (such as an RSA private key), the engine rereads the text after it with the opening of the secret as context, until the model closes the span.
 2. **UTF-8 Byte `CharCNNFusion` Side-Branch (`~0.04M` params, `+0.1 MB` ONNX):**
    Extracts up to 16 UTF-8 bytes per subword token (`first 8 + last 8`) through parallel `k=3` and `k=5` 1D convolutions + global max-pool + learned residual gate fused directly into encoder hidden states. Gives sub-token visibility into character entropy, prefix signatures, casing transitions, Luhn-style digit groupings, and punctuation boundaries (`#`, `:`, `@`, `$`, `/`).
 3. **Three Learned Heads (Exact FP32):**

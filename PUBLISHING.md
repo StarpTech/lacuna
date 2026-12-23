@@ -47,6 +47,8 @@ curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/insta
 
 ## Step 3: Build & Publish Python Package to PyPI (Optional)
 
+> The name `lacuna` on PyPI belongs to an unrelated project. Choose a free package name in `pyproject.toml` before you publish. Until then, users install from this repository.
+
 Our PyPI package is tiny (~57 KB wheel) with **zero PyTorch dependencies** (`onnxruntime` + `tokenizers` + `numpy` + `huggingface-hub`):
 
 ```bash
@@ -59,9 +61,9 @@ uv publish
 # Option B: Set Actions variable ENABLE_PYPI_PUBLISH=true and push a v* tag
 ```
 
-Once published, anyone can install via Python tooling:
+Until then, anyone can install with `uv`:
 ```bash
-uv tool install lacuna
+uv tool install --python 3.12 git+https://github.com/leverage-computer/lacuna
 echo 'smtp.login(user, "hunter2") # dev' | lacuna --redact
 ```
 

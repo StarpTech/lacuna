@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from lacuna.taxonomy import (
     ActionMode,
@@ -35,6 +35,24 @@ def merge_overlapping_spans(spans: list[DetectedSpan]) -> list[DetectedSpan]:
         if not overlaps:
             kept.append(cand)
     return sorted(kept, key=lambda s: s.start)
+
+
+def join_window_spans(text: str, spans: list[DetectedSpan]) -> list[DetectedSpan]:
+    """Join the parts of one secret that overlapping windows found separately."""
+    joined: list[DetectedSpan] = []
+    last_by_label: dict[str, int] = {}
+    for sp in sorted(spans, key=lambda s: (s.start, s.end)):
+        i = last_by_label.get(sp.label)
+        if i is not None and sp.start < joined[i].end:
+            prev = joined[i]
+            end = max(prev.end, sp.end)
+            joined[i] = replace(
+                prev, end=end, text=text[prev.start:end], confidence=max(prev.confidence, sp.confidence)
+            )
+        else:
+            last_by_label[sp.label] = len(joined)
+            joined.append(sp)
+    return joined
 
 
 @dataclass

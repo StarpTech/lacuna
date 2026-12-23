@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import subprocess
 import sys
@@ -245,11 +246,22 @@ def test_rust_cli_exact_parity_if_built():
             "QyNTUxOQAAACBq9L2mV8xR4pQ7rS1tU5vW8yZ3aB6cD0eF2gH4iJ6kL8mN0pQ2rS4tU6vW\n"
             "-----END OPENSSH PRIVATE KEY-----",
         ),
+        (
+            ["--redact", "--json"],
+            "ключ 🔑:\n-----BEGIN RSA PRIVATE" + " KEY-----\n"
+            + "\n".join(hashlib.sha256(str(i).encode()).hexdigest() for i in range(40))
+            + "\n-----END RSA PRIVATE" + " KEY-----\nпроверь, пожалуйста",
+        ),
     ):
         p_py = subprocess.run(cmd_py + flags + ["-t", text], text=True, capture_output=True)
         p_rs = subprocess.run([str(rs_bin)] + flags + ["-t", text], text=True, capture_output=True)
         assert p_py.returncode == p_rs.returncode
-        assert p_py.stdout == p_rs.stdout
+        if "--json" in flags:
+            out_py, out_rs = json.loads(p_py.stdout), json.loads(p_rs.stdout)
+            assert out_py["sanitized_text"] == out_rs["sanitized_text"]
+            assert out_py["redaction_count"] == out_rs["redaction_count"]
+        else:
+            assert p_py.stdout == p_rs.stdout
 
 
 

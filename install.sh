@@ -154,7 +154,7 @@ detect_target() {
         arm64|aarch64)  arch_part="aarch64" ;;
         x86_64|amd64)
             if [ "$os" = "Darwin" ]; then
-                err "Prebuilt Intel macOS (x86_64-apple-darwin) binaries are not published by ORT 1.31. Use Docker or the zero-PyTorch Python CLI (`pip install lacuna`)."
+                err "Prebuilt Intel macOS (x86_64-apple-darwin) binaries are not published by ORT 1.31. Use Docker or the Python CLI: uv tool install --python 3.12 git+https://github.com/leverage-computer/lacuna"
             fi
             arch_part="x86_64"
             ;;

@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import base64
+import json
+import random
+
 import pytest
 
 from lacuna import Lacuna
@@ -180,6 +183,34 @@ def test_sliding_window_seam_straddling_and_high_secret_density(shield: Lacuna):
     for s in (s1, s2, s3, s4):
         assert s not in dec.sanitized_text, f"Seam-straddling secret leaked: {s}"
     assert dec.vault.restore(dec.sanitized_text) == doc
+
+
+def synthetic_pem_key(kind: str, n_bytes: int) -> str:
+    body = base64.b64encode(b"\x30\x82" + random.Random(n_bytes).randbytes(n_bytes)).decode()
+    lines = "\n".join(body[i : i + 64] for i in range(0, len(body), 64))
+    return f"-----BEGIN {kind}-----\n{lines}\n-----END {kind}-----\n"
+
+
+@pytest.mark.parametrize("n_bytes", [1190, 1766, 2348], ids=["rsa2048", "rsa3072", "rsa4096"])
+@pytest.mark.parametrize("kind", ["RSA PRIVATE" + " KEY", "PRIVATE" + " KEY", "OPENSSH PRIVATE" + " KEY"])
+def test_private_key_longer_than_one_window_never_leaks(shield: Lacuna, kind: str, n_bytes: int):
+    """A key spans many windows. No part of its body may survive, and the text around it must."""
+    key = synthetic_pem_key(kind, n_bytes)
+    log = "2026-12-23T02:15:01Z INFO api.gateway status=200 latency_ms=5 region=eu-west-1\n" * 14
+    docs = {
+        "raw": key,
+        "json": json.dumps({"type": "service_account", "private_key": key, "client_email": "svc@example.com"}),
+        "log": log + key + log,
+    }
+    for name, doc in docs.items():
+        dec = shield.redact(doc)
+        leaked = [ln for ln in key.splitlines()[1:-1] if ln[:16] in dec.sanitized_text or ln[-16:] in dec.sanitized_text]
+        assert not leaked, f"{name}: {len(leaked)} key lines leaked"
+        assert dec.vault.restore(dec.sanitized_text) == doc
+        if name == "json":
+            assert json.loads(dec.sanitized_text)["client_email"] == "svc@example.com"
+        if name == "log":
+            assert dec.sanitized_text.startswith(log) and dec.sanitized_text.endswith(log)
 
 
 def test_unicode_cjk_emoji_utf8_offset_alignment(shield: Lacuna):

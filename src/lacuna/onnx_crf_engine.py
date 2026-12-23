@@ -15,13 +15,14 @@ import tempfile
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import onnxruntime as ort
 from tokenizers import Tokenizer
 
-from lacuna.redactor import LacunaDecision, apply_policy, merge_overlapping_spans
+from lacuna.redactor import LacunaDecision, apply_policy, join_window_spans, merge_overlapping_spans
 from lacuna.taxonomy import BIO_LABELS, DetectedSpan, PolicyConfig, RUBRIC_FLAGS
 
 # Default Hugging Face Hub repository & pinned revision for zero-config auto-download.
@@ -471,6 +472,8 @@ class OnnxCRFEngine:
         self.chunk_trigger_tokens = min(self.max_length, 512)
         self.chunk_chars = 650
         self.chunk_overlap_chars = 150
+        self.long_secret_chars = 64
+        self.follow_chars = 300
 
         # Learned Linear-Chain CRF matrices (~2 KB)
         crf_npz = np.load(self.model_dir / "crf_params.npz")
@@ -548,6 +551,27 @@ class OnnxCRFEngine:
             pos = next_pos
         return windows
 
+    def _follow_long_secret(self, text: str, span: DetectedSpan, cfg: PolicyConfig) -> DetectedSpan:
+        """Extend a secret that continues past the window that found it.
+
+        A later window sees only the middle of a long key, and the model reads that as a decoy.
+        So show the opening and the last part read before the unread text, until the model closes the secret.
+        """
+        if span.end - span.start < self.long_secret_chars:
+            return span
+        opening = text[span.start : min(span.start + self.chunk_overlap_chars, span.end)]
+        end = span.end
+        while end < len(text):
+            last_read = text[max(span.start + len(opening), end - self.chunk_overlap_chars) : end]
+            context = opening + last_read
+            found, _ = self._scan_single_window(context + text[end : end + self.follow_chars], cfg)
+            seam = len(context)
+            grown = max((s.end for s in found if s.label == span.label and s.start <= seam < s.end), default=seam)
+            if grown == seam:
+                break
+            end += grown - seam
+        return replace(span, end=end, text=text[span.start : end])
+
     def scan(self, text: str, policy: PolicyConfig | None = None) -> LacunaDecision:
         cfg = policy or PolicyConfig()
         t0 = time.perf_counter()
@@ -578,7 +602,8 @@ class OnnxCRFEngine:
                 agg_rubric["PLACEHOLDER_OR_BENIGN_DECOY"] = min(
                     agg_rubric["PLACEHOLDER_OR_BENIGN_DECOY"], c_rubric["PLACEHOLDER_OR_BENIGN_DECOY"]
                 )
-            spans = all_spans
+            joined = join_window_spans(text, all_spans)
+            spans = join_window_spans(text, [self._follow_long_secret(text, sp, cfg) for sp in joined])
             rubric = agg_rubric
 
         decision = apply_policy(text, merge_overlapping_spans(spans), rubric, cfg)
