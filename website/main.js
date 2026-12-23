@@ -1,5 +1,5 @@
 {
-  // Wall of text: starts redacted, the button puts the secrets back or cuts them again.
+  // Example text: the secrets are cut out once on load, the button puts them back or cuts them again.
   const wall = document.getElementById('wall');
   const toggle = document.getElementById('toggle');
   const slips = [...wall.querySelectorAll('s')];
@@ -19,8 +19,17 @@
     });
   };
 
-  setCut(true);
+  let opening;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) setCut(true);
+  else {
+    wall.classList.add('still');
+    setCut(false);
+    wall.offsetWidth; // apply the uncut state without its transition
+    wall.classList.remove('still');
+    opening = setTimeout(setCut, 1000, true);
+  }
   toggle.addEventListener('click', () => {
+    clearTimeout(opening);
     setCut(!wall.classList.contains('cut'));
   });
 
