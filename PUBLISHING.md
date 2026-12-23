@@ -13,13 +13,13 @@ We keep large model weights out of Git and PyPI. Your ready-to-upload bundle is 
 hf auth login
 
 # 2. Create a public Apache-2.0 model repo and upload the bundle
-hf repo create StarpTech/lacuna-v2 --type model
-hf upload StarpTech/lacuna-v2 checkpoints/v2_onnx .
+hf repo create leverage-computer/lacuna-v2 --type model
+hf upload leverage-computer/lacuna-v2 checkpoints/v2_onnx .
 ```
 
 After uploading, copy the exact commit SHA from Hugging Face Hub and pin it in [src/lacuna/onnx_crf_engine.py](src/lacuna/onnx_crf_engine.py):
 ```python
-DEFAULT_HF_REPO = "StarpTech/lacuna-v2"
+DEFAULT_HF_REPO = "leverage-computer/lacuna-v2"
 DEFAULT_HF_REVISION = "<exact-40-char-commit-sha>"
 ```
 
@@ -27,9 +27,9 @@ DEFAULT_HF_REVISION = "<exact-40-char-commit-sha>"
 
 ## Step 2: Publish macOS & Linux Binaries via GitHub Actions Release
 
-1. Update the default `REPO` constant at the top of [install.sh](install.sh) (and `StarpTech` in [README.md](README.md)) to your real `owner/repo`.
+1. Update the default `REPO` constant at the top of [install.sh](install.sh) (and `leverage-computer` in [README.md](README.md)) to your real `owner/repo`.
 2. In your GitHub repository **Settings → Secrets and variables → Actions → Variables**, optionally set:
-   * `HF_MODEL_REPO` = `StarpTech/lacuna-v2` (so [.github/workflows/release.yml](.github/workflows/release.yml) automatically verifies & attaches `lacuna-model-v2.tar.gz` to every GitHub Release for one-command `install.sh` installs).
+   * `HF_MODEL_REPO` = `leverage-computer/lacuna-v2` (so [.github/workflows/release.yml](.github/workflows/release.yml) automatically verifies & attaches `lacuna-model-v2.tar.gz` to every GitHub Release for one-command `install.sh` installs).
    * `HF_MODEL_REVISION` = `<exact-40-char-commit-sha>` (optional pinned revision; defaults to `main`).
    * `ENABLE_PYPI_PUBLISH` = `true` (optional; enables the PyPI Trusted Publishing job in the same workflow).
 3. Push a version tag to build all 3 binaries (`aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`), generate `checksums.txt`, and publish the GitHub Release automatically:
@@ -40,7 +40,7 @@ git tag v1.0.1 && git push origin v1.0.1
 
 Users on macOS and Linux can then install directly with:
 ```bash
-curl -fsSL https://raw.githubusercontent.com/StarpTech/lacuna/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh
 ```
 
 ---
@@ -74,9 +74,9 @@ echo 'smtp.login(user, "hunter2") # dev' | lacuna --redact
    shasum -a 256 dist/lacuna-1.0.1.tar.gz
    ```
 2. Update `url`, `sha256`, and `homepage` in [Formula/lacuna.rb](Formula/lacuna.rb).
-3. Copy `Formula/lacuna.rb` into a `github.com/StarpTech/homebrew-tap` repo so users can install via:
+3. Copy `Formula/lacuna.rb` into a `github.com/leverage-computer/homebrew-tap` repo so users can install via:
    ```bash
-   brew install StarpTech/tap/lacuna
+   brew install leverage-computer/tap/lacuna
    ```
 
 ---
@@ -84,9 +84,9 @@ echo 'smtp.login(user, "hunter2") # dev' | lacuna --redact
 ## Step 5: Publish Docker Image to GHCR (Optional)
 
 ```bash
-docker build -t ghcr.io/StarpTech/lacuna:1.0.1 -t ghcr.io/StarpTech/lacuna:latest .
-docker push ghcr.io/StarpTech/lacuna:1.0.1
-docker push ghcr.io/StarpTech/lacuna:latest
+docker build -t ghcr.io/leverage-computer/lacuna:1.0.1 -t ghcr.io/leverage-computer/lacuna:latest .
+docker push ghcr.io/leverage-computer/lacuna:1.0.1
+docker push ghcr.io/leverage-computer/lacuna:latest
 ```
 
 ---

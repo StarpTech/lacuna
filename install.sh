@@ -2,10 +2,10 @@
 # Lacuna standalone native binary installer for macOS & Linux.
 #
 # Quick install:
-#   curl -fsSL https://raw.githubusercontent.com/StarpTech/lacuna/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh
 #
 # Quick uninstall:
-#   curl -fsSL https://raw.githubusercontent.com/StarpTech/lacuna/main/install.sh | sh -s -- --uninstall
+#   curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh -s -- --uninstall
 #
 # Options (CLI flags or environment variables):
 #   --repo <owner/repo>       GitHub repo hosting releases      (env: LACUNA_REPO)
@@ -23,7 +23,7 @@
 
 set -eu
 
-REPO="${LACUNA_REPO:-StarpTech/lacuna}"
+REPO="${LACUNA_REPO:-leverage-computer/lacuna}"
 VERSION="${LACUNA_VERSION:-latest}"
 MODEL_TAG="${LACUNA_MODEL_TAG:-model-v2}"
 INSTALL_DIR="${LACUNA_INSTALL_DIR:-${HOME}/.local/bin}"
@@ -43,10 +43,10 @@ usage() {
 Lacuna standalone native binary installer for macOS & Linux.
 
 Quick install:
-  curl -fsSL https://raw.githubusercontent.com/StarpTech/lacuna/main/install.sh | sh
+  curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh
 
 Quick uninstall:
-  curl -fsSL https://raw.githubusercontent.com/StarpTech/lacuna/main/install.sh | sh -s -- --uninstall
+  curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh -s -- --uninstall
 
 Options (CLI flags or environment variables):
   --repo <owner/repo>       GitHub repo hosting releases      (env: LACUNA_REPO)

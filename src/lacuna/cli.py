@@ -10,7 +10,7 @@ Redaction mode (-r / --redact):
   -> Prints surgically redacted text to stdout and exits 0 (ready to pipe into any LLM/tool).
 
 Helper subcommands:
-  lacuna download --repo StarpTech/lacuna-gen10
+  lacuna download --repo leverage-computer/lacuna-v2
   lacuna benchmark --suites fast --compare betterleaks,gitleaks
 """
 

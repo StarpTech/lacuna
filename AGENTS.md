@@ -59,7 +59,7 @@ tar -czf "$TMP_PKG/lacuna-model-v<N>.tar.gz" -C checkpoints/v<N>_onnx \
 
 gh release create model-v<N> \
   "$TMP_PKG/lacuna-model-v<N>.tar.gz" "$TMP_PKG/checksums.txt" \
-  -R StarpTech/lacuna --latest=false \
+  -R leverage-computer/lacuna --latest=false \
   --title "Lacuna v<N> Model Weights (QAT INT8 ONNX)" \
   --notes "Immutable v<N> QAT INT8 ONNX model bundle for Lacuna vX.Y.Z+."
 rm -rf "$TMP_PKG"
@@ -106,7 +106,7 @@ git tag vX.Y.Z && git push origin vX.Y.Z
 1. Watch `.github/workflows/release.yml` complete green across all 3 platforms (`aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`) and confirm `vX.Y.Z` is marked **Latest** on GitHub Releases.
 2. Live-test the real installer end-to-end into a temporary directory (and clean up afterwards):
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/StarpTech/lacuna/main/install.sh | \
+   curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | \
      sh -s -- --install-dir /tmp/lacuna-verify-bin --model-dir /tmp/lacuna-verify-model
    /tmp/lacuna-verify-bin/lacuna --version
    LACUNA_MODEL_DIR=/tmp/lacuna-verify-model /tmp/lacuna-verify-bin/lacuna --redact -t 'smtp.login(user, "hunter2")'

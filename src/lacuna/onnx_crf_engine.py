@@ -29,7 +29,7 @@ from lacuna.taxonomy import BIO_LABELS, DetectedSpan, PolicyConfig, RUBRIC_FLAGS
 # (see PUBLISHING.md). Overridable via LACUNA_HF_REPO / LACUNA_HF_REVISION env vars.
 DEFAULT_HF_REPO = os.environ.get("LACUNA_HF_REPO", "")
 DEFAULT_HF_REVISION = os.environ.get("LACUNA_HF_REVISION", "main")
-DEFAULT_GITHUB_REPO = os.environ.get("LACUNA_REPO", "StarpTech/lacuna")
+DEFAULT_GITHUB_REPO = os.environ.get("LACUNA_REPO", "leverage-computer/lacuna")
 DEFAULT_MODEL_RELEASE_TAG = os.environ.get("LACUNA_MODEL_TAG", "model-v2")
 DEFAULT_MODEL_ARCHIVE = "lacuna-model-v2.tar.gz"
 

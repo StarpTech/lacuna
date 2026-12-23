@@ -5,29 +5,29 @@
 ### 1. Prebuilt Standalone Binary Installer (macOS & Linux — Zero Python)
 Installs the native `lacuna` binary (`~21 MB`, `~360 ms` cold start) into `~/.local/bin` and downloads the `136.5 MB` v2 QAT INT8 ONNX model bundle into `~/.cache/lacuna/v2_onnx` with SHA-256 verification:
 ```bash
-curl -fsSL https://raw.githubusercontent.com/StarpTech/lacuna/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh
 ```
 Supported targets: macOS Apple Silicon (`aarch64-apple-darwin`), macOS Intel (`x86_64-apple-darwin`), Linux `x86_64` (`x86_64-unknown-linux-gnu`), Linux `arm64` (`aarch64-unknown-linux-gnu`).
 
 Common installer flags:
 ```bash
 # Pin an exact release tag and install system-wide
-curl -fsSL https://raw.githubusercontent.com/StarpTech/lacuna/main/install.sh | \
+curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | \
   sh -s -- --version v1.0.1 --install-dir /usr/local/bin
 
 # Install binary only (manage model weights separately via LACUNA_MODEL_DIR)
-curl -fsSL https://raw.githubusercontent.com/StarpTech/lacuna/main/install.sh | \
+curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | \
   sh -s -- --no-model
 
 # Uninstall binary and cached model weights (add --keep-model to preserve weights)
-curl -fsSL https://raw.githubusercontent.com/StarpTech/lacuna/main/install.sh | \
+curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | \
   sh -s -- --uninstall
 ```
 
 ### 2. Local Checkout (Zero PyTorch — macOS, Linux, Windows CPU)
 Requires Python `3.12` and [`uv`](https://docs.astral.sh/uv/). Core runtime dependencies are only **~35 MB** (`onnxruntime`, Rust `tokenizers`, `numpy`, `huggingface-hub`):
 ```bash
-git clone https://github.com/StarpTech/lacuna.git && cd lacuna
+git clone https://github.com/leverage-computer/lacuna.git && cd lacuna
 make install
 ```
 
@@ -43,12 +43,12 @@ echo 'smtp.login(user, "hunter2") # dev' | rust-cli/target/release/lacuna --reda
 uv tool install lacuna        # or: pipx install lacuna
 
 # Pre-download the ~136.5 MB QAT INT8 ONNX model once for offline / CI use
-lacuna download --repo StarpTech/lacuna-v2
+lacuna download --repo leverage-computer/lacuna-v2
 ```
 
 ### 5. Homebrew *(macOS & Linux — see [Formula/lacuna.rb](../Formula/lacuna.rb))*
 ```bash
-brew install StarpTech/tap/lacuna
+brew install leverage-computer/tap/lacuna
 ```
 
 ### 6. Docker (Zero Local Python, Hardened Non-Root CPU Container)
@@ -66,7 +66,7 @@ echo 'DATABASE_URL=postgres://admin:Sup3rS3cret!9@db.prod.io:5432/app' | docker 
 Add Lacuna to any repository's `.pre-commit-config.yaml` (backed by [.pre-commit-hooks.yaml](../.pre-commit-hooks.yaml)):
 ```yaml
 repos:
-  - repo: https://github.com/StarpTech/lacuna
+  - repo: https://github.com/leverage-computer/lacuna
     rev: v1.0.1
     hooks:
       - id: lacuna
