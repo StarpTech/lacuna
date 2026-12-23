@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Lacuna: tiny, fast secret scanner for AI agents and code</title>
-<meta name="description" content="Tiny open-source secret scanner for AI agents. Checks a short prompt in 4–10 ms on a plain CPU, offline, with no regexes or lists to maintain.">
+<title>Lacuna: local secret guard for AI coding agents</title>
+<meta name="description" content="Local open-source secret guard for AI coding agents. Blocks or redacts secrets in prompts, file reads, and tool outputs in 4–10 ms on CPU, offline, with zero regex.">
 <link rel="canonical" href="https://lacuna-scanner.vercel.app/">
 <meta name="robots" content="max-image-preview:large">
 
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Lacuna">
 <meta property="og:url" content="https://lacuna-scanner.vercel.app/">
-<meta property="og:title" content="Lacuna: tiny model, trained to keep your secrets in">
-<meta property="og:description" content="Tiny open-source secret scanner for AI agents. Checks a short prompt in 4–10 ms on a plain CPU, offline, with no regexes or lists to maintain.">
+<meta property="og:title" content="Lacuna: keep secrets out of your AI agents">
+<meta property="og:description" content="Local open-source secret guard for AI coding agents. Blocks or redacts secrets in prompts, file reads, and tool outputs in 4–10 ms on CPU, offline, with zero regex.">
 <meta property="og:image" content="https://lacuna-scanner.vercel.app/og.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
@@ -43,7 +43,7 @@
    "@id": "https://lacuna-scanner.vercel.app/#app",
    "name": "Lacuna",
    "url": "https://lacuna-scanner.vercel.app/",
-   "description": "Tiny open-source secret scanner for AI agents. Checks a short prompt in 4–10 ms on a plain CPU, offline, with no regexes or lists to maintain.",
+   "description": "Local open-source secret guard for AI coding agents. Blocks or redacts secrets in prompts, file reads, and tool outputs in 4–10 ms on CPU, offline, with zero regex.",
    "image": "https://lacuna-scanner.vercel.app/og.png",
    "applicationCategory": "SecurityApplication",
    "operatingSystem": "macOS, Linux",
@@ -56,10 +56,10 @@
     "priceCurrency": "USD"
    },
    "featureList": [
-    "Blocks or redacts secrets in a Unix pipe",
+    "Guards AI agent prompts, file reads, shell commands, and tool outputs",
+    "Redacts secrets while keeping JSON, YAML, TOML, Python, XML, and SQL syntax valid",
     "Reads eight languages: English, German, French, Spanish, Portuguese, Japanese, Chinese and Korean",
-    "Runs offline on a CPU, 4–10 ms for a short prompt",
-    "pre-commit hook, Docker image and Python library"
+    "Runs offline on CPU in 4–10 ms via a 21 MB Rust binary, Python library, or Docker"
    ]
   },
   {
@@ -90,6 +90,7 @@
       <img src="icons/opencode.svg" alt="OpenCode" title="OpenCode" width="16" height="20">
     </p>
     <nav>
+      <a href="#agent-loop">Agent loop</a>
       <a href="#benchmarks">Benchmarks</a>
       <a href="https://github.com/StarpTech/lacuna">GitHub</a>
     </nav>
@@ -97,23 +98,23 @@
 
   <main>
     <section class="band hero">
-      <h1>Tiny model, trained to keep your secrets in</h1>
+      <h1>Keep secrets out of your AI agents</h1>
       <div>
         <a class="button" href="#install">Install Lacuna</a>
-        <p>Secret scanner for agents. <strong>4–10 ms</strong> per agent turn.</p>
+        <p>Local guard for prompts, file reads, and tool outputs. <strong>4–10 ms</strong> on CPU.</p>
       </div>
     </section>
 
     <section class="band demo" aria-label="Example" data-nosnippet>
       <p class="wall cut" id="wall">
         <span lang="en">The staging password is <s><b>hunter2-blue</b></s>, rotate it on Friday.</span>
-        <span lang="de">Das Prod-Passwort ist <s><b>nordic-falcon-842!</b></s> — bitte einbauen.</span>
+        <span lang="en">{"password": "<s><b>nordic-falcon-842!</b></s>", "host": "db.internal"}</span>
+        <span lang="de">Das Prod-Passwort ist <s><b>alpen-fuchs-91!</b></s>, bitte einbauen.</span>
         <span lang="ja">本番のパスワードは <s><b>sakura-tower-77</b></s> です。</span>
         <span lang="en">export DB_PASS=<s><b>tr0ub4dor</b></s></span>
         <span lang="fr">Le mot de passe est <s><b>chaton-gris-19</b></s>, ne le partage pas.</span>
         <span lang="ko">스테이징 비밀번호는 <s><b>hangang-bridge-31</b></s> 입니다.</span>
         <span lang="en">curl -u admin:<s><b>w1nterfell!</b></s> https://ci.internal</span>
-        <span lang="es">el password de staging es <s><b>luna-verde-77</b></s>, no lo compartas</span>
       </p>
       <button id="toggle" type="button">Put the secrets back</button>
     </section>
@@ -133,9 +134,9 @@
 
     <section class="band keep">
       <div>
-        <h2>Leaves alone what only looks like a secret</h2>
+        <h2>Doesn’t interrupt your agent on lookalikes</h2>
         <p class="figure">0%</p>
-        <p>false alarms on Betterleaks’ own edge cases, against 17.1% for Betterleaks, and 9× fewer on real GitHub code (0.4% vs 3.6%). There are no regexes or allowlists to maintain.</p>
+        <p>false alarms on Betterleaks’ own edge cases, against 17.1% for Betterleaks, and 9× fewer on real GitHub code (0.4% vs 3.6%). Your agent keeps moving past lockfiles, hashes, and env templates with no regexes or allowlists to maintain.</p>
       </div>
       <dl>
         <div><dt>Environment variable</dt><dd>password = "${DB_PASSWORD}"</dd></div>
@@ -148,18 +149,9 @@
     </section>
 
     <section class="band" id="benchmarks">
-      <h2>Finds what pattern matching misses</h2>
-      <p class="lead">F1 score, which rewards catching real secrets and penalizes false alarms. Higher is better.</p>
+      <h2>Finds what regex misses in prompts and code</h2>
+      <p class="lead">Traditional scanners were built for git commits, not conversational prompts and tool outputs. Scored by F1 (catching real secrets while avoiding false alarms). Higher is better.</p>
       <div class="charts">
-        <table>
-          <caption>Real GitHub code<small>CredData, 500 samples</small></caption>
-          <tbody>
-            <tr class="us" style="--v:99.4%"><th scope="row">Lacuna</th><td>99.4%</td></tr>
-            <tr style="--v:67.9%"><th scope="row">Betterleaks</th><td>67.9%</td></tr>
-            <tr style="--v:57.9%"><th scope="row">Gitleaks</th><td>57.9%</td></tr>
-            <tr style="--v:0%"><th scope="row">TruffleHog</th><td>0.0%</td></tr>
-          </tbody>
-        </table>
         <table>
           <caption>Enterprise AI prompts<small>Arthur AI, 588 samples</small></caption>
           <tbody>
@@ -178,34 +170,46 @@
             <tr style="--v:32.1%"><th scope="row">TruffleHog</th><td>32.1%</td></tr>
           </tbody>
         </table>
+        <table>
+          <caption>Real GitHub code<small>CredData, 500 samples</small></caption>
+          <tbody>
+            <tr class="us" style="--v:99.4%"><th scope="row">Lacuna</th><td>99.4%</td></tr>
+            <tr style="--v:67.9%"><th scope="row">Betterleaks</th><td>67.9%</td></tr>
+            <tr style="--v:57.9%"><th scope="row">Gitleaks</th><td>57.9%</td></tr>
+            <tr style="--v:0%"><th scope="row">TruffleHog</th><td>0.0%</td></tr>
+          </tbody>
+        </table>
       </div>
       <p class="note">None of the test data was used in training. TruffleHog ran with <code>--no-verification</code>. Gitleaks and Betterleaks still score higher on the test suites built from their own rules. <a href="https://github.com/StarpTech/lacuna/blob/main/BENCHMARKS.md">See all 16 suites</a></p>
     </section>
 
-    <section class="band pipe">
-      <h2>Fits in any pipe</h2>
+    <section class="band pipe" id="agent-loop">
+      <h2>Guards every step of an agent loop</h2>
+      <p class="lead">Drop Lacuna into Claude Code, Codex, or OpenCode hooks today over stdin, or run it in CI and pre-commit. Native agent plugins coming soon.</p>
       <div class="ways">
         <div>
-          <h3>Block by default</h3>
-          <p>A secret stops the pipe with exit code 1. Clean text passes through.</p>
-          <pre tabindex="0"><code>cat prompt.txt | lacuna &amp;&amp; run-my-agent prompt.txt
+          <h3>Block prompts and commands</h3>
+          <p>Stop pasted credentials, hardcoded shell commands, or outbound requests before anything leaves your machine. Exits 1 on any secret.</p>
+          <pre tabindex="0"><code># UserPromptSubmit or PreToolUse hook
+cat prompt.txt | lacuna &amp;&amp; run-agent prompt.txt
 
 <span>[lacuna] BLOCKED (&lt;stdin&gt;): detected
 GENERIC_PASSWORD_SECRET sha256=f52fbd32b2b3b86f</span></code></pre>
         </div>
         <div>
-          <h3>Redact when you ask</h3>
-          <p>Only the secret goes. Quotes, commas, and code syntax stay valid across 100% of test files.</p>
-          <pre tabindex="0"><code>echo 'smtp.login(user, "hunter2")' | lacuna --redact
+          <h3>Redact file reads and tool outputs</h3>
+          <p>Scrub .env files, configs, and printenv stdout before they reach the model. JSON, YAML, TOML, and Python stay 100% valid so your agent keeps running.</p>
+          <pre tabindex="0"><code># PostToolUse hook (Read config.json / printenv)
+cat config.json | lacuna --redact
 
-<span>smtp.login(user,
-"&lt;REDACTED_GENERIC_PASSWORD_SECRET_1&gt;")</span></code></pre>
+<span>{"password": "&lt;REDACTED_GENERIC_PASSWORD_SECRET_1&gt;",
+ "host": "db.internal"}</span></code></pre>
         </div>
       </div>
       <ul class="facts">
-        <li><strong>4–10 ms</strong> per short prompt on a plain CPU, once the model is loaded</li>
-        <li><strong>136 MB</strong> model, run by a 21 MB Rust binary</li>
-        <li><strong>Offline</strong> after install, and raw secrets never reach a log</li>
+        <li><strong>4–10 ms</strong> per prompt or tool output on a plain CPU, once loaded</li>
+        <li><strong>100%</strong> valid JSON, YAML, TOML, Python, and XML after redaction</li>
+        <li><strong>Offline</strong> in a 21 MB Rust binary + 136 MB model; raw secrets never hit logs</li>
       </ul>
     </section>
   </main>
