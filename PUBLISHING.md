@@ -25,17 +25,31 @@ DEFAULT_HF_REVISION = "<exact-40-char-commit-sha>"
 
 ---
 
-## Step 2: Publish macOS & Linux Binaries via GitHub Actions Release
+## Step 2: Publish Linux & macOS Binaries via GitHub Releases
 
 1. Update the default `REPO` constant at the top of [install.sh](install.sh) (and `leverage-computer` in [README.md](README.md)) to your real `owner/repo`.
 2. In your GitHub repository **Settings → Secrets and variables → Actions → Variables**, optionally set:
    * `HF_MODEL_REPO` = `leverage-computer/lacuna-v3` (so [.github/workflows/release.yml](.github/workflows/release.yml) automatically verifies & attaches `lacuna-model-v3.tar.gz` to every GitHub Release for one-command `install.sh` installs).
    * `HF_MODEL_REVISION` = `<exact-40-char-commit-sha>` (optional pinned revision; defaults to `main`).
    * `ENABLE_PYPI_PUBLISH` = `true` (optional; enables the PyPI Trusted Publishing job in the same workflow).
-3. Push a version tag to build all 3 binaries (`aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`), generate `checksums.txt`, and publish the GitHub Release automatically:
+3. Push a version tag to build the Linux binaries (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`) on GitHub Actions, generate `checksums.txt`, and publish the GitHub Release automatically:
 
 ```bash
 git tag v1.0.2 && git push origin v1.0.2
+```
+
+4. Build and attach the macOS Apple Silicon (`aarch64-apple-darwin`) binary locally (macOS builds & tests run locally rather than on GitHub Actions runners):
+
+```bash
+make build-rust
+TMP_MAC="$(mktemp -d /tmp/lacuna-mac.XXXXXX)"
+mkdir -p "$TMP_MAC/stage"
+cp rust-cli/target/release/lacuna LICENSE README.md "$TMP_MAC/stage/"
+tar -czf "$TMP_MAC/lacuna-v1.0.2-aarch64-apple-darwin.tar.gz" -C "$TMP_MAC/stage" .
+gh release download v1.0.2 -R leverage-computer/lacuna -p 'checksums.txt' -D "$TMP_MAC"
+(cd "$TMP_MAC" && shasum -a 256 lacuna-v1.0.2-aarch64-apple-darwin.tar.gz >> checksums.txt && sort -k2 -u checksums.txt -o checksums.txt)
+gh release upload v1.0.2 "$TMP_MAC/lacuna-v1.0.2-aarch64-apple-darwin.tar.gz" "$TMP_MAC/checksums.txt" -R leverage-computer/lacuna --clobber
+rm -rf "$TMP_MAC"
 ```
 
 Users on macOS and Linux can then install directly with:

@@ -103,7 +103,7 @@ Confirm `rust-cli/target/release/lacuna --version` outputs `lacuna X.Y.Z`.
 git push origin main
 git tag vX.Y.Z && git push origin vX.Y.Z
 ```
-1. Watch `.github/workflows/release.yml` complete green across all 3 platforms (`aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`) and confirm `vX.Y.Z` is marked **Latest** on GitHub Releases.
+1. Watch `.github/workflows/release.yml` complete green across the Linux CI platforms (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`) and confirm `vX.Y.Z` is marked **Latest** on GitHub Releases. (macOS Apple Silicon builds and tests run locally — package `rust-cli/target/release/lacuna` into `lacuna-vX.Y.Z-aarch64-apple-darwin.tar.gz`, refresh `checksums.txt`, and attach with `gh release upload vX.Y.Z --clobber`.)
 2. Live-test the real installer end-to-end into a temporary directory (and clean up afterwards):
    ```bash
    curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | \

@@ -1,4 +1,4 @@
-name: Release (macOS & Linux Binaries + PyPI)
+name: Release (Linux Binaries + PyPI)
 
 on:
   push:
@@ -27,10 +27,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: macOS Apple Silicon
-            os: macos-15
-            targets: "aarch64-apple-darwin"
-            native_target: aarch64-apple-darwin
           - name: Linux x86_64
             os: ubuntu-24.04
             targets: "x86_64-unknown-linux-gnu"
