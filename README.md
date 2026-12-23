@@ -13,6 +13,7 @@ Block or surgically redact secrets in **4-10 ms on Apple Silicon CPU** (**9-13 m
 
 [![Website](https://img.shields.io/badge/website-lacuna--scanner.vercel.app-1a35c8?style=flat-square)](https://lacuna-scanner.vercel.app/)
 [![Release](https://img.shields.io/github/v/release/leverage-computer/lacuna?style=flat-square&color=1a35c8)](https://github.com/leverage-computer/lacuna/releases/latest)
+[![Hugging Face](https://img.shields.io/badge/weights-Hugging%20Face-f59e0b?style=flat-square)](https://huggingface.co/leverage-computer/lacuna)
 [![Runtime](https://img.shields.io/badge/model-136%20MB%20ONNX%20%7C%20CPU-16a34a?style=flat-square)](docs/ARCHITECTURE.md)
 [![License](https://img.shields.io/badge/license-Apache%202.0-5a5d69?style=flat-square)](LICENSE)
 

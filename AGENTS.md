@@ -42,27 +42,24 @@ This file defines non-negotiable architectural invariants, ML training disciplin
 
 ## 3. Immutable Model & CLI Release Versioning Protocol
 
-> **Critical Rule:** Never overwrite an existing `model-v<N>` GitHub Release asset in place to roll out a new model.
+> **Critical Rule:** Always tag every promoted model version immutably on Hugging Face (`leverage-computer/lacuna`, tag `v<N>`) and pin its exact 40-char commit SHA alongside a new cache directory (`v<N>_onnx`).
 >
-> **Why:** Lacuna is 100% offline at runtime, and `install.sh` skips downloading weights if `${MODEL_DIR}/model_int8.onnx` already exists on disk. If you overwrite `model-v<N>` without bumping the model directory and CLI version, **existing users who re-run `install.sh` silently stay on the old cached weights**, and older CLI releases (`v1.0.0`, etc.) lose reproducibility.
+> **Why:** Lacuna is 100% offline at runtime, and `install.sh` skips downloading weights if `${MODEL_DIR}/model_int8.onnx` already exists on disk. If you push new weights to `main` on Hugging Face without bumping `v<N>_onnx` and pinning the new commit SHA, **existing users who re-run `install.sh` silently stay on the old cached weights**, and older CLI releases (`v1.0.0`, etc.) lose reproducibility.
 
 Whenever a new model version **`v<N>_onnx`** is promoted, follow this exact checklist:
 
-### Step 1 — Publish an Immutable Model Release (`model-v<N>`)
-Create a **new** GitHub Release tagged `model-v<N>` with **`--latest=false`** (so `/releases/latest` always resolves to semver CLI releases `vX.Y.Z`, never a model tag):
+### Step 1 — Publish an Immutable Model Tag (`v<N>`) on Hugging Face (`leverage-computer/lacuna`)
+Stage the ONNX runtime bundle (`model_int8.onnx`, `model.onnx`, `crf_params.npz`, `crf_params.json`, `tokenizer.json`, `tokenizer_config.json`, `config.json`, `checksums.txt`, `README.md`) plus optional BF16 SafeTensors (`model_bf16.safetensors`, `lacuna_config.json`), upload to `leverage-computer/lacuna`, tag `v<N>`, and capture the exact 40-char commit SHA:
 
 ```bash
-TMP_PKG="$(mktemp -d /tmp/lacuna-pkg.XXXXXX)"
-tar -czf "$TMP_PKG/lacuna-model-v<N>.tar.gz" -C checkpoints/v<N>_onnx \
-  model_int8.onnx crf_params.npz crf_params.json tokenizer.json tokenizer_config.json config.json README.md
-(cd "$TMP_PKG" && shasum -a 256 lacuna-model-v<N>.tar.gz > checksums.txt)
+STAGE="$(mktemp -d /tmp/lacuna-hf-v<N>.XXXXXX)"
+cp checkpoints/v<N>_onnx/{model_int8.onnx,model.onnx,crf_params.npz,crf_params.json,tokenizer.json,tokenizer_config.json,config.json,README.md} \
+   checkpoints/gen_<G>_single_tier_crf/{model_bf16.safetensors,lacuna_config.json} "$STAGE/"
+(cd "$STAGE" && shasum -a 256 config.json crf_params.json crf_params.npz lacuna_config.json model.onnx model_bf16.safetensors model_int8.onnx tokenizer.json tokenizer_config.json > checksums.txt)
 
-gh release create model-v<N> \
-  "$TMP_PKG/lacuna-model-v<N>.tar.gz" "$TMP_PKG/checksums.txt" \
-  -R leverage-computer/lacuna --latest=false \
-  --title "Lacuna v<N> Model Weights (QAT INT8 ONNX)" \
-  --notes "Immutable v<N> QAT INT8 ONNX model bundle for Lacuna vX.Y.Z+."
-rm -rf "$TMP_PKG"
+hf upload leverage-computer/lacuna "$STAGE" . --commit-message "Upload Lacuna v<N> (Gen <G>)"
+.venv/bin/python -c "from huggingface_hub import HfApi; api=HfApi(); sha=api.repo_info('leverage-computer/lacuna').sha; api.create_tag('leverage-computer/lacuna', tag='v<N>', revision=sha); print(sha)"
+rm -rf "$STAGE"
 ```
 
 ### Step 2 — Bump Both the Model Version & Semver CLI Version (`vX.Y.Z`)
@@ -74,12 +71,12 @@ Update every version and default model path in one atomic commit so existing use
   - `rust-cli/Cargo.toml` (`version = "X.Y.Z"`; `rust-cli/src/main.rs` uses `#[command(version)]` to read `CARGO_PKG_VERSION` automatically)
   - `rust-cli/Cargo.lock` (refreshed by `make build-rust`)
   - `Formula/lacuna.rb` (`url` version)
-- **Model Bundle (`model-v<N>` / `v<N>_onnx` / `lacuna-model-v<N>.tar.gz`):**
-  - `install.sh` (`MODEL_TAG`, `MODEL_DIR`, `MODEL_ARCHIVE`, help text)
-  - `src/lacuna/onnx_crf_engine.py` (`DEFAULT_MODEL_RELEASE_TAG`, `DEFAULT_MODEL_ARCHIVE`, `default_cache_dir()`, prepend `v<N>_onnx` in `default_onnx_bundle_dir()`)
+- **Model Bundle (`leverage-computer/lacuna` @ pinned SHA / `v<N>_onnx`):**
+  - `install.sh` (`DEFAULT_HF_REV`, `DEFAULT_MODEL_INT8_SHA256`, `MODEL_DIR`, `MODEL_TAG`, `MODEL_ARCHIVE`, help text)
+  - `src/lacuna/onnx_crf_engine.py` (`DEFAULT_HF_REVISION`, `DEFAULT_MODEL_RELEASE_TAG`, `DEFAULT_MODEL_ARCHIVE`, `default_cache_dir()`, prepend `v<N>_onnx` in `default_onnx_bundle_dir()`)
   - `rust-cli/src/main.rs` (prepend `v<N>_onnx` ahead of older fallback dirs in `resolve_model_dir()`)
   - `src/lacuna/cli.py` & `src/lacuna/export_crf_onnx.py`
-  - `.github/workflows/ci.yml` & `.github/workflows/release.yml` (`lacuna-model-v<N>.tar.gz` & release body text)
+  - `.github/workflows/ci.yml` (`~/.cache/lacuna/v<N>_onnx` cache key) & `.github/workflows/release.yml` (release body text)
   - `Dockerfile` & `.dockerignore`
 - **Website, Benchmarks, Docs & Specs (never leave stale version numbers):**
   - `website/index.html` (false-alarm callout, CredData / Arthur-AI / Agentic chart bars, total suite count, redaction copy)

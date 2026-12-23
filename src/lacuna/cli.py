@@ -93,9 +93,12 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _handle_download(argv: list[str]) -> int:
-    p = argparse.ArgumentParser(prog="lacuna download", description="Pre-download SHA-256-verified model weights from GitHub Releases (or Hugging Face Hub with --repo).")
-    p.add_argument("--repo", default=None, help="Optional Hugging Face model repo ID (or set LACUNA_HF_REPO).")
-    p.add_argument("--revision", default=None, help="Pinned git commit SHA or tag (default: main).")
+    p = argparse.ArgumentParser(
+        prog="lacuna download",
+        description="Pre-download SHA-256-verified model weights from Hugging Face Hub (default: leverage-computer/lacuna).",
+    )
+    p.add_argument("--repo", default=None, help="Hugging Face model repo ID (default: leverage-computer/lacuna; override via LACUNA_HF_REPO).")
+    p.add_argument("--revision", default=None, help="Pinned git commit SHA or tag (default: pinned v3 commit).")
     p.add_argument("--variant", default="int8", choices=["int8", "fp32"], help="Weight variant to download (default: int8 ~136 MB).")
     p.add_argument("--dest", type=Path, default=None, help="Destination directory (default: ~/.cache/lacuna/v3_onnx).")
     args = p.parse_args(argv)

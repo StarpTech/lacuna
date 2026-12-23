@@ -197,7 +197,7 @@ jobs:
             - **Linux x86_64** (`x86_64-unknown-linux-gnu`)
             - **Linux ARM64** (`aarch64-unknown-linux-gnu`)
 
-            Both the binary and the v3 QAT INT8 ONNX model bundle (`model-v3`, Gen 14 with `reduce_range=True` for cross-CPU x86_64 AVX2/VNNI & ARM64 parity) are SHA-256 verified during installation.
+            Both the binary and the v3 QAT INT8 ONNX model bundle (hosted on Hugging Face [`leverage-computer/lacuna`](https://huggingface.co/leverage-computer/lacuna), pinned `v3` revision with `reduce_range=True` for cross-CPU x86_64 AVX2/VNNI & ARM64 parity) are SHA-256 verified during installation.
           files: |
             release-assets/*.tar.gz
             release-assets/checksums.txt

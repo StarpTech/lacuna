@@ -4,23 +4,22 @@ This checklist covers publishing new Lacuna model bundles and CLI releases acros
 
 ---
 
-## Step 1: Upload Model Weights to Hugging Face Hub (~136 MB INT8 + optional FP32)
+## Step 1: Upload Model Weights to Hugging Face Hub (`leverage-computer/lacuna`)
 
-We keep large model weights out of Git and PyPI. Your ready-to-upload bundle is already generated in `checkpoints/v3_onnx/` (complete with `model_int8.onnx`, `crf_params.npz`, `crf_params.json`, minified `tokenizer.json`, `config.json` SHA-256 manifest, and Model Card `README.md`):
+We keep large model weights out of Git and PyPI. Model weights are hosted on **[`leverage-computer/lacuna`](https://huggingface.co/leverage-computer/lacuna)** with immutable `v<N>` tags and pinned commit SHAs (complete with `model_int8.onnx`, optional FP32 `model.onnx`, `model_bf16.safetensors`, `crf_params.{npz,json}`, minified `tokenizer.json`, `config.json`, `checksums.txt`, and Model Card `README.md`):
 
 ```bash
 # 1. Authenticate locally (one time)
 hf auth login
 
-# 2. Create a public Apache-2.0 model repo and upload the bundle
-hf repo create leverage-computer/lacuna-v3 --type model
-hf upload leverage-computer/lacuna-v3 checkpoints/v3_onnx .
+# 2. Upload the promoted bundle and tag immutably (see AGENTS.md Step 1 for checksums.txt staging)
+hf upload leverage-computer/lacuna checkpoints/v3_onnx .
 ```
 
-After uploading, copy the exact commit SHA from Hugging Face Hub and pin it in [src/lacuna/onnx_crf_engine.py](src/lacuna/onnx_crf_engine.py):
+After uploading, tag `v<N>` on Hugging Face and pin the exact 40-char commit SHA in [install.sh](install.sh) (`DEFAULT_HF_REV`, `DEFAULT_MODEL_INT8_SHA256`) and [src/lacuna/onnx_crf_engine.py](src/lacuna/onnx_crf_engine.py):
 ```python
-DEFAULT_HF_REPO = "leverage-computer/lacuna-v3"
-DEFAULT_HF_REVISION = "<exact-40-char-commit-sha>"
+DEFAULT_HF_REPO = os.environ.get("LACUNA_HF_REPO", "leverage-computer/lacuna")
+DEFAULT_HF_REVISION = os.environ.get("LACUNA_HF_REVISION", "def5d36229622b3fc6cae03fca6028c11c4251c7")
 ```
 
 ---
@@ -29,8 +28,8 @@ DEFAULT_HF_REVISION = "<exact-40-char-commit-sha>"
 
 1. Update the default `REPO` constant at the top of [install.sh](install.sh) (and `leverage-computer` in [README.md](README.md)) to your real `owner/repo`.
 2. In your GitHub repository **Settings → Secrets and variables → Actions → Variables**, optionally set:
-   * `HF_MODEL_REPO` = `leverage-computer/lacuna-v3` (so [.github/workflows/release.yml](.github/workflows/release.yml) automatically verifies & attaches `lacuna-model-v3.tar.gz` to every GitHub Release for one-command `install.sh` installs).
-   * `HF_MODEL_REVISION` = `<exact-40-char-commit-sha>` (optional pinned revision; defaults to `main`).
+   * `HF_MODEL_REPO` = `leverage-computer/lacuna` (optional; only needed if you also want [.github/workflows/release.yml](.github/workflows/release.yml) to mirror a `.tar.gz` bundle onto GitHub Releases alongside Hugging Face).
+   * `HF_MODEL_REVISION` = `def5d36229622b3fc6cae03fca6028c11c4251c7` (optional pinned revision; defaults to `main`).
    * `ENABLE_PYPI_PUBLISH` = `true` (optional; enables the PyPI Trusted Publishing job in the same workflow).
 3. Push a version tag to build the Linux binaries (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`) on GitHub Actions, generate `checksums.txt`, and publish the GitHub Release automatically:
 

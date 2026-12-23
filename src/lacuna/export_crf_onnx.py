@@ -269,6 +269,14 @@ def export_gen9_onnx_bundle(
     }
     (out_dir / "config.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
+    # Write checksums.txt for SHA-256 verification by install.sh when downloading from Hugging Face Hub
+    chk_lines: list[str] = []
+    for fname in ("config.json", "crf_params.json", "crf_params.npz", "model.onnx", "model_int8.onnx", "tokenizer.json", "tokenizer_config.json"):
+        fpath = out_dir / fname
+        if fpath.exists():
+            chk_lines.append(f"{_sha256_file(fpath)}  {fname}")
+    (out_dir / "checksums.txt").write_text("\n".join(chk_lines) + "\n", encoding="utf-8")
+
     model_card = """---
 license: apache-2.0
 language:
