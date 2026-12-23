@@ -7,6 +7,7 @@
   --raised: #f2f3f8;
   --blue: #1a35c8;
   --accent: var(--blue);
+  --add: #11734a;
   --tint: var(--blue) url(tint.svg) 0 0 / 360px fixed;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
 }
@@ -19,6 +20,7 @@
   --rule: #353848;
   --raised: #1a1c27;
   --accent: #a3b1ff;
+  --add: #8bdcb3;
 }
 [data-theme="dark"] .on-light, :root:not([data-theme="dark"]) .on-dark { display: none; }
 /* The large pattern would glare next to dark paper; the cutouts keep full color. */
@@ -120,7 +122,12 @@ s b {
 .use pre { margin: 24px 0 0; font-size: min(15px, calc((100vw - 48px) / 29.5)); line-height: 1.7; overflow-x: auto; }
 .use p { margin-top: 20px; color: var(--soft); }
 .use p + pre { margin-top: 6px; }
-.use mark { background: none; color: var(--accent); }
+.use .reply { margin-top: 6px; max-width: 46ch; color: var(--ink); }
+.use .dim { color: var(--soft); }
+.use .key { color: var(--accent); font-weight: 600; }
+.use .add { color: var(--add); }
+/* The placeholder is a small version of the masks in the hero. */
+.use mark { padding-block: 2px; border-radius: 3px; background: var(--blue); color: #fff; }
 .use ul { display: grid; gap: 18px; margin: 28px 0 0; padding: 0; list-style: none; font-size: 20px; }
 .use li { display: flex; align-items: center; gap: 14px; }
 .use li img { object-fit: contain; }

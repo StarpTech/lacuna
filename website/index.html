@@ -111,24 +111,24 @@
   <main>
     <section class="band hero">
       <h1>Keep secrets out of your AI agents</h1>
-      <p>A small local model that cuts passwords and keys out of text before your agent sees it.</p>
+      <p>A tiny local model that finds secrets in prompts, files and tool outputs by reading the context.</p>
     </section>
 
     <section class="band demo" aria-label="Example" data-nosnippet>
       <p class="wall cut" id="wall">
-        <span lang="en" class="on">The staging password is <s><b>hunter2-blue</b></s>, rotate it on Friday.</span>
-        <span lang="en">{"password": "<s><b>nordic-falcon-842!</b></s>", "host": "db.internal"}</span>
-        <span lang="de">Das Prod-Passwort ist <s><b>alpen-fuchs-91</b></s>, bitte einbauen.</span>
-        <span lang="ja">本番のパスワードは <s><b>sakura-tower-77</b></s> です。</span>
-        <span lang="en">export DB_PASS=<s><b>tr0ub4dor</b></s> &amp;&amp; npm run migrate</span>
+        <span class="on">The branch is blue-falcon, the password is <s><b>blue-falcon</b></s>.</span>
+        <span>{"password": "<s><b>nordic-falcon-842!</b></s>", "host": "db.internal"}</span>
+        <span>DB_USER=app DB_PASS=<s><b>tr0ub4dor</b></s> DB_HOST=db.internal</span>
+        <span>2 rows: admin | <s><b>hunter2-blue</b></s> | active</span>
+        <span>login ok user=admin pass=<s><b>alpen-fuchs-91</b></s> ip=10.0.0.7</span>
       </p>
       <div class="bar">
         <div class="pick" id="pick" role="group" aria-label="Choose an example">
-          <button type="button" aria-pressed="true">English</button>
-          <button type="button" aria-pressed="false">JSON</button>
-          <button type="button" aria-pressed="false">German</button>
-          <button type="button" aria-pressed="false">Japanese</button>
-          <button type="button" aria-pressed="false">Shell</button>
+          <button type="button" aria-pressed="true">Prompt</button>
+          <button type="button" aria-pressed="false">File</button>
+          <button type="button" aria-pressed="false">.env</button>
+          <button type="button" aria-pressed="false">Tool output</button>
+          <button type="button" aria-pressed="false">Log</button>
         </div>
         <button id="toggle" type="button">Put the secret back</button>
       </div>
@@ -136,8 +136,8 @@
 
     <section class="band proof" aria-label="Benchmark">
       <div class="score">
-        <p><b class="ours" aria-hidden="true">97</b><span><strong>Lacuna</strong>stops 97 of 100 passwords</span></p>
-        <p><b aria-hidden="true">7</b><span><strong>Best regex scanner</strong>stops 7 of 100 passwords</span></p>
+        <p><b class="ours" aria-hidden="true">97</b><span><strong>Lacuna reads context</strong>stops 97 of 100 passwords</span></p>
+        <p><b aria-hidden="true">7</b><span><strong>Regex matches patterns</strong>best scanner stops 7 of 100</span></p>
       </div>
       <ul>
         <li><strong>4–10 ms</strong>on Apple M5 Pro CPU</li>
@@ -151,12 +151,14 @@
     <section class="band use">
       <div>
         <h2>Pipe it to any agent</h2>
-        <pre tabindex="0"><code>kubectl logs api | lacuna --redact |
-  claude -p "Why does it crash?"</code></pre>
+        <pre tabindex="0"><code>git diff <span class="dim">|</span> <span class="key">lacuna --redact</span> <span class="dim">|</span>
+  claude -p <span class="add">"Review my changes"</span></code></pre>
         <p>What Claude gets:</p>
-        <pre tabindex="0"><code>Error: connect ECONNREFUSED db:5432
-user: 'app',
-password: '<mark>&lt;REDACTED_GENERIC_PASSWORD_SECRET_1&gt;</mark>'</code></pre>
+        <pre tabindex="0"><code><span class="dim">+++ b/.env
+ DB_USER=app</span>
+<span class="add">+DB_PASS=<mark>&lt;REDACTED_PASSWORD_SECRET_1&gt;</mark></span></code></pre>
+        <p>What Claude answers:</p>
+        <p class="reply">You’re about to leak your database password. Luckily it was redacted, so I never saw it. Take .env out of git.</p>
       </div>
       <div id="plugins">
         <h2>Plugins for your agent</h2>
