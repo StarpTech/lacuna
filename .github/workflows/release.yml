@@ -150,13 +150,13 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Optionally package v2 ONNX model bundle from HF Hub
+      - name: Optionally package v3 ONNX model bundle from HF Hub
         env:
           HF_MODEL_REPO: ${{ vars.HF_MODEL_REPO }}
           HF_MODEL_REV: ${{ vars.HF_MODEL_REVISION || 'main' }}
         run: |
           if [ -n "${HF_MODEL_REPO}" ]; then
-            echo "Fetching v2 ONNX model bundle from ${HF_MODEL_REPO}@${HF_MODEL_REV}..."
+            echo "Fetching v3 ONNX model bundle from ${HF_MODEL_REPO}@${HF_MODEL_REV}..."
             mkdir -p model-stage
             for f in config.json crf_params.json crf_params.npz tokenizer.json model_int8.onnx; do
               curl -fsSL --retry 3 "https://huggingface.co/${HF_MODEL_REPO}/resolve/${HF_MODEL_REV}/${f}" -o "model-stage/${f}"
@@ -171,10 +171,10 @@ jobs:
               assert actual == expected, f"SHA-256 mismatch: {actual} != {expected}"
               print(f"Verified model_int8.onnx SHA-256: {actual}")
           PY
-            tar -czf release-assets/lacuna-model-v2.tar.gz -C model-stage .
-            (cd release-assets && sha256sum lacuna-model-v2.tar.gz > lacuna-model-v2.tar.gz.sha256)
+            tar -czf release-assets/lacuna-model-v3.tar.gz -C model-stage .
+            (cd release-assets && sha256sum lacuna-model-v3.tar.gz > lacuna-model-v3.tar.gz.sha256)
           else
-            echo "Using hosted model-v2 GitHub Release asset for model weights."
+            echo "Using hosted model-v3 GitHub Release asset for model weights."
           fi
 
       - name: Generate unified checksums.txt
@@ -201,7 +201,7 @@ jobs:
             - **Linux x86_64** (`x86_64-unknown-linux-gnu`)
             - **Linux ARM64** (`aarch64-unknown-linux-gnu`)
 
-            Both the binary and the v2 QAT INT8 ONNX model bundle (`model-v2`, `reduce_range=True` for cross-CPU x86_64 AVX2/VNNI & ARM64 parity) are SHA-256 verified during installation.
+            Both the binary and the v3 QAT INT8 ONNX model bundle (`model-v3`, Gen 14 with `reduce_range=True` for cross-CPU x86_64 AVX2/VNNI & ARM64 parity) are SHA-256 verified during installation.
           files: |
             release-assets/*.tar.gz
             release-assets/checksums.txt
@@ -212,7 +212,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: pypi
-      url: https://pypi.org/p/lacuna
+      url: https://pypi.org/p/lacuna-scanner
     steps:
       - uses: actions/checkout@v4
 

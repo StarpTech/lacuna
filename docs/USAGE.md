@@ -3,17 +3,17 @@
 ## Installation
 
 ### 1. Prebuilt Standalone Binary Installer (macOS & Linux — Zero Python)
-Installs the native `lacuna` binary (`~21 MB`, `~360 ms` cold start) into `~/.local/bin` and downloads the `136.5 MB` v2 QAT INT8 ONNX model bundle into `~/.cache/lacuna/v2_onnx` with SHA-256 verification:
+Installs the native `lacuna` binary (`~21 MB`, `~360 ms` cold start on Apple M5 Pro; `~1.7 s` on 2-vCPU Linux VMs) into `~/.local/bin` and downloads the `136.5 MB` v3 QAT INT8 ONNX model bundle into `~/.cache/lacuna/v3_onnx` with SHA-256 verification:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh
 ```
-Supported targets: macOS Apple Silicon (`aarch64-apple-darwin`), macOS Intel (`x86_64-apple-darwin`), Linux `x86_64` (`x86_64-unknown-linux-gnu`), Linux `arm64` (`aarch64-unknown-linux-gnu`).
+Supported prebuilt binary targets: macOS Apple Silicon (`aarch64-apple-darwin`), Linux `x86_64` (`x86_64-unknown-linux-gnu`), Linux `arm64` (`aarch64-unknown-linux-gnu`). On Intel Macs (`x86_64-apple-darwin`), use the zero-PyTorch Python CLI or Docker below.
 
 Common installer flags:
 ```bash
 # Pin an exact release tag and install system-wide
 curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | \
-  sh -s -- --version v1.0.1 --install-dir /usr/local/bin
+  sh -s -- --version v1.0.2 --install-dir /usr/local/bin
 
 # Install binary only (manage model weights separately via LACUNA_MODEL_DIR)
 curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | \
@@ -31,19 +31,25 @@ git clone https://github.com/leverage-computer/lacuna.git && cd lacuna
 make install
 ```
 
-### 3. Build Standalone Native Rust CLI From Source (`~360 ms` Cold Start, Zero Python)
+### 3. Build Standalone Native Rust CLI From Source (`~360 ms` Cold Start on Apple M5 Pro, Zero Python)
 Requires Rust (`cargo`). Compiles the self-contained **21 MB** binary (`rust-cli/target/release/lacuna`) with statically linked ONNX Runtime, Hugging Face `tokenizers`, and pure-Rust Linear-Chain CRF Viterbi decoding:
 ```bash
 make build-rust
 echo 'smtp.login(user, "hunter2") # dev' | rust-cli/target/release/lacuna --redact
 ```
 
-### 4. PyPI (`uv tool` / `pipx`) *(Once Published — see [PUBLISHING.md](../PUBLISHING.md))*
+### 4. Python CLI (`uv tool` / `pipx`)
+Install directly from GitHub today (works on macOS Apple Silicon & Intel, Linux, and Windows CPU):
 ```bash
-uv tool install lacuna        # or: pipx install lacuna
+uv tool install git+https://github.com/leverage-computer/lacuna.git
+# or: pipx install git+https://github.com/leverage-computer/lacuna.git
 
 # Pre-download the ~136.5 MB QAT INT8 ONNX model once for offline / CI use
-lacuna download --repo leverage-computer/lacuna-v2
+lacuna download
+```
+Once published to PyPI (see [PUBLISHING.md](../PUBLISHING.md)), the PyPI distribution name is **`lacuna-scanner`** (the `lacuna` name on PyPI belongs to an unrelated package):
+```bash
+uv tool install lacuna-scanner        # or: pipx install lacuna-scanner
 ```
 
 ### 5. Homebrew *(macOS & Linux — see [Formula/lacuna.rb](../Formula/lacuna.rb))*
@@ -67,7 +73,7 @@ Add Lacuna to any repository's `.pre-commit-config.yaml` (backed by [.pre-commit
 ```yaml
 repos:
   - repo: https://github.com/leverage-computer/lacuna
-    rev: v1.0.1
+    rev: v1.0.2
     hooks:
       - id: lacuna
 ```
@@ -92,8 +98,8 @@ Both `lacuna` (Python) and `lacuna` (native Rust) support the same Unix-pipeable
 | `echo '...' \| lacuna -r --json` | **Structured JSON output:** returns `action`, `sanitized_text`, `latency_ms`, and SHA-256 `findings` (never raw secrets). | `0` (or `1` if blocked without `-r`) |
 | `lacuna -t "inline text" -r` | Scan an inline string directly instead of stdin/files. | `0` |
 | `lacuna --onnx-file model.onnx` | Use exact FP32 ONNX weights (`538.5 MB`) instead of default `136.5 MB` QAT INT8. | `0` / `1` |
-| `lacuna --backend torch --device mps` | Use optional PyTorch GPU/MPS backend (requires `lacuna[torch]`). | `0` / `1` |
-| `lacuna download --repo <org>/<repo>` | Pre-download pinned ONNX + CRF bundle into `~/.cache/lacuna/`. | `0` |
+| `lacuna --backend torch --device mps` | Use optional PyTorch GPU/MPS backend (requires `lacuna-scanner[torch]`). | `0` / `1` |
+| `lacuna download` | Pre-download SHA-256-verified ONNX + CRF bundle from GitHub Releases (or pass `--repo <org>/<repo>` for Hugging Face Hub) into `~/.cache/lacuna/`. | `0` |
 | `lacuna benchmark --suites fast --compare betterleaks,gitleaks` | Run reproducible benchmarks against static scanners. | `0` |
 
 ### Environment Variables
@@ -103,9 +109,9 @@ Both `lacuna` (Python) and `lacuna` (native Rust) support the same Unix-pipeable
 
 ---
 
-## Python Library (In-Process ~4–10 ms + Reversible Vault)
+## Python Library (In-Process ~4–10 ms on Apple M5 Pro, ~9–13 ms on 2-vCPU Linux + Reversible Vault)
 
-For tight AI agent loops where you want `<10 ms` per prompt with zero CLI startup overhead, keep one `Lacuna` instance warm in memory:
+For tight AI agent loops — especially on smaller 2-vCPU containers where cold CLI startup takes ~1.7 s — keep one `Lacuna` instance warm in memory to avoid reloading ONNX Runtime and the tokenizer on every prompt:
 
 ```python
 from lacuna import Lacuna, PolicyConfig, ActionMode

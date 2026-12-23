@@ -369,8 +369,8 @@ wheels = [
 ]
 
 [[package]]
-name = "lacuna"
-version = "1.0.1"
+name = "lacuna-scanner"
+version = "1.0.2"
 source = { editable = "." }
 dependencies = [
     { name = "huggingface-hub" },

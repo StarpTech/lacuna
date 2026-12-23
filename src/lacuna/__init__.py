@@ -19,15 +19,15 @@ from lacuna.onnx_crf_engine import (
 from lacuna.redactor import AuditFinding, RedactionVault, LacunaDecision
 from lacuna.taxonomy import ActionMode, DetectedSpan, PolicyConfig
 
-__version__ = "1.0.1"
+__version__ = "1.0.2"
 
 
 class Lacuna:
     """High-level ergonomic entrypoint for Lacuna.
 
     Defaults to the zero-PyTorch ONNX + NumPy CRF engine (`backend="onnx"`, ~136 MB INT8,
-    ~4-10 ms CPU). Pass `backend="torch"` (requires `pip install lacuna[torch]`) to
-    run on Apple Silicon MPS or NVIDIA CUDA GPUs.
+    ~4-10 ms on Apple Silicon CPU / ~9-13 ms on 2-vCPU Linux). Pass `backend="torch"`
+    (requires `pip install lacuna-scanner[torch]`) to run on Apple Silicon MPS or NVIDIA CUDA GPUs.
     """
 
     def __init__(

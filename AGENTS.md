@@ -35,7 +35,7 @@ This file defines non-negotiable architectural invariants, ML training disciplin
    - Instead, use **Learning-without-Forgetting (LwF) Fake-INT8 QAT** (see `src/training/run_gen13_polish.py` / `src/training/run_gen12_robust.py`): run the previous promoted INT8 ONNX model as a frozen teacher providing token-level emission KL + 4-dim rubric KL + per-byte `char_logits` KL + gentle CRF transition anchoring on all replay rows, while training newly mined contrastives on pure ground truth.
 3. **Empirical 16-Suite & Syntax-Preservation Retain/Drop Gate:**
    - Never promote a new model generation without an A/B comparison across all 16 locked suites (`Core-4`, `Blind-7`, `X8 Syntax Code`, `All-16`, `Exact Span F1`, real-parser `Syntax OK`, FPR, latency) showing it advances overall quality without unacceptable FPR regressions.
-   - Always run `make test` (all 56 tests: unit, real-parser syntax preservation across JSON/YAML/TOML/Python/XML/INI/JS/SQL/HCL, 26+ hard-negative zero-FP checks, metamorphic invariance, 20 KB chunk-seam straddling, Unicode UTF-8 alignment, and Python == Rust CLI parity).
+   - Always run `make test` (all 64 tests: unit, real-parser syntax preservation across JSON/YAML/TOML/Python/XML/INI/JS/SQL/HCL, 33+ hard-negative zero-FP checks, metamorphic invariance, 20 KB chunk-seam straddling, Unicode UTF-8 alignment, installer Intel Mac safety, and Python == Rust CLI parity).
    - Keep `eval/suite_manifest.json` SHA-256 checksums intact (`lacuna benchmark --check-leakage` verifies both manifest integrity and 0 training-eval overlap).
 
 ---

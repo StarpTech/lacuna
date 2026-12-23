@@ -121,6 +121,34 @@ HARD_NEGATIVES: list[tuple[str, str]] = [
         "clean_enterprise_support_text",
         "Ticket #48291: Customer Elena Vance scheduled an appointment for 2026-09-14T10:30:00Z at 442 Oak Avenue, Suite 310. Ref 884210, IP 192.0.2.45.",
     ),
+    (
+        "random_32char_user_id_field",
+        "userId: Q7mPx4Ln2Kv8Rs1Wt9Zb6Cd3Fg5Hj0Np",
+    ),
+    (
+        "random_32char_owner_id_json_fragment",
+        '"ownerId": "V8IlMXXkhMBpQCJXqYTYUpqFIo2LMFqc"',
+    ),
+    (
+        "random_32char_chat_mention_with_handle",
+        "@Alice <@K4nPq8Rx2Vm6Tz9Wb1Yc5Df7Hj3Lm0Ns> wdyt",
+    ),
+    (
+        "random_32char_leading_mention",
+        "<@P9sTv3Wx7Yz1Ab5Cd8Ef2Gh4Jk6Mn0Qr> can you look?",
+    ),
+    (
+        "random_32char_user_prose",
+        "created by user M3rSt7Vw1Xy5Za9Bc2De6Fg8Hj0Km4Np yesterday",
+    ),
+    (
+        "random_32char_short_share_url",
+        "https://example.com/s/R5tUv9Wx3Yz7Ab1Cd4Ef8Gh2Jk6Mn0Pq",
+    ),
+    (
+        "random_32char_user_profile_url",
+        "https://app.example.com/users/W2xYz6Ab0Cd4Ef8Gh1Jk5Mn9Pq3Rs7Tu/profile",
+    ),
 ]
 
 

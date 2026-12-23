@@ -4,9 +4,9 @@
 class Lacuna < Formula
   include Language::Python::Virtualenv
 
-  desc "Sub-10ms 100% pure-neural multilingual secret scanner & pipeable redactor CLI"
+  desc "100% pure-neural multilingual secret scanner & pipeable redactor CLI"
   homepage "https://github.com/leverage-computer/lacuna"
-  url "https://files.pythonhosted.org/packages/source/l/lacuna/lacuna-1.0.1.tar.gz"
+  url "https://files.pythonhosted.org/packages/source/l/lacuna-scanner/lacuna_scanner-1.0.2.tar.gz"
   sha256 "<REPLACE_WITH_SDIST_SHA256>"
   license "Apache-2.0"
 

@@ -25,7 +25,7 @@ Please **do not** open a public GitHub issue for security vulnerabilities (inclu
 
 Instead, report vulnerabilities privately via **GitHub Security Advisories** ("Report a vulnerability" in the repository's **Security** tab) and include:
 * A minimal synthetic reproduction (never submit real production credentials),
-* Affected version / model bundle (`v1.0.1` / `model-v2`, etc.),
+* Affected version / model bundle (`v1.0.2` / `model-v3`, etc.),
 * Expected vs. observed behavior.
 
 We aim to acknowledge security reports within **48 hours** and publish fixes with regression tests promptly.
