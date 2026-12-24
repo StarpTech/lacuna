@@ -1,4 +1,7 @@
+mod fast_bpe;
+
 use clap::Parser;
+use fast_bpe::{file_fingerprint16, runtime_cache_dir, LacunaTokenizer};
 use ort::session::{builder::GraphOptimizationLevel, Session};
 use ort::value::Tensor;
 use serde::{Deserialize, Serialize};
@@ -10,7 +13,6 @@ use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::time::Instant;
-use tokenizers::Tokenizer;
 
 const BIO_LABELS: [&str; 21] = [
     "O",
@@ -198,6 +200,7 @@ fn resolve_model_dir(explicit: Option<&Path>) -> Result<PathBuf, String> {
         }
     }
     if let Ok(cwd) = env::current_dir() {
+        cands.push(cwd.join("checkpoints").join("v4_onnx"));
         cands.push(cwd.join("checkpoints").join("v3_onnx"));
         cands.push(cwd.join("checkpoints").join("v2_onnx"));
         cands.push(cwd.join("checkpoints").join("v1_onnx"));
@@ -206,6 +209,7 @@ fn resolve_model_dir(explicit: Option<&Path>) -> Result<PathBuf, String> {
     if let Ok(exe) = env::current_exe() {
         if let Some(bin_dir) = exe.parent() {
             if let Some(prefix) = bin_dir.parent() {
+                cands.push(prefix.join("share").join("lacuna").join("v4_onnx"));
                 cands.push(prefix.join("share").join("lacuna").join("v3_onnx"));
                 cands.push(prefix.join("share").join("lacuna").join("v2_onnx"));
                 cands.push(prefix.join("share").join("lacuna").join("v1_onnx"));
@@ -213,6 +217,7 @@ fn resolve_model_dir(explicit: Option<&Path>) -> Result<PathBuf, String> {
             }
         }
         if let Some(root) = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()).and_then(|p| p.parent()) {
+            cands.push(root.join("checkpoints").join("v4_onnx"));
             cands.push(root.join("checkpoints").join("v3_onnx"));
             cands.push(root.join("checkpoints").join("v2_onnx"));
             cands.push(root.join("checkpoints").join("v1_onnx"));
@@ -223,6 +228,7 @@ fn resolve_model_dir(explicit: Option<&Path>) -> Result<PathBuf, String> {
         let base = env::var("XDG_CACHE_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from(home).join(".cache"));
+        cands.push(base.join("lacuna").join("v4_onnx"));
         cands.push(base.join("lacuna").join("v3_onnx"));
         cands.push(base.join("lacuna").join("v2_onnx"));
         cands.push(base.join("lacuna").join("v1_onnx"));
@@ -242,10 +248,43 @@ fn resolve_model_dir(explicit: Option<&Path>) -> Result<PathBuf, String> {
     ))
 }
 
+fn default_intra_threads() -> usize {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn sysctlbyname(
+                name: *const std::ffi::c_char,
+                oldp: *mut std::ffi::c_void,
+                oldlenp: *mut usize,
+                newp: *mut std::ffi::c_void,
+                newlen: usize,
+            ) -> std::ffi::c_int;
+        }
+        let mut pcores: i32 = 0;
+        let mut len = std::mem::size_of::<i32>();
+        let key = b"hw.perflevel0.physicalcpu\0";
+        let rc = unsafe {
+            sysctlbyname(
+                key.as_ptr() as *const std::ffi::c_char,
+                (&mut pcores as *mut i32) as *mut std::ffi::c_void,
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc == 0 && pcores > 0 {
+            return (pcores as usize).min(6);
+        }
+    }
+    std::thread::available_parallelism()
+        .map(|n| n.get().min(6))
+        .unwrap_or(4)
+}
+
 struct RustOnnxCrfEngine {
     session: Session,
-    tokenizer: Tokenizer,
-    transitions: Vec<f32>, // flat [21 * 21]
+    tokenizer: LacunaTokenizer,
+    transitions_t: Vec<f32>, // transposed [to_tag * C + from_tag] for contiguous Viterbi inner loop
     start_transitions: Vec<f32>,
     end_transitions: Vec<f32>,
     num_tags: usize,
@@ -290,48 +329,136 @@ impl RustOnnxCrfEngine {
 
         let tok_path = model_dir.join("tokenizer.json");
         let crf_path = model_dir.join("crf_params.json");
-        let threads = std::thread::available_parallelism()
-            .map(|n| n.get().min(8))
-            .unwrap_or(4);
+        let threads = default_intra_threads();
 
-        // Load tokenizer.json and ONNX Runtime session in parallel to minimize cold start!
-        let (tok_res, sess_res) = std::thread::scope(|s| {
-            let h_tok = s.spawn(|| -> Result<Tokenizer, String> {
-                let mut t = Tokenizer::from_file(&tok_path)
-                    .map_err(|e| format!("Failed loading tokenizer.json: {e}"))?;
-                let _ = t.with_truncation(None);
-                Ok(t)
+        let timing = env::var_os("LACUNA_TIMING").is_some();
+        let t_load0 = Instant::now();
+        // Load tokenizer, ORT session (with `.ort` FlatBuffers cache), and CRF params in parallel!
+        let (tok_res, sess_res, crf_res) = std::thread::scope(|s| {
+            let h_tok = s.spawn(|| {
+                let t0 = Instant::now();
+                let r = LacunaTokenizer::load(&tok_path);
+                if timing {
+                    let kind = match &r {
+                        Ok(LacunaTokenizer::Fast(_)) => "fast_bpe",
+                        Ok(LacunaTokenizer::Hf(_)) => "hf_json",
+                        Err(_) => "err",
+                    };
+                    eprintln!("[lacuna timing] tok ({kind}): {:.1}ms", t0.elapsed().as_secs_f64() * 1000.0);
+                }
+                r
+            });
+            let h_crf = s.spawn(|| -> Result<CrfParams, String> {
+                let crf_raw = fs::read_to_string(&crf_path)
+                    .map_err(|e| format!("Failed reading crf_params.json: {e}"))?;
+                serde_json::from_str(&crf_raw)
+                    .map_err(|e| format!("Invalid crf_params.json: {e}"))
             });
             let h_sess = s.spawn(|| -> Result<Session, String> {
+                let t0 = Instant::now();
                 let ort_env = ort::init()
                     .with_name("lacuna")
                     .build()
                     .map_err(|e| format!("ORT env init error: {e}"))?;
-                Session::builder(&ort_env)
-                    .map_err(|e| format!("ORT session builder error: {e}"))?
-                    .with_optimization_level(GraphOptimizationLevel::Level3)
-                    .map_err(|e| format!("ORT opt level error: {e}"))?
-                    .with_intra_threads(threads)
-                    .map_err(|e| format!("ORT threads error: {e}"))?
+                let build_base = || -> Result<ort::session::builder::SessionBuilder, String> {
+                    Session::builder(&ort_env)
+                        .map_err(|e| format!("ORT session builder error: {e}"))?
+                        .with_optimization_level(GraphOptimizationLevel::Level3)
+                        .map_err(|e| format!("ORT opt level error: {e}"))?
+                        .with_parallel_execution(false)
+                        .map_err(|e| format!("ORT exec mode error: {e}"))?
+                        .with_inter_threads(1)
+                        .map_err(|e| format!("ORT inter threads error: {e}"))?
+                        .with_intra_threads(threads)
+                        .map_err(|e| format!("ORT intra threads error: {e}"))
+                };
+
+                let is_onnx = onnx_path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.eq_ignore_ascii_case("onnx"))
+                    .unwrap_or(false);
+                if is_onnx {
+                    if let (Some(cache_dir), Ok(fp)) = (runtime_cache_dir(), file_fingerprint16(&onnx_path)) {
+                        let arch = env::consts::ARCH;
+                        let ort_cache = cache_dir.join(format!(
+                            "model_{fp}_{arch}_ort1.{}.ort",
+                            ort::MINOR_VERSION
+                        ));
+                        if ort_cache.exists()
+                            && fs::metadata(&ort_cache).map(|m| m.len() > 0).unwrap_or(false)
+                        {
+                            let loaded = build_base()?
+                                .with_config_entry("session.load_model_format", "ORT")
+                                .map_err(|e| format!("ORT load format config error: {e}"))?
+                                .commit_from_file(&ort_cache);
+                            if let Ok(sess) = loaded {
+                                if timing {
+                                    eprintln!("[lacuna timing] ort (.ort cache, {threads}t): {:.1}ms", t0.elapsed().as_secs_f64() * 1000.0);
+                                }
+                                return Ok(sess);
+                            }
+                            let _ = fs::remove_file(&ort_cache);
+                        }
+
+                        let tmp_ort = cache_dir.join(format!(
+                            "{}.tmp.{}",
+                            ort_cache
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("model.ort"),
+                            process::id()
+                        ));
+                        let saved = build_base()?
+                            .with_optimized_model_path(&tmp_ort)
+                            .map_err(|e| format!("ORT opt path error: {e}"))?
+                            .with_config_entry("session.save_model_format", "ORT")
+                            .map_err(|e| format!("ORT save format config error: {e}"))?
+                            .commit_from_file(&onnx_path);
+                        if let Ok(sess) = saved {
+                            if fs::metadata(&tmp_ort).map(|m| m.len() > 0).unwrap_or(false) {
+                                if fs::rename(&tmp_ort, &ort_cache).is_err() {
+                                    let _ = fs::remove_file(&tmp_ort);
+                                }
+                            } else {
+                                let _ = fs::remove_file(&tmp_ort);
+                            }
+                            if timing {
+                                eprintln!("[lacuna timing] ort (.onnx -> saved .ort, {threads}t): {:.1}ms", t0.elapsed().as_secs_f64() * 1000.0);
+                            }
+                            return Ok(sess);
+                        }
+                        let _ = fs::remove_file(&tmp_ort);
+                    }
+                }
+
+                let sess = build_base()?
                     .commit_from_file(&onnx_path)
-                    .map_err(|e| format!("ORT load {} failed: {e}", onnx_path.display()))
+                    .map_err(|e| format!("ORT load {} failed: {e}", onnx_path.display()))?;
+                if timing {
+                    eprintln!("[lacuna timing] ort (.onnx direct, {threads}t): {:.1}ms", t0.elapsed().as_secs_f64() * 1000.0);
+                }
+                Ok(sess)
             });
             (
                 h_tok.join().map_err(|_| "Tokenizer thread panicked".to_string()),
                 h_sess.join().map_err(|_| "ORT session thread panicked".to_string()),
+                h_crf.join().map_err(|_| "CRF thread panicked".to_string()),
             )
         });
+        if timing {
+            eprintln!("[lacuna timing] load total: {:.1}ms", t_load0.elapsed().as_secs_f64() * 1000.0);
+        }
         let tokenizer = tok_res??;
         let session = sess_res??;
+        let crf = crf_res??;
 
-        let crf_raw = fs::read_to_string(&crf_path)
-            .map_err(|e| format!("Failed reading crf_params.json: {e}"))?;
-        let crf: CrfParams =
-            serde_json::from_str(&crf_raw).map_err(|e| format!("Invalid crf_params.json: {e}"))?;
         let num_tags = crf.start_transitions.len();
-        let mut flat_trans = Vec::with_capacity(num_tags * num_tags);
-        for row in &crf.transitions {
-            flat_trans.extend_from_slice(row);
+        let mut transitions_t = vec![0.0f32; num_tags * num_tags];
+        for (from_tag, row) in crf.transitions.iter().enumerate() {
+            for (to_tag, &val) in row.iter().enumerate() {
+                transitions_t[to_tag * num_tags + from_tag] = val;
+            }
         }
 
         let use_char_cnn = session.inputs().iter().any(|inp| inp.name() == "char_ids");
@@ -340,7 +467,7 @@ impl RustOnnxCrfEngine {
         Ok(Self {
             session,
             tokenizer,
-            transitions: flat_trans,
+            transitions_t,
             start_transitions: crf.start_transitions,
             end_transitions: crf.end_transitions,
             num_tags,
@@ -351,28 +478,36 @@ impl RustOnnxCrfEngine {
         })
     }
 
-    fn viterbi_decode(&self, emissions: &[f32], seq_len: usize) -> Vec<usize> {
-        let c = self.num_tags;
+    fn viterbi_decode_with(
+        transitions_t: &[f32],
+        start_transitions: &[f32],
+        end_transitions: &[f32],
+        c: usize,
+        emissions: &[f32],
+        seq_len: usize,
+    ) -> Vec<usize> {
         let mut score = vec![0.0f32; c];
         for j in 0..c {
-            score[j] = self.start_transitions[j] + emissions[j];
+            score[j] = start_transitions[j] + emissions[j];
         }
         let mut backpointers = vec![0usize; seq_len.saturating_sub(1) * c];
         let mut next_score = vec![0.0f32; c];
 
         for t in 1..seq_len {
             let emit_row = &emissions[t * c..(t + 1) * c];
+            let bp_row = &mut backpointers[(t - 1) * c..t * c];
             for to_tag in 0..c {
+                let trans_col = &transitions_t[to_tag * c..(to_tag + 1) * c];
                 let mut best_val = f32::NEG_INFINITY;
                 let mut best_prev = 0usize;
                 for from_tag in 0..c {
-                    let v = score[from_tag] + self.transitions[from_tag * c + to_tag];
+                    let v = score[from_tag] + trans_col[from_tag];
                     if v > best_val {
                         best_val = v;
                         best_prev = from_tag;
                     }
                 }
-                backpointers[(t - 1) * c + to_tag] = best_prev;
+                bp_row[to_tag] = best_prev;
                 next_score[to_tag] = best_val + emit_row[to_tag];
             }
             score.copy_from_slice(&next_score);
@@ -381,7 +516,7 @@ impl RustOnnxCrfEngine {
         let mut last_tag = 0usize;
         let mut best_final = f32::NEG_INFINITY;
         for j in 0..c {
-            let v = score[j] + self.end_transitions[j];
+            let v = score[j] + end_transitions[j];
             if v > best_final {
                 best_final = v;
                 last_tag = j;
@@ -398,16 +533,15 @@ impl RustOnnxCrfEngine {
         path
     }
 
-    fn tags_to_spans(
-        &self,
+    fn tags_to_spans_with(
+        c: usize,
+        max_c: usize,
         text: &str,
         tag_ids: &[usize],
         emissions: &[f32],
         offsets: &[(usize, usize)],
         char_logits: Option<&[f32]>,
     ) -> Vec<DetectedSpan> {
-        let c = self.num_tags;
-        let max_c = self.max_token_chars;
         let half = max_c / 2;
         let mut spans: Vec<DetectedSpan> = Vec::new();
         let mut cur_label: Option<&str> = None;
@@ -695,7 +829,7 @@ impl RustOnnxCrfEngine {
         let t_mask = Tensor::from_array(([1usize, seq_len], mask_i64))
             .map_err(|e| format!("Tensor attention_mask error: {e}"))?;
 
-        let (emissions_vec, rubric_logits_vec, char_logits_opt) = if self.use_char_cnn {
+        let outputs = if self.use_char_cnn {
             let max_c = self.max_token_chars;
             let half = max_c / 2;
             let mut char_buf = vec![CHAR_PAD_ID; seq_len * max_c];
@@ -723,59 +857,59 @@ impl RustOnnxCrfEngine {
             }
             let t_chars = Tensor::from_array(([1usize, seq_len, max_c], char_buf))
                 .map_err(|e| format!("Tensor char_ids error: {e}"))?;
-            let outputs = self
-                .session
+            self.session
                 .run(ort::inputs![
                     "input_ids" => t_ids,
                     "attention_mask" => t_mask,
                     "char_ids" => t_chars
                 ])
-                .map_err(|e| format!("ORT run error: {e}"))?;
-            let (_, em_slice) = outputs["emissions"]
-                .try_extract_tensor::<f32>()
-                .map_err(|e| format!("Extract emissions error: {e}"))?;
-            let (_, rl_slice) = outputs["rubric_logits"]
-                .try_extract_tensor::<f32>()
-                .map_err(|e| format!("Extract rubric_logits error: {e}"))?;
-            let cl_opt = if self.use_char_boundary {
-                let (_, cl_slice) = outputs["char_logits"]
-                    .try_extract_tensor::<f32>()
-                    .map_err(|e| format!("Extract char_logits error: {e}"))?;
-                Some(cl_slice.to_vec())
-            } else {
-                None
-            };
-            (em_slice.to_vec(), rl_slice.to_vec(), cl_opt)
+                .map_err(|e| format!("ORT run error: {e}"))?
         } else {
-            let outputs = self
-                .session
+            self.session
                 .run(ort::inputs![
                     "input_ids" => t_ids,
                     "attention_mask" => t_mask
                 ])
-                .map_err(|e| format!("ORT run error: {e}"))?;
-            let (_, em_slice) = outputs["emissions"]
+                .map_err(|e| format!("ORT run error: {e}"))?
+        };
+
+        let (_, em_slice) = outputs["emissions"]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| format!("Extract emissions error: {e}"))?;
+        let (_, rl_slice) = outputs["rubric_logits"]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| format!("Extract rubric_logits error: {e}"))?;
+        let cl_opt: Option<&[f32]> = if self.use_char_cnn && self.use_char_boundary {
+            let (_, cl_slice) = outputs["char_logits"]
                 .try_extract_tensor::<f32>()
-                .map_err(|e| format!("Extract emissions error: {e}"))?;
-            let (_, rl_slice) = outputs["rubric_logits"]
-                .try_extract_tensor::<f32>()
-                .map_err(|e| format!("Extract rubric_logits error: {e}"))?;
-            (em_slice.to_vec(), rl_slice.to_vec(), None)
+                .map_err(|e| format!("Extract char_logits error: {e}"))?;
+            Some(cl_slice)
+        } else {
+            None
         };
 
         let mut rubric = [0.0f32; 4];
         for i in 0..4 {
-            let z = rubric_logits_vec[i].clamp(-30.0, 30.0);
+            let z = rl_slice[i].clamp(-30.0, 30.0);
             rubric[i] = 1.0 / (1.0 + (-z).exp());
         }
 
-        let best_tags = self.viterbi_decode(&emissions_vec, seq_len);
-        let mut spans = self.tags_to_spans(
+        let best_tags = Self::viterbi_decode_with(
+            &self.transitions_t,
+            &self.start_transitions,
+            &self.end_transitions,
+            self.num_tags,
+            em_slice,
+            seq_len,
+        );
+        let mut spans = Self::tags_to_spans_with(
+            self.num_tags,
+            self.max_token_chars,
             text,
             &best_tags,
-            &emissions_vec,
+            em_slice,
             offsets,
-            char_logits_opt.as_deref(),
+            cl_opt,
         );
 
         let p_real = rubric[0];
@@ -831,27 +965,31 @@ impl RustOnnxCrfEngine {
 
     fn scan(&mut self, text: &str) -> Result<(Vec<DetectedSpan>, [f32; 4], f64), String> {
         let t0 = Instant::now();
-        let enc = self
-            .tokenizer
-            .encode(text, true)
-            .map_err(|e| format!("Tokenization error: {e}"))?;
+        let trigger = CHUNK_TRIGGER_TOKENS.min(self.max_length);
+        let max_single_bytes = self.tokenizer.max_token_bytes().saturating_mul(trigger);
+        let single_enc = if max_single_bytes > 0 && text.len() > max_single_bytes {
+            None
+        } else {
+            let enc = self.tokenizer.encode(text)?;
+            if enc.ids.len() <= trigger {
+                Some(enc)
+            } else {
+                None
+            }
+        };
 
-        let (raw_spans, rubric) = if enc.get_ids().len() <= CHUNK_TRIGGER_TOKENS.min(self.max_length)
-        {
-            self.scan_single_window(text, enc.get_ids(), enc.get_attention_mask(), enc.get_offsets())?
+        let (raw_spans, rubric) = if let Some(enc) = single_enc {
+            self.scan_single_window(text, &enc.ids, &enc.attention_mask, &enc.offsets)?
         } else {
             let mut all_spans = Vec::new();
             let mut agg = [0.0f32, 1.0f32, 0.0f32, 0.0f32];
             for (offset, chunk) in Self::iter_sliding_windows(text) {
-                let c_enc = self
-                    .tokenizer
-                    .encode(chunk, true)
-                    .map_err(|e| format!("Chunk tokenization error: {e}"))?;
+                let c_enc = self.tokenizer.encode(chunk)?;
                 let (c_spans, c_rub) = self.scan_single_window(
                     chunk,
-                    c_enc.get_ids(),
-                    c_enc.get_attention_mask(),
-                    c_enc.get_offsets(),
+                    &c_enc.ids,
+                    &c_enc.attention_mask,
+                    &c_enc.offsets,
                 )?;
                 for sp in c_spans {
                     let s = sp.start + offset;
@@ -914,10 +1052,6 @@ fn merge_overlapping_spans(mut spans: Vec<DetectedSpan>) -> Vec<DetectedSpan> {
     kept
 }
 
-fn byte_to_char_offset(text: &str, byte_idx: usize) -> usize {
-    text[..byte_idx].chars().count()
-}
-
 fn apply_redaction(text: &str, spans: &[DetectedSpan]) -> String {
     let mut secret_to_token: HashMap<&str, String> = HashMap::new();
     let mut counters: HashMap<&str, usize> = HashMap::new();
@@ -948,19 +1082,32 @@ fn apply_redaction(text: &str, spans: &[DetectedSpan]) -> String {
 }
 
 fn build_findings(text: &str, spans: &[DetectedSpan]) -> Vec<AuditFinding> {
-    spans
-        .iter()
-        .map(|s| AuditFinding {
+    // Spans are sorted by `start` and non-overlapping, so track char offsets incrementally in O(N).
+    let mut findings = Vec::with_capacity(spans.len());
+    let mut prev_byte = 0usize;
+    let mut prev_char = 0usize;
+    for s in spans {
+        let start_char = if s.start >= prev_byte {
+            prev_char + text[prev_byte..s.start].chars().count()
+        } else {
+            text[..s.start].chars().count()
+        };
+        let end_char = start_char + text[s.start..s.end].chars().count();
+        prev_byte = s.end;
+        prev_char = end_char;
+
+        findings.push(AuditFinding {
             label: s.label.clone(),
             severity: severity_str(&s.label).to_string(),
-            start: byte_to_char_offset(text, s.start),
-            end: byte_to_char_offset(text, s.end),
+            start: start_char,
+            end: end_char,
             confidence: ((s.confidence as f64) * 10000.0).round() / 10000.0,
             source: "onnx_crf".to_string(),
             encoding: "raw".to_string(),
             secret_sha256_prefix: sha256_prefix16(&s.text),
-        })
-        .collect()
+        });
+    }
+    findings
 }
 
 fn collect_inputs(cli: &Cli) -> Result<Vec<(String, String)>, i32> {
@@ -1080,13 +1227,12 @@ fn main() {
             process::exit(1);
         }
 
-        let (action, sanitized) = if !has_secret {
-            ("allow".to_string(), content.clone())
-        } else {
-            ("redact".to_string(), apply_redaction(&content, &spans))
-        };
-
         if cli.as_json {
+            let (action, sanitized) = if !has_secret {
+                ("allow".to_string(), content)
+            } else {
+                ("redact".to_string(), apply_redaction(&content, &spans))
+            };
             json_results.push(ResultJson {
                 source: source_name,
                 action,
@@ -1096,10 +1242,14 @@ fn main() {
                 findings,
             });
         } else if !cli.quiet {
-            let out_text = if cli.redact { &sanitized } else { &content };
-            let _ = stdout.write_all(out_text.as_bytes());
-            if content.ends_with('\n') && !out_text.ends_with('\n') {
-                let _ = stdout.write_all(b"\n");
+            if cli.redact && has_secret {
+                let sanitized = apply_redaction(&content, &spans);
+                let _ = stdout.write_all(sanitized.as_bytes());
+                if content.ends_with('\n') && !sanitized.ends_with('\n') {
+                    let _ = stdout.write_all(b"\n");
+                }
+            } else {
+                let _ = stdout.write_all(content.as_bytes());
             }
         }
     }
@@ -1117,4 +1267,7 @@ fn main() {
             );
         }
     }
+    let _ = stdout.flush();
+    // Skip tearing down the 140 MB ORT session & arena right before OS process exit (~30-75 ms saved).
+    std::mem::forget(engine);
 }

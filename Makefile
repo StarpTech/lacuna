@@ -47,13 +47,13 @@ benchmark-x9:
 benchmark:
 	$(LACUNA) benchmark --suites all --compare betterleaks,gitleaks --json-out eval/latest_benchmark.json
 
-# Compare eval/latest_benchmark.json against promoted baseline (eval/v3_baseline_audit.json)
+# Compare eval/latest_benchmark.json against promoted baseline (eval/v4_baseline_audit.json)
 gate:
-	PYTHONPATH=src:. $(PYTHON) -m eval.regression_gate --baseline eval/v3_baseline_audit.json --candidate eval/latest_benchmark.json
+	PYTHONPATH=src:. $(PYTHON) -m eval.regression_gate --baseline eval/v4_baseline_audit.json --candidate eval/latest_benchmark.json
 
 # Run full 17-suite benchmark on the active checkpoint and gate it against promoted baseline
 gate-run:
-	PYTHONPATH=src:. $(PYTHON) -m eval.regression_gate --baseline eval/v3_baseline_audit.json --run
+	PYTHONPATH=src:. $(PYTHON) -m eval.regression_gate --baseline eval/v4_baseline_audit.json --run
 
 check-leakage:
 	$(LACUNA) benchmark --check-leakage

@@ -299,27 +299,29 @@ tags:
 base_model: jhu-clsp/mmBERT-small
 ---
 
-# Lacuna v1.0.2 (ONNX + Char-CNN + Learned Linear-Chain CRF + Byte-Boundary Head)
+# Lacuna v1.0.3 (Model v4 / Gen 15 — ONNX + Char-CNN + Learned Linear-Chain CRF + Byte-Boundary Head)
 
-100% pure-neural multilingual secret detection & surgical redaction model trained across 14 rounds of iterative adversarial training, hard-example mining, multi-teacher knowledge distillation, and 4-way LwF-QAT.
+100% pure-neural multilingual secret detection & surgical redaction model trained across 15 rounds of iterative adversarial training, hard-example mining, multi-teacher knowledge distillation, 4-way LwF-QAT, and same-basin sibling model souping.
 
 - **Architecture:** `jhu-clsp/mmBERT-small` (42.2M active non-embedding params) + UTF-8 byte `Char-CNN` + Learned 21-state Linear-Chain CRF + Contextual Sub-Token UTF-8 Byte-Boundary Head + multi-label sequence rubric head.
 - **Zero Regex / Zero Heuristics:** All detection, decoy rejection, and exact byte-level span boundaries are learned end-to-end.
-- **Runtime:** Runs via `onnxruntime` + `tokenizers` + `numpy` (zero PyTorch required at runtime) or the standalone 21 MB Rust CLI.
+- **Runtime:** Runs via `onnxruntime` + `tokenizers` + `numpy` (zero PyTorch required at runtime) or the standalone native Rust CLI.
 
-## Headline Zero-Leakage Benchmarks
+## Headline Zero-Leakage Benchmarks (17 Locked Suites, 0 Training-Eval Overlap)
 
-| Benchmark | Betterleaks v2 (`all`) | Gitleaks `8.30` | TruffleHog `3.100` | **Lacuna v1.0.2** |
+| Benchmark | Betterleaks v2 (`all`) | Gitleaks `8.30` | TruffleHog `3.100` | **Lacuna v1.0.3 (Model v4)** |
 | :--- | :---: | :---: | :---: | :---: |
-| Unseen Real GitHub Code (`CredData`, `n=500`) | 67.9% F1 | 57.9% F1 | 0.0% F1 | **99.2% F1** (0.8% FPR) |
+| Unseen Real GitHub Code (`CredData`, `n=500`) | 67.9% F1 | 57.9% F1 | 0.0% F1 | **99.2% F1** (0.4% FPR) |
 | Betterleaks v2 Adopted Edges (`n=76`) | 88.0% F1 | 23.8% F1 | 26.1% F1 | **100.0% F1** (0.0% FPR) |
 | 8-Language Agentic Prompts (`n=516`) | 58.3% F1 | 50.0% F1 | 32.1% F1 | **100.0% F1** (0.0% FPR) |
-| Blind External: `Arthur-AI` Enterprise Prompts (`n=588`) | 12.6% F1 | 12.1% F1 | 0.0% F1 | **93.0% F1** (96.9% Rec) |
+| Syntax-Preserving Code (`X8`, `n=240`) | — | — | — | **100.0% F1** (100.0% Syntax OK, 0.0% FPR) |
+| Chat / Entity IDs / UUID / SHA / IBAN (`X9`, `n=270`) | — | — | — | **96.4% F1** (100.0% Rec, 6.0% FPR) |
+| Blind External: `Arthur-AI` Enterprise Prompts (`n=588`) | 12.6% F1 | 12.1% F1 | 0.0% F1 | **93.4% F1** (9.5% FPR) |
 
 ## Usage
 
 ```bash
-uv tool install lacuna-scanner
+curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh
 echo 'smtp.login(user, "hunter2") # dev' | lacuna --redact
 ```
 """
@@ -332,7 +334,7 @@ echo 'smtp.login(user, "hunter2") # dev' | lacuna --redact
 if __name__ == "__main__":
     root = Path(__file__).resolve().parents[2]
     export_gen9_onnx_bundle(
-        ckpt_dir=root / "checkpoints" / "gen_14_single_tier_crf",
-        out_dir=root / "checkpoints" / "v3_onnx",
-        generation=14,
+        ckpt_dir=root / "checkpoints" / "gen_15_single_tier_crf",
+        out_dir=root / "checkpoints" / "v4_onnx",
+        generation=15,
     )

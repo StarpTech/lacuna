@@ -332,3 +332,70 @@ def test_regression_gate_passes_clean_and_blocks_regressions(tmp_path: Path):
     assert "Core-4" in joined
     assert "X8 Syntax OK" in joined
     assert "X9 single-span splits" in joined
+
+
+def test_file_fingerprint16_detects_middle_byte_changes(tmp_path: Path):
+    """Cached .ort / .fbpe file fingerprints must detect interior weight diffs even when size/head/tail match."""
+    from lacuna.fast_bpe import file_fingerprint16
+
+    head = b"\x01" * (64 * 1024)
+    tail = b"\x02" * (64 * 1024)
+    mid_a = b"\x00" * (384 * 1024)
+    mid_b = b"\xff" * (384 * 1024)
+
+    f1 = tmp_path / "model_a.onnx"
+    f2 = tmp_path / "model_b.onnx"
+    f1.write_bytes(head + mid_a + tail)
+    f2.write_bytes(head + mid_b + tail)
+
+    assert f1.stat().st_size == f2.stat().st_size
+    assert file_fingerprint16(f1) != file_fingerprint16(f2)
+
+
+def test_general_id_uuid_sha_short_kv_and_multilingual_prose_zero_fp(shield: Lacuna):
+    """Gen 15 / v4 must stay zero-FP on general entity IDs/UUIDs/SHAs/short-KV/prose while catching adjacent secrets."""
+    benign_cases = [
+        '{"id": "Qx7mP2kR9nL4vW8cT1jH6yB3fD5zE0uA", "kind": "workspace"}',
+        '{"id": "4f8a9c12-3b7e-4d21-9a5f-8c1e6b4d2a09"}',
+        '{"id": "a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f70"}',
+        "Benutzer R9pL2mK7xQ4vW8nC1jT6hB3yF5dZ0uAe hat das Ticket geschlossen",
+        "cus: N8qP3mR7xL2vW9cK4jT1hB6yF5dZ0uAe plan: enterprise",
+        "org: 4f8a9c12-3b7e-4d21-9a5f-8c1e6b4d2a09 tier: pro",
+        "GET /v1/records/org_dPKba8xl7S7YUEIfhdAjdU6K -> 200 OK (8ms)",
+        "L'utilisateur K7mP2xR9nL4vW8cT1jH6yB3fD5zE0uAq a partagé le document",
+        "El usuario Q9xL4vW8cT1jH6yB3fD5zE0uAqK7mP2nR compartió el proyecto",
+        "ユーザー P2kR9nL4vW8cT1jH6yB3fD5zE0uAqM7xL がタスクを完了しました",
+    ]
+    for txt in benign_cases:
+        dec = shield.scan(txt)
+        assert dec.action == "allow", f"False positive on benign ID case {txt!r}: {[(s.label, s.text) for s in dec.spans]}"
+
+    # Surgical mixed cases: benign ID must stay intact while adjacent real secret of the exact same shape is scrubbed!
+    mixed_cases = [
+        (
+            '{"id": "4f8a9c12-3b7e-4d21-9a5f-8c1e6b4d2a09", "api_key": "9e1d2c3b-4a5f-4e6d-8c7b-9a0f1e2d3c4b"}',
+            "9e1d2c3b-4a5f-4e6d-8c7b-9a0f1e2d3c4b",
+            "4f8a9c12-3b7e-4d21-9a5f-8c1e6b4d2a09",
+        ),
+        (
+            '{"id": "a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f70", "webhook_secret": "1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c"}',
+            "1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c",
+            "a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f70",
+        ),
+        (
+            "cus: N8qP3mR7xL2vW9cK4jT1hB6yF5dZ0uAe api_key: Z9xL4vW8cT1jH6yB3fD5zE0uAqK7mP2nR",
+            "Z9xL4vW8cT1jH6yB3fD5zE0uAqK7mP2nR",
+            "N8qP3mR7xL2vW9cK4jT1hB6yF5dZ0uAe",
+        ),
+        (
+            "Benutzer R9pL2mK7xQ4vW8nC1jT6hB3yF5dZ0uAe hat das Passwort amber-Beacon-741! geteilt",
+            "amber-Beacon-741!",
+            "R9pL2mK7xQ4vW8nC1jT6hB3yF5dZ0uAe",
+        ),
+    ]
+    for txt, secret, keep_id in mixed_cases:
+        dec = shield.redact(txt)
+        assert dec.action == "redact", f"Missed real secret in mixed case: {txt!r}"
+        assert secret not in dec.sanitized_text, f"Secret leaked in: {dec.sanitized_text!r}"
+        assert keep_id in dec.sanitized_text, f"Benign ID over-redacted in: {dec.sanitized_text!r}"
+        assert dec.vault.restore(dec.sanitized_text) == txt

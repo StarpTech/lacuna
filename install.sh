@@ -11,9 +11,9 @@
 #   --repo <owner/repo>       GitHub repo hosting releases      (env: LACUNA_REPO)
 #   --version <vX.Y.Z|latest> Release tag to install            (env: LACUNA_VERSION, default: latest)
 #   --install-dir <dir>       Binary install directory          (env: LACUNA_INSTALL_DIR, default: ~/.local/bin)
-#   --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v3_onnx)
+#   --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v4_onnx)
 #   --hf-repo <org/repo>      Hugging Face model repo           (env: LACUNA_HF_REPO, default: leverage-computer/lacuna)
-#   --hf-rev <rev>            Pinned Hugging Face revision/tag  (env: LACUNA_HF_REVISION, default: v3 pinned SHA)
+#   --hf-rev <rev>            Pinned Hugging Face revision/tag  (env: LACUNA_HF_REVISION, default: v4 pinned SHA)
 #   --no-model                Install binary only (skip ~150 MB model download)
 #   --force-model             Re-download model weights even if already cached
 #   --uninstall               Remove installed binary and cached model bundle
@@ -25,13 +25,13 @@ set -eu
 
 REPO="${LACUNA_REPO:-leverage-computer/lacuna}"
 VERSION="${LACUNA_VERSION:-latest}"
-MODEL_TAG="${LACUNA_MODEL_TAG:-model-v3}"
+MODEL_TAG="${LACUNA_MODEL_TAG:-model-v4}"
 INSTALL_DIR="${LACUNA_INSTALL_DIR:-${HOME}/.local/bin}"
 XDG_CACHE_BASE="${XDG_CACHE_HOME:-${HOME}/.cache}"
-MODEL_DIR="${LACUNA_MODEL_DIR:-${XDG_CACHE_BASE}/lacuna/v3_onnx}"
+MODEL_DIR="${LACUNA_MODEL_DIR:-${XDG_CACHE_BASE}/lacuna/v4_onnx}"
 DEFAULT_HF_REPO="leverage-computer/lacuna"
-DEFAULT_HF_REV="def5d36229622b3fc6cae03fca6028c11c4251c7"
-DEFAULT_MODEL_INT8_SHA256="45a75312b5a3319fec58570c7dd43613dad5ab57502d7591d82edac36c297443"
+DEFAULT_HF_REV="5f1ef88297790116b165258fb5e23f2dfa970a2b"
+DEFAULT_MODEL_INT8_SHA256="af30c0a259d4118d9642d82297426a724d47d979295b208d7fac2c333dd8d983"
 HF_REPO="${LACUNA_HF_REPO:-${DEFAULT_HF_REPO}}"
 HF_REV="${LACUNA_HF_REVISION:-${DEFAULT_HF_REV}}"
 INSTALL_MODEL="1"
@@ -39,7 +39,7 @@ FORCE_MODEL="0"
 UNINSTALL="0"
 KEEP_MODEL="0"
 LOCAL_DIST=""
-MODEL_ARCHIVE="lacuna-model-v3.tar.gz"
+MODEL_ARCHIVE="lacuna-model-v4.tar.gz"
 
 usage() {
     cat <<'EOF'
@@ -55,9 +55,9 @@ Options (CLI flags or environment variables):
   --repo <owner/repo>       GitHub repo hosting releases      (env: LACUNA_REPO)
   --version <vX.Y.Z|latest> Release tag to install            (env: LACUNA_VERSION, default: latest)
   --install-dir <dir>       Binary install directory          (env: LACUNA_INSTALL_DIR, default: ~/.local/bin)
-  --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v3_onnx)
+  --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v4_onnx)
   --hf-repo <org/repo>      Hugging Face model repo           (env: LACUNA_HF_REPO, default: leverage-computer/lacuna)
-  --hf-rev <rev>            Pinned Hugging Face revision/tag  (env: LACUNA_HF_REVISION, default: v3 pinned SHA)
+  --hf-rev <rev>            Pinned Hugging Face revision/tag  (env: LACUNA_HF_REVISION, default: v4 pinned SHA)
   --no-model                Install binary only (skip ~150 MB model download)
   --force-model             Re-download model weights even if already cached
   --uninstall               Remove installed binary and cached model bundle

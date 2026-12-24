@@ -157,11 +157,16 @@ def apply_policy(
         )
 
     # Register placeholders left-to-right so numbering matches reading order (<REDACTED_LABEL_1>, _2, ...),
-    # then apply surgical reversible redaction right-to-left so character offsets stay exact.
-    placeholders = [vault.register(sp.label, original_text[sp.start:sp.end]) for sp in merged]
-    redacted = original_text
-    for sp, placeholder in zip(reversed(merged), reversed(placeholders)):
-        redacted = redacted[: sp.start] + placeholder + redacted[sp.end :]
+    # then assemble redacted string in a single O(N) pass.
+    pieces: list[str] = []
+    cursor = 0
+    for sp in merged:
+        placeholder = vault.register(sp.label, original_text[sp.start:sp.end])
+        pieces.append(original_text[cursor : sp.start])
+        pieces.append(placeholder)
+        cursor = sp.end
+    pieces.append(original_text[cursor:])
+    redacted = "".join(pieces)
 
     return LacunaDecision(
         action="redact",

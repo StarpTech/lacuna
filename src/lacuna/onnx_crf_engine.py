@@ -9,46 +9,69 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
-import tarfile
-import tempfile
+import platform
+import sys
+import threading
 import time
-import urllib.request
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import onnxruntime as ort
-from tokenizers import Tokenizer
 
+from lacuna.fast_bpe import file_fingerprint16, load_fast_tokenizer, runtime_cache_dir
 from lacuna.redactor import LacunaDecision, apply_policy, merge_overlapping_spans
 from lacuna.taxonomy import BIO_LABELS, DetectedSpan, PolicyConfig, RUBRIC_FLAGS
 
-# Default Hugging Face Hub repository & pinned v3 revision for zero-config auto-download.
+
+def _default_intra_threads() -> int:
+    """Select optimal CPU intra-op thread count (P-cores only on Apple Silicon, capped at 6)."""
+    if sys.platform == "darwin":
+        try:
+            import ctypes
+
+            libc = ctypes.CDLL(None)
+            val = ctypes.c_int(0)
+            size = ctypes.c_size_t(ctypes.sizeof(val))
+            if libc.sysctlbyname(b"hw.perflevel0.physicalcpu", ctypes.byref(val), ctypes.byref(size), None, 0) == 0:
+                if val.value > 0:
+                    return min(6, int(val.value))
+        except Exception:
+            pass
+    return min(6, os.cpu_count() or 4)
+
+# Default Hugging Face Hub repository & pinned v4 revision for zero-config auto-download.
 # Overridable via LACUNA_HF_REPO / LACUNA_HF_REVISION env vars.
 DEFAULT_HF_REPO = os.environ.get("LACUNA_HF_REPO", "leverage-computer/lacuna")
-DEFAULT_HF_REVISION = os.environ.get("LACUNA_HF_REVISION", "def5d36229622b3fc6cae03fca6028c11c4251c7")
+DEFAULT_HF_REVISION = os.environ.get("LACUNA_HF_REVISION", "5f1ef88297790116b165258fb5e23f2dfa970a2b")
 DEFAULT_GITHUB_REPO = os.environ.get("LACUNA_REPO", "leverage-computer/lacuna")
-DEFAULT_MODEL_RELEASE_TAG = os.environ.get("LACUNA_MODEL_TAG", "model-v3")
-DEFAULT_MODEL_ARCHIVE = "lacuna-model-v3.tar.gz"
+DEFAULT_MODEL_RELEASE_TAG = os.environ.get("LACUNA_MODEL_TAG", "model-v4")
+DEFAULT_MODEL_ARCHIVE = "lacuna-model-v4.tar.gz"
 
 
 def default_cache_dir() -> Path:
     base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    return base / "lacuna" / "v3_onnx"
+    return base / "lacuna" / "v4_onnx"
 
 
 def default_onnx_bundle_dir() -> Path:
     root_ckpts = Path(__file__).resolve().parents[2] / "checkpoints"
-    for name in ("v3_onnx", "v2_onnx", "v1_onnx", "gen_13_onnx"):
+    for name in ("v4_onnx", "v3_onnx", "v2_onnx", "v1_onnx", "gen_13_onnx"):
         cand = root_ckpts / name
         if cand.exists():
             return cand
-    return root_ckpts / "v3_onnx"
+    return root_ckpts / "v4_onnx"
 
 
 def _download_model_from_github_release(dest: Path) -> Path:
     """Download and SHA-256-verify the v1 QAT INT8 ONNX model bundle from GitHub Releases."""
+    import tarfile
+    import tempfile
+    import urllib.error
+    import urllib.request
+
     base_url = f"https://github.com/{DEFAULT_GITHUB_REPO}/releases/download/{DEFAULT_MODEL_RELEASE_TAG}"
     archive_url = f"{base_url}/{DEFAULT_MODEL_ARCHIVE}"
     checksums_url = f"{base_url}/checksums.txt"
@@ -195,22 +218,25 @@ def viterbi_decode_np(
     """Exact 21-state Linear-Chain CRF Viterbi decoding in pure NumPy (<0.2 ms)."""
     seq_len, num_tags = emissions.shape
     score = start_transitions + emissions[0]  # [C]
-    backpointers = np.empty((max(0, seq_len - 1), num_tags), dtype=np.int32)
+    if seq_len <= 1:
+        return [int(np.argmax(score + end_transitions))]
+    backpointers = np.empty((seq_len - 1, num_tags), dtype=np.int32)
+    cols = np.arange(num_tags)
+    argmax = np.argmax
 
     for t in range(1, seq_len):
         # score[:, None] + transitions -> [from_C, to_C]
         next_scores = score[:, None] + transitions
-        best_prev = np.argmax(next_scores, axis=0)
+        best_prev = argmax(next_scores, axis=0)
         backpointers[t - 1] = best_prev
-        score = next_scores[best_prev, np.arange(num_tags)] + emissions[t]
+        score = next_scores[best_prev, cols] + emissions[t]
 
-    score = score + end_transitions
-    last_tag = int(np.argmax(score))
-    path = [last_tag]
+    last_tag = int(argmax(score + end_transitions))
+    path = [0] * seq_len
+    path[seq_len - 1] = last_tag
     for t in range(seq_len - 2, -1, -1):
         last_tag = int(backpointers[t, last_tag])
-        path.append(last_tag)
-    path.reverse()
+        path[t] = last_tag
     return path
 
 
@@ -244,7 +270,6 @@ def viterbi_tags_to_spans_np(
     char_logits: np.ndarray | None = None,
 ) -> list[DetectedSpan]:
     """Convert exact CRF Viterbi BIO tags (+ optional pure-neural sub-token byte logits) into DetectedSpans."""
-    probs = _softmax_1d(emissions.astype(np.float32))
     spans: list[DetectedSpan] = []
     cur_label: str | None = None
     cur_start = -1
@@ -405,7 +430,10 @@ def viterbi_tags_to_spans_np(
             flush()
             continue
         prefix, lbl = tag.split("-", 1)
-        p_secret = float(1.0 - probs[idx, 0])
+        row = emissions[idx]
+        max_v = float(np.max(row))
+        sum_e = float(np.sum(np.exp(row - max_v)))
+        p_secret = 1.0 - math.exp(float(row[0]) - max_v) / sum_e
         if prefix == "I" and cur_label == lbl:
             cur_end = e
             cur_confs.append(p_secret)
@@ -429,16 +457,22 @@ def _build_token_char_ids_np(
     """Zero-torch UTF-8 byte ID matrix (1, L, max_chars) for optional Char-CNN ONNX models."""
     pad_id = 256
     half = max_chars // 2
+    tail = max_chars - half
     out = np.full((1, len(offsets), max_chars), pad_id, dtype=np.int64)
+    out0 = out[0]
     n = len(text)
+    frombuffer = np.frombuffer
+    u8 = np.uint8
     for i, (s, e) in enumerate(offsets):
         if e <= s or s < 0 or s >= n:
             continue
-        raw = text[s : min(e, n)].encode("utf-8", errors="replace")
-        if len(raw) > max_chars:
-            raw = raw[:half] + raw[-(max_chars - half) :]
-        for j, b in enumerate(raw):
-            out[0, i, j] = b
+        raw = text[s : e if e <= n else n].encode("utf-8", errors="replace")
+        rlen = len(raw)
+        if rlen > max_chars:
+            out0[i, :half] = frombuffer(raw, dtype=u8, count=half)
+            out0[i, half:] = frombuffer(raw, dtype=u8, count=tail, offset=rlen - tail)
+        else:
+            out0[i, :rlen] = frombuffer(raw, dtype=u8, count=rlen)
     return out
 
 
@@ -467,40 +501,106 @@ class OnnxCRFEngine:
         self.onnx_path = onnx_path
         self.device = "onnx-cpu"
 
-        # Standalone Rust fast tokenizer + ONNX Runtime session loaded in parallel to minimize cold start!
+        # Standalone fast tokenizer + ONNX Runtime session loaded in parallel to minimize cold start!
         tok_path = self.model_dir / "tokenizer.json"
         if not tok_path.exists():
             raise FileNotFoundError(f"Missing standalone tokenizer.json in {self.model_dir}")
 
-        sess_opts = ort.SessionOptions()
-        sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        sess_opts.log_severity_level = 3
-        if intra_op_num_threads is not None:
-            sess_opts.intra_op_num_threads = intra_op_num_threads
-        else:
-            sess_opts.intra_op_num_threads = min(8, os.cpu_count() or 4)
+        self._intra_threads = intra_op_num_threads if intra_op_num_threads is not None else _default_intra_threads()
 
-        def _load_tok() -> Tokenizer:
-            t = Tokenizer.from_file(str(tok_path))
-            t.no_truncation()
-            return t
+        def _make_sess_opts() -> ort.SessionOptions:
+            opts = ort.SessionOptions()
+            opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+            opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+            opts.inter_op_num_threads = 1
+            opts.intra_op_num_threads = self._intra_threads
+            opts.log_severity_level = 3
+            return opts
 
-        def _load_sess() -> ort.InferenceSession:
-            return ort.InferenceSession(
-                str(self.onnx_path),
-                sess_options=sess_opts,
-                providers=["CPUExecutionProvider"],
-            )
+        tok_box: list[Any] = [None, None]
+        sess_box: list[Any] = [None, None]
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            f_tok = pool.submit(_load_tok)
-            f_sess = pool.submit(_load_sess)
-            self.tokenizer = f_tok.result()
-            self.session = f_sess.result()
+        def _load_tok() -> None:
+            try:
+                fast = load_fast_tokenizer(tok_path)
+                if fast is not None:
+                    tok_box[0] = fast
+                    return
+                from tokenizers import Tokenizer
+
+                t = Tokenizer.from_file(str(tok_path))
+                t.no_truncation()
+                tok_box[0] = t
+            except Exception as exc:
+                tok_box[1] = exc
+
+        def _load_sess() -> None:
+            try:
+                cache_dir = runtime_cache_dir()
+                if cache_dir is not None and self.onnx_path.suffix == ".onnx":
+                    fp = file_fingerprint16(self.onnx_path)
+                    arch = platform.machine().lower() or "cpu"
+                    ort_ver = getattr(ort, "__version__", "unknown").replace("/", "_")
+                    ort_cache = cache_dir / f"model_{fp}_{arch}_ort{ort_ver}.ort"
+                    if ort_cache.exists() and ort_cache.stat().st_size > 0:
+                        try:
+                            opts = _make_sess_opts()
+                            opts.add_session_config_entry("session.load_model_format", "ORT")
+                            sess_box[0] = ort.InferenceSession(
+                                str(ort_cache),
+                                sess_options=opts,
+                                providers=["CPUExecutionProvider"],
+                            )
+                            return
+                        except Exception:
+                            try:
+                                ort_cache.unlink(missing_ok=True)
+                            except OSError:
+                                pass
+                    # First-time load: optimize once and atomically save FlatBuffers `.ort` cache
+                    tmp_ort = cache_dir / f"{ort_cache.name}.tmp.{os.getpid()}"
+                    opts = _make_sess_opts()
+                    opts.optimized_model_filepath = str(tmp_ort)
+                    opts.add_session_config_entry("session.save_model_format", "ORT")
+                    sess = ort.InferenceSession(
+                        str(self.onnx_path),
+                        sess_options=opts,
+                        providers=["CPUExecutionProvider"],
+                    )
+                    if tmp_ort.exists() and tmp_ort.stat().st_size > 0:
+                        try:
+                            os.replace(tmp_ort, ort_cache)
+                        except OSError:
+                            try:
+                                tmp_ort.unlink(missing_ok=True)
+                            except OSError:
+                                pass
+                    sess_box[0] = sess
+                    return
+
+                sess_box[0] = ort.InferenceSession(
+                    str(self.onnx_path),
+                    sess_options=_make_sess_opts(),
+                    providers=["CPUExecutionProvider"],
+                )
+            except Exception as exc:
+                sess_box[1] = exc
+
+        t_tok = threading.Thread(target=_load_tok)
+        t_tok.start()
+        _load_sess()
+        t_tok.join()
+        if tok_box[1] is not None:
+            raise tok_box[1]
+        if sess_box[1] is not None:
+            raise sess_box[1]
+        self.tokenizer = tok_box[0]
+        self.session = sess_box[0]
 
         self.chunk_trigger_tokens = min(self.max_length, 512)
         self.chunk_chars = 650
         self.chunk_overlap_chars = 150
+        self._max_vocab_token_chars = int(getattr(self.tokenizer, "max_token_chars", 0))
 
         # Learned Linear-Chain CRF matrices (~2 KB)
         crf_npz = np.load(self.model_dir / "crf_params.npz")
@@ -523,7 +623,8 @@ class OnnxCRFEngine:
             enc = self.tokenizer.encode(text)
         ids = enc.ids[: self.max_length]
         mask = enc.attention_mask[: self.max_length]
-        offsets = [(int(s), int(e)) for s, e in enc.offsets[: self.max_length]]
+        raw_offsets = enc.offsets[: self.max_length]
+        offsets = raw_offsets if isinstance(raw_offsets, list) else list(raw_offsets)
 
         ort_inputs: dict[str, np.ndarray] = {
             "input_ids": np.asarray([ids], dtype=np.int64),
@@ -533,9 +634,15 @@ class OnnxCRFEngine:
             ort_inputs["char_ids"] = _build_token_char_ids_np(text, offsets, max_chars=self.max_token_chars)
 
         ort_outs = self.session.run(None, ort_inputs)
-        emissions = ort_outs[0][0].astype(np.float32)
-        rubric_logits = ort_outs[1][0].astype(np.float32)
-        char_logits = ort_outs[2][0].astype(np.float32) if (self.use_char_boundary and len(ort_outs) >= 3) else None
+        em0 = ort_outs[0][0]
+        emissions = em0 if em0.dtype == np.float32 else em0.astype(np.float32)
+        rl0 = ort_outs[1][0]
+        rubric_logits = rl0 if rl0.dtype == np.float32 else rl0.astype(np.float32)
+        if self.use_char_boundary and len(ort_outs) >= 3:
+            cl0 = ort_outs[2][0]
+            char_logits = cl0 if cl0.dtype == np.float32 else cl0.astype(np.float32)
+        else:
+            char_logits = None
         rubric_probs_arr = 1.0 / (1.0 + np.exp(-np.clip(rubric_logits, -30.0, 30.0)))
         rubric = {flag: float(rubric_probs_arr[i]) for i, flag in enumerate(RUBRIC_FLAGS)}
 
@@ -582,15 +689,42 @@ class OnnxCRFEngine:
         cfg = policy or PolicyConfig()
         t0 = time.perf_counter()
 
-        enc = self.tokenizer.encode(text)
-        if len(enc.ids) <= self.chunk_trigger_tokens:
+        # Pigeonhole shortcut: if len(text) > trigger_tokens * max_vocab_token_chars,
+        # it is mathematically impossible for the full text to fit in a single window.
+        max_single_chars = self._max_vocab_token_chars * self.chunk_trigger_tokens
+        if max_single_chars > 0 and len(text) > max_single_chars:
+            enc = None
+            is_single = False
+        else:
+            enc = self.tokenizer.encode(text)
+            is_single = len(enc.ids) <= self.chunk_trigger_tokens
+
+        if is_single:
             spans, rubric = self._scan_single_window(text, cfg, enc=enc)
         else:
+            windows = self._iter_sliding_windows(text)
+            chunk_encs = [self.tokenizer.encode(chunk) for _, chunk in windows]
+            if len(windows) > 1 and self._intra_threads >= 2:
+                from concurrent.futures import ThreadPoolExecutor
+
+                workers = min(len(windows), max(2, (self._intra_threads + 1) // 2))
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    chunk_results = list(
+                        pool.map(
+                            lambda item: self._scan_single_window(item[0][1], cfg, enc=item[1]),
+                            zip(windows, chunk_encs),
+                        )
+                    )
+            else:
+                chunk_results = [
+                    self._scan_single_window(chunk, cfg, enc=c_enc)
+                    for (_, chunk), c_enc in zip(windows, chunk_encs)
+                ]
+
             all_spans: list[DetectedSpan] = []
             agg_rubric = {flag: 0.0 for flag in RUBRIC_FLAGS}
             agg_rubric["PLACEHOLDER_OR_BENIGN_DECOY"] = 1.0
-            for offset, chunk in self._iter_sliding_windows(text):
-                c_spans, c_rubric = self._scan_single_window(chunk, cfg)
+            for (offset, _chunk), (c_spans, c_rubric) in zip(windows, chunk_results):
                 for sp in c_spans:
                     all_spans.append(
                         DetectedSpan(

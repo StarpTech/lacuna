@@ -31,7 +31,7 @@ make test
    ```
    confirming **0 exact SHA-256 overlaps** across all locked evaluation suites.
 3. **Keep the Runtime Minimal & CLI-First:**
-   The live runtime serves a **single `136.5 MB` QAT INT8 ONNX model** (`checkpoints/v3_onnx`, including the `Char-CNN`, Learned CRF, and Sub-Token UTF-8 Byte-Boundary Head, quantized with `reduce_range=True` for cross-CPU x86_64 AVX2/VNNI & ARM64 parity) with 4 core Python packages (zero PyTorch) plus a standalone `21 MB` native Rust binary (`rust-cli/`), exposing a Unix-pipeable CLI (fail-fast exit `1` by default; `--redact` for sanitized `stdout`). Do not introduce HTTP servers or heavy runtime frameworks into core dependencies—keep training-only tools under `[project.optional-dependencies].train`.
+   The live runtime serves a **single `136.5 MB` QAT INT8 ONNX model** (`checkpoints/v4_onnx`, including the `Char-CNN`, Learned CRF, and Sub-Token UTF-8 Byte-Boundary Head, quantized with `reduce_range=True` for cross-CPU x86_64 AVX2/VNNI & ARM64 parity) with 4 core Python packages (zero PyTorch) plus a standalone `21 MB` native Rust binary (`rust-cli/`), exposing a Unix-pipeable CLI (fail-fast exit `1` by default; `--redact` for sanitized `stdout`). Do not introduce HTTP servers or heavy runtime frameworks into core dependencies—keep training-only tools under `[project.optional-dependencies].train`.
 
 ---
 
@@ -47,15 +47,15 @@ Found a false positive (benign snippet mistakenly blocked/redacted) or a false n
 On an Apple Silicon Mac (32 GB+ recommended; 64 GB runs a full cycle in ~20 min):
 ```bash
 # 1. Build a strictly eval-disjoint dataset with live failure mining against the previous gen
-PYTHONPATH=src:. .venv/bin/python -u src/training/run_gen14_polish.py --phase data
+PYTHONPATH=src:. .venv/bin/python -u src/training/run_gen15_polish.py --phase data
 
 # 2. Verify SHA-256 suite_manifest.json integrity & 0 eval overlap across all 17 locked suites
-lacuna benchmark --check-leakage --train-file data/gen14_pure_train.jsonl
+lacuna benchmark --check-leakage --train-file data/gen15_pure_train.jsonl
 
 # 3. Train 4-way LwF-anchored QAT + UTF-8 byte-boundary head & export INT8 ONNX
-PYTHONPATH=src:. .venv/bin/python -u src/training/run_gen14_polish.py --phase train
+PYTHONPATH=src:. .venv/bin/python -u src/training/run_gen15_polish.py --phase train
 
-# 4. Run full 17-suite benchmark & automated retain/drop regression gate (vs eval/v3_baseline_audit.json)
+# 4. Run full 17-suite benchmark & automated retain/drop regression gate (vs eval/v4_baseline_audit.json)
 make gate-run
 ```
 
@@ -63,7 +63,7 @@ make gate-run
 
 ## Pull Request Checklist
 
-- [ ] `make test` passes (all 67 unit, syntax-preservation, hard-negative, clean-codebase, adversarial, regression-gate, installer & Rust parity tests)
+- [ ] `make test` passes (all 69 unit, syntax-preservation, hard-negative, clean-codebase, adversarial, regression-gate, installer & Rust parity tests)
 - [ ] `make benchmark-fast` and `make benchmark-x9` (or `make gate` for model changes) show no accuracy, syntax, or latency regressions
 - [ ] `make check-leakage` passes (`0 overlaps` + valid `eval/suite_manifest.json`) if any training data or eval suite was modified
 - [ ] No real secrets, credentials, or large checkpoint/dataset blobs are committed (check `git status`)

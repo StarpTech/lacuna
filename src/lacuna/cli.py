@@ -23,7 +23,6 @@ from dataclasses import asdict
 from pathlib import Path
 
 from lacuna import Lacuna, __version__
-from lacuna.onnx_crf_engine import download_model_bundle
 from lacuna.taxonomy import ActionMode, PolicyConfig
 
 
@@ -98,10 +97,12 @@ def _handle_download(argv: list[str]) -> int:
         description="Pre-download SHA-256-verified model weights from Hugging Face Hub (default: leverage-computer/lacuna).",
     )
     p.add_argument("--repo", default=None, help="Hugging Face model repo ID (default: leverage-computer/lacuna; override via LACUNA_HF_REPO).")
-    p.add_argument("--revision", default=None, help="Pinned git commit SHA or tag (default: pinned v3 commit).")
+    p.add_argument("--revision", default=None, help="Pinned git commit SHA or tag (default: pinned v4 commit).")
     p.add_argument("--variant", default="int8", choices=["int8", "fp32"], help="Weight variant to download (default: int8 ~136 MB).")
-    p.add_argument("--dest", type=Path, default=None, help="Destination directory (default: ~/.cache/lacuna/v3_onnx).")
+    p.add_argument("--dest", type=Path, default=None, help="Destination directory (default: ~/.cache/lacuna/v4_onnx).")
     args = p.parse_args(argv)
+    from lacuna.onnx_crf_engine import download_model_bundle
+
     dest = download_model_bundle(repo_id=args.repo, revision=args.revision, target_dir=args.dest, variant=args.variant)
     print(f"[lacuna] Model bundle ready at {dest}")
     return 0

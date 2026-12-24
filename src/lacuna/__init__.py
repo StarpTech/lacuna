@@ -9,17 +9,28 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from lacuna.onnx_crf_engine import (
-    OnnxCRFEngine,
-    default_cache_dir,
-    default_onnx_bundle_dir,
-    download_model_bundle,
-    resolve_onnx_model_dir,
-)
 from lacuna.redactor import AuditFinding, RedactionVault, LacunaDecision
 from lacuna.taxonomy import ActionMode, DetectedSpan, PolicyConfig
 
-__version__ = "1.0.2"
+__version__ = "1.0.3"
+
+_LAZY_ONNX_EXPORTS = {
+    "OnnxCRFEngine",
+    "default_cache_dir",
+    "default_onnx_bundle_dir",
+    "download_model_bundle",
+    "resolve_onnx_model_dir",
+}
+
+
+def __getattr__(name: str) -> Any:
+    if name in _LAZY_ONNX_EXPORTS:
+        from lacuna import onnx_crf_engine
+
+        val = getattr(onnx_crf_engine, name)
+        globals()[name] = val
+        return val
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class Lacuna:
@@ -40,6 +51,8 @@ class Lacuna:
     ) -> None:
         use_torch = backend == "torch" or (device in ("mps", "cuda")) or (tier2_checkpoint_dir is not None)
         if not use_torch:
+            from lacuna.onnx_crf_engine import OnnxCRFEngine
+
             self._engine: Any = OnnxCRFEngine(model_dir=checkpoint_dir, onnx_file=onnx_file)
             self.backend = "onnx"
             self.device = self._engine.device

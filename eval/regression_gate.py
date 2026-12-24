@@ -1,7 +1,7 @@
 """Automated Retain/Drop Regression Gate for Lacuna Model Generations.
 
 Compares a candidate model's JSON benchmark audit against the promoted baseline audit
-(`eval/v3_baseline_audit.json` by default), checking:
+(`eval/v4_baseline_audit.json` by default), checking:
   1. Zero-leakage & `eval/suite_manifest.json` integrity (when `--train-file` is passed or locally present)
   2. Aggregate quality thresholds across Core-4, Blind-7, All-16, X8 Syntax, and X9 Chat/IDs
   3. Per-suite emergency circuit breakers (no suite may drop > 1.5% F1 or spike > 2.5% FPR)
@@ -12,7 +12,7 @@ Compares a candidate model's JSON benchmark audit against the promoted baseline 
 Usage:
   # Compare an existing candidate audit JSON against the promoted baseline:
   PYTHONPATH=src:. .venv/bin/python -m eval.regression_gate \
-    --baseline eval/v3_baseline_audit.json \
+    --baseline eval/v4_baseline_audit.json \
     --candidate eval/latest_benchmark.json
 
   # Run full 17-suite benchmark on a new checkpoint and gate it in one command:
@@ -287,8 +287,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--baseline",
         type=Path,
-        default=root / "eval" / "v3_baseline_audit.json",
-        help="Promoted baseline benchmark JSON (default: eval/v3_baseline_audit.json).",
+        default=root / "eval" / "v4_baseline_audit.json",
+        help="Promoted baseline benchmark JSON (default: eval/v4_baseline_audit.json).",
     )
     parser.add_argument(
         "--candidate",

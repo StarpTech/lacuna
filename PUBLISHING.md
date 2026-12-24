@@ -13,13 +13,13 @@ We keep large model weights out of Git and PyPI. Model weights are hosted on **[
 hf auth login
 
 # 2. Upload the promoted bundle and tag immutably (see AGENTS.md Step 1 for checksums.txt staging)
-hf upload leverage-computer/lacuna checkpoints/v3_onnx .
+hf upload leverage-computer/lacuna checkpoints/v4_onnx .
 ```
 
 After uploading, tag `v<N>` on Hugging Face and pin the exact 40-char commit SHA in [install.sh](install.sh) (`DEFAULT_HF_REV`, `DEFAULT_MODEL_INT8_SHA256`) and [src/lacuna/onnx_crf_engine.py](src/lacuna/onnx_crf_engine.py):
 ```python
 DEFAULT_HF_REPO = os.environ.get("LACUNA_HF_REPO", "leverage-computer/lacuna")
-DEFAULT_HF_REVISION = os.environ.get("LACUNA_HF_REVISION", "def5d36229622b3fc6cae03fca6028c11c4251c7")
+DEFAULT_HF_REVISION = os.environ.get("LACUNA_HF_REVISION", "5f1ef88297790116b165258fb5e23f2dfa970a2b")
 ```
 
 ---
@@ -29,12 +29,12 @@ DEFAULT_HF_REVISION = os.environ.get("LACUNA_HF_REVISION", "def5d36229622b3fc6ca
 1. Update the default `REPO` constant at the top of [install.sh](install.sh) (and `leverage-computer` in [README.md](README.md)) to your real `owner/repo`.
 2. In your GitHub repository **Settings → Secrets and variables → Actions → Variables**, optionally set:
    * `HF_MODEL_REPO` = `leverage-computer/lacuna` (optional; only needed if you also want [.github/workflows/release.yml](.github/workflows/release.yml) to mirror a `.tar.gz` bundle onto GitHub Releases alongside Hugging Face).
-   * `HF_MODEL_REVISION` = `def5d36229622b3fc6cae03fca6028c11c4251c7` (optional pinned revision; defaults to `main`).
+   * `HF_MODEL_REVISION` = `5f1ef88297790116b165258fb5e23f2dfa970a2b` (optional pinned revision; defaults to `main`).
    * `ENABLE_PYPI_PUBLISH` = `true` (optional; enables the PyPI Trusted Publishing job in the same workflow).
 3. Push a version tag to build the Linux binaries (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`) on GitHub Actions, generate `checksums.txt`, and publish the GitHub Release automatically:
 
 ```bash
-git tag v1.0.2 && git push origin v1.0.2
+git tag v1.0.3 && git push origin v1.0.3
 ```
 
 4. Build and attach the macOS Apple Silicon (`aarch64-apple-darwin`) binary locally (macOS builds & tests run locally rather than on GitHub Actions runners):
@@ -44,10 +44,10 @@ make build-rust
 TMP_MAC="$(mktemp -d /tmp/lacuna-mac.XXXXXX)"
 mkdir -p "$TMP_MAC/stage"
 cp rust-cli/target/release/lacuna LICENSE README.md "$TMP_MAC/stage/"
-tar -czf "$TMP_MAC/lacuna-v1.0.2-aarch64-apple-darwin.tar.gz" -C "$TMP_MAC/stage" .
-gh release download v1.0.2 -R leverage-computer/lacuna -p 'checksums.txt' -D "$TMP_MAC"
-(cd "$TMP_MAC" && shasum -a 256 lacuna-v1.0.2-aarch64-apple-darwin.tar.gz >> checksums.txt && sort -k2 -u checksums.txt -o checksums.txt)
-gh release upload v1.0.2 "$TMP_MAC/lacuna-v1.0.2-aarch64-apple-darwin.tar.gz" "$TMP_MAC/checksums.txt" -R leverage-computer/lacuna --clobber
+tar -czf "$TMP_MAC/lacuna-v1.0.3-aarch64-apple-darwin.tar.gz" -C "$TMP_MAC/stage" .
+gh release download v1.0.3 -R leverage-computer/lacuna -p 'checksums.txt' -D "$TMP_MAC"
+(cd "$TMP_MAC" && shasum -a 256 lacuna-v1.0.3-aarch64-apple-darwin.tar.gz >> checksums.txt && sort -k2 -u checksums.txt -o checksums.txt)
+gh release upload v1.0.3 "$TMP_MAC/lacuna-v1.0.3-aarch64-apple-darwin.tar.gz" "$TMP_MAC/checksums.txt" -R leverage-computer/lacuna --clobber
 rm -rf "$TMP_MAC"
 ```
 
@@ -84,7 +84,7 @@ echo 'smtp.login(user, "hunter2") # dev' | lacuna --redact
 
 1. Compute the SHA-256 of the PyPI `.tar.gz` sdist:
    ```bash
-   shasum -a 256 dist/lacuna_scanner-1.0.2.tar.gz
+   shasum -a 256 dist/lacuna_scanner-1.0.3.tar.gz
    ```
 2. Update `url`, `sha256`, and `homepage` in [Formula/lacuna.rb](Formula/lacuna.rb).
 3. Copy `Formula/lacuna.rb` into a `github.com/leverage-computer/homebrew-tap` repo so users can install via:
@@ -97,8 +97,8 @@ echo 'smtp.login(user, "hunter2") # dev' | lacuna --redact
 ## Step 5: Publish Docker Image to GHCR (Optional)
 
 ```bash
-docker build -t ghcr.io/leverage-computer/lacuna:1.0.2 -t ghcr.io/leverage-computer/lacuna:latest .
-docker push ghcr.io/leverage-computer/lacuna:1.0.2
+docker build -t ghcr.io/leverage-computer/lacuna:1.0.3 -t ghcr.io/leverage-computer/lacuna:latest .
+docker push ghcr.io/leverage-computer/lacuna:1.0.3
 docker push ghcr.io/leverage-computer/lacuna:latest
 ```
 
@@ -107,9 +107,9 @@ docker push ghcr.io/leverage-computer/lacuna:latest
 ## Pre-Release Verification Commands (All Local)
 
 ```bash
-make test             # All 67 unit, syntax-preservation, hard-negative, clean-codebase, 20 KB sliding-window, gate, installer & Rust parity tests
+make test             # All 69 unit, syntax-preservation, hard-negative, clean-codebase, 20 KB sliding-window, gate, installer & Rust parity tests
 make check-leakage    # Verify suite_manifest.json integrity & 0 SHA-256 overlap across all 17 locked eval suites
-make gate             # Verify automated retain/drop regression gate passes against eval/v3_baseline_audit.json
+make gate             # Verify automated retain/drop regression gate passes against eval/v4_baseline_audit.json
 make benchmark-fast   # Verify live QAT INT8 ONNX accuracy, 100% syntax validity & ~4-10ms latency vs Betterleaks
 make build-rust       # Verify standalone 21 MB native Rust CLI compiles cleanly
 make build-dist       # Verify wheel + sdist build cleanly into dist/

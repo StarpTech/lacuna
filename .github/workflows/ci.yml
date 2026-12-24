@@ -30,15 +30,15 @@ jobs:
       - name: Log runner CPU model and AVX/VNNI capabilities
         run: lscpu | grep -iE "(Model name|Architecture|Flags)" | head -n 5 || true
 
-      - name: Cache v3 ONNX model weights
+      - name: Cache v4 ONNX model weights
         uses: actions/cache@v4
         with:
-          path: ~/.cache/lacuna/v3_onnx
-          key: lacuna-model-v3
+          path: ~/.cache/lacuna/v4_onnx
+          key: lacuna-model-v4
 
-      - name: Download v3 ONNX model bundle (if not cached)
+      - name: Download v4 ONNX model bundle (if not cached)
         run: |
-          if [ ! -f ~/.cache/lacuna/v3_onnx/model_int8.onnx ]; then
+          if [ ! -f ~/.cache/lacuna/v4_onnx/model_int8.onnx ]; then
             .venv/bin/lacuna download
           fi
 
@@ -60,10 +60,10 @@ jobs:
               f"Exact={data['exact_span_f1']*100:.2f}% "
               f"Splits={splits}"
           )
-          assert data["prompt_recall"] >= 0.98, f"x86_64 X9 recall regressed: {data['prompt_recall']}"
-          assert data["prompt_f1"] >= 0.85, f"x86_64 X9 F1 regressed: {data['prompt_f1']}"
-          assert data["exact_span_f1"] >= 0.78, f"x86_64 X9 Exact Span F1 regressed: {data['exact_span_f1']}"
-          assert splits <= 2, f"x86_64 X9 single-span splits regressed: {splits}"
+          assert data["prompt_recall"] >= 0.99, f"x86_64 X9 recall regressed: {data['prompt_recall']}"
+          assert data["prompt_f1"] >= 0.94, f"x86_64 X9 F1 regressed: {data['prompt_f1']}"
+          assert data["exact_span_f1"] >= 0.93, f"x86_64 X9 Exact Span F1 regressed: {data['exact_span_f1']}"
+          assert splits == 0, f"x86_64 X9 single-span splits regressed: {splits}"
           PY
 
       - name: Build wheel and sdist cleanly
