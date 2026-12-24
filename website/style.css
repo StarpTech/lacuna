@@ -30,6 +30,7 @@ h1 { font-size: clamp(22px, 2.1vw, 34px); font-weight: 700; line-height: 1.25; l
 h1 span { display: block; color: var(--soft); font-weight: 400; }
 .big { font-size: min(6.7vw, 132px); line-height: 1.3; letter-spacing: -.045em; white-space: nowrap; }
 .big > span { display: block; }
+.hero br { display: none; }
 s { display: inline-block; border-radius: .14em; line-height: 1.08; text-decoration: none; background: var(--tint); }
 s b { display: block; margin: -1px; padding: 1px calc(.06em + 1px); background: var(--bg); font-weight: 400; }
 .cut s { box-shadow: 0 0 1.1em #3d56e8b0, 0 0 .25em #6d83ffb0; animation: drift 26s linear infinite; transition: box-shadow 1.6s .5s; }
@@ -37,7 +38,7 @@ s b { display: block; margin: -1px; padding: 1px calc(.06em + 1px); background: 
 @keyframes drift { to { background-position: 360px 360px; } }
 .claim { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 32px; }
 .claim strong { color: var(--ink); font-size: clamp(18px, 1.35vw, 22px); font-weight: 500; letter-spacing: -.01em; }
-.claim b { color: var(--ink); font-weight: 700; }
+.claim b { color: var(--ink); font-weight: 700; white-space: nowrap; }
 /* The languages show themselves: one word, eight times. */
 .facts { color: #7f8499; font-size: 16px; }
 .words { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 22px; margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--line); color: #c3c7d6; font-size: clamp(16px, 1.35vw, 22px); }
@@ -60,7 +61,7 @@ h2 { margin-bottom: clamp(20px, 2vw, 32px); font-size: clamp(34px, 4vw, 64px); l
 .cmd code { flex: 1; padding-block: 14px; font: clamp(14px, calc((90vw - 210px) / 54), 21px)/1.4 var(--mono); white-space: nowrap; overflow-x: auto; scrollbar-width: none; mask: linear-gradient(90deg, #000 calc(100% - 28px), #0000); }
 #copy { flex: none; min-width: 112px; min-height: 52px; padding: 0 22px; border-radius: 10px; background: #3d56e8; color: #fff; font-weight: 500; }
 #copy:hover { background: #5068f2; }
-.pipe { padding: clamp(64px, 7vw, 120px) var(--pad) clamp(72px, 9vw, 150px); }
+.pipe { padding: clamp(64px, 7vw, 120px) var(--pad); }
 .pipe > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px clamp(32px, 6vw, 110px); align-items: end; }
 pre { font: min(clamp(15px, 1.15vw, 18px), calc((100vw - 48px) / 27))/1.75 var(--mono); overflow-x: auto; }
 pre code { font: inherit; }
@@ -71,22 +72,48 @@ mark { padding-block: 2px; border-radius: 3px; background: var(--blue); color: #
 .reply { max-width: 30ch; font-size: clamp(20px, 1.9vw, 30px); line-height: 1.35; letter-spacing: -.02em; }
 .reply span { display: flex; align-items: center; gap: 9px; margin-bottom: 8px; color: var(--soft); font-size: 16px; letter-spacing: 0; }
 
+.plug { padding: 0 var(--pad) clamp(72px, 9vw, 150px); }
+.plug h2 span { color: #7f8499; }
+.plug ul { display: flex; flex-wrap: wrap; gap: 20px clamp(32px, 5vw, 88px); padding: 0; list-style: none; font-size: clamp(20px, 1.9vw, 30px); letter-spacing: -.02em; }
+.plug li { display: flex; align-items: center; gap: 14px; }
+.plug img { object-fit: contain; }
+.mono { filter: invert(1); }
+
 footer { display: flex; flex-wrap: wrap; gap: 4px 28px; padding: 28px var(--pad); border-top: 1px solid var(--line); color: var(--soft); font-size: 16px; }
 footer a { padding-block: 8px; }
 
-@media (max-width: 760px) {
-  body { font-size: 17px; }
-  nav { gap: 20px; }
-  .hero { justify-content: center; gap: 56px; }
-  h1 { font-size: 27px; text-wrap: balance; }
-  .big { font-size: 6.9vw; }
-  .words { justify-content: flex-start; }
-  .score { flex-direction: column; align-items: flex-start; gap: 48px; }
-  .us b { font-size: 56vw; }
-  .them b { font-size: 30vw; }
+@media (max-width: 860px) {
   .pipe > div { grid-template-columns: minmax(0, 1fr); }
-  .cmd { gap: 12px; }
-  #copy { min-width: 88px; padding: 0 16px; }
+}
+/* Phones: the sentence breaks into four lines, so it can be twice as large. */
+@media (max-width: 600px) {
+  body { font-size: 17px; }
+  header { padding-block: 16px; }
+  header img { width: 130px; height: auto; }
+  nav { gap: 22px; }
+  .hero { padding: 96px var(--pad) 28px; gap: 36px; }
+  h1 { font-size: clamp(21px, 6.2vw, 27px); text-wrap: balance; }
+  .big { font-size: 12.6vw; line-height: 1.14; }
+  .hero br { display: inline; }
+  .words { display: grid; grid-template-columns: repeat(4, auto); font-size: min(3.6vw, 17px); gap: 6px 8px; white-space: nowrap; }
+  .claim strong { font-size: min(5.8vw, 24px); line-height: 1.3; }
+  .claim span { font-size: 15px; text-wrap: balance; }
+
+  .proof, .install, .pipe, .plug { padding-top: 64px; }
+  .proof, .plug { padding-bottom: 64px; }
+  .plug { padding-top: 0; }
+  .install p, .src { text-wrap: pretty; }
+  h2 { font-size: 38px; }
+  .score { gap: 20px; }
+  .us b { font-size: 45vw; }
+  .them b { font-size: 19vw; }
+  .score span { max-width: 9.5em; font-size: 16px; }
+  .cmd { gap: 8px; padding: 8px 8px 8px 16px; }
+  #copy { min-width: 84px; padding: 0 16px; }
+  pre { font-size: min(16px, calc((100vw - 48px) / 22.8)); }
+  .plug ul { display: grid; gap: 18px; }
+  footer { gap: 0 24px; }
+  footer a { padding-block: 11px; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
