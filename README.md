@@ -11,7 +11,7 @@ Block or surgically redact secrets in **4-10 ms on Apple Silicon CPU** (**9-13 m
 
 <a href="https://leverage.computer/"><img src="https://leverage.computer/icon.svg" alt="" height="20" align="texttop"></a>&nbsp; Made by the team at **[Leverage](https://leverage.computer/)**, the AI-native operating system for startups
 
-[![Website](https://img.shields.io/badge/website-lacuna--scanner.vercel.app-1a35c8?style=flat-square)](https://lacuna-scanner.vercel.app/)
+[![Website](https://img.shields.io/badge/website-getlacuna.dev-1a35c8?style=flat-square)](https://getlacuna.dev/)
 [![Release](https://img.shields.io/github/v/release/leverage-computer/lacuna?style=flat-square&color=1a35c8)](https://github.com/leverage-computer/lacuna/releases/latest)
 [![Hugging Face](https://img.shields.io/badge/weights-Hugging%20Face-f59e0b?style=flat-square)](https://huggingface.co/leverage-computer/lacuna)
 [![Runtime](https://img.shields.io/badge/model-136%20MB%20ONNX%20%7C%20CPU-16a34a?style=flat-square)](docs/ARCHITECTURE.md)

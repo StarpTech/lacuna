@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://lacuna-scanner.vercel.app/sitemap.xml
+Sitemap: https://getlacuna.dev/sitemap.xml

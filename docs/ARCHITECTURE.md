@@ -71,7 +71,7 @@ Rather than hand-writing regex patches whenever a failure appeared, we ran **15 
 ├── rust-cli/                     # Standalone 21 MB native Rust CLI (`lacuna`, ~220 ms cached cold start & ~66 MB peak RAM on Apple M5 Pro)
 ├── eval/                         # 17 locked zero-leakage eval suites, suite_manifest.json, regression_gate.py & runners
 ├── tests/                        # 70 tests: unit, real-parser syntax preservation, 40+ hard negs, clean-codebase sweep, 20 KB seams, cache pruning, gate, installer & Rust parity
-├── website/                      # Static landing page (https://lacuna-scanner.vercel.app/)
+├── website/                      # Static landing page (https://getlacuna.dev/)
 ├── checkpoints/v4_onnx/          # Exported v4 QAT INT8 ONNX model bundle (136.5 MB, gitignored)
 ├── docs/                         # Detailed usage & architecture guides
 ├── Formula/lacuna.rb             # Homebrew Tap formula template
