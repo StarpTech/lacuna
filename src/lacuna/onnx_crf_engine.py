@@ -42,27 +42,27 @@ def _default_intra_threads() -> int:
             pass
     return min(6, os.cpu_count() or 4)
 
-# Default Hugging Face Hub repository & pinned v4 revision for zero-config auto-download.
+# Default Hugging Face Hub repository & pinned v5 revision for zero-config auto-download.
 # Overridable via LACUNA_HF_REPO / LACUNA_HF_REVISION env vars.
 DEFAULT_HF_REPO = os.environ.get("LACUNA_HF_REPO", "leverage-computer/lacuna")
-DEFAULT_HF_REVISION = os.environ.get("LACUNA_HF_REVISION", "5f1ef88297790116b165258fb5e23f2dfa970a2b")
+DEFAULT_HF_REVISION = os.environ.get("LACUNA_HF_REVISION", "31e2b228fda883bdbeafce4b5ee79cba49daecc6")
 DEFAULT_GITHUB_REPO = os.environ.get("LACUNA_REPO", "leverage-computer/lacuna")
-DEFAULT_MODEL_RELEASE_TAG = os.environ.get("LACUNA_MODEL_TAG", "model-v4")
-DEFAULT_MODEL_ARCHIVE = "lacuna-model-v4.tar.gz"
+DEFAULT_MODEL_RELEASE_TAG = os.environ.get("LACUNA_MODEL_TAG", "model-v5")
+DEFAULT_MODEL_ARCHIVE = "lacuna-model-v5.tar.gz"
 
 
 def default_cache_dir() -> Path:
     base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    return base / "lacuna" / "v4_onnx"
+    return base / "lacuna" / "v5_onnx"
 
 
 def default_onnx_bundle_dir() -> Path:
     root_ckpts = Path(__file__).resolve().parents[2] / "checkpoints"
-    for name in ("v4_onnx", "v3_onnx", "v2_onnx", "v1_onnx", "gen_13_onnx"):
+    for name in ("v5_onnx", "v4_onnx", "v3_onnx", "v2_onnx", "v1_onnx", "gen_13_onnx"):
         cand = root_ckpts / name
         if cand.exists():
             return cand
-    return root_ckpts / "v4_onnx"
+    return root_ckpts / "v5_onnx"
 
 
 def _download_model_from_github_release(dest: Path) -> Path:
@@ -142,7 +142,7 @@ def download_model_bundle(
     target_dir: Path | None = None,
     variant: str = "int8",
 ) -> Path:
-    """Download the v3 ONNX + CRF + Byte-Boundary model bundle (Hugging Face Hub by default, GitHub Releases fallback)."""
+    """Download the v5 ONNX + CRF + Byte-Boundary model bundle (Hugging Face Hub by default, GitHub Releases fallback)."""
     dest = target_dir or default_cache_dir()
     resolved_repo = (repo_id if repo_id is not None else os.environ.get("LACUNA_HF_REPO", DEFAULT_HF_REPO)).strip()
     if not resolved_repo:

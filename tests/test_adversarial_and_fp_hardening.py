@@ -151,6 +151,35 @@ HARD_NEGATIVES: list[tuple[str, str]] = [
         "random_32char_user_profile_url",
         "https://app.example.com/users/W2xYz6Ab0Cd4Ef8Gh1Jk5Mn9Pq3Rs7Tu/profile",
     ),
+    # Gen 16 (v5 / v1.0.4) permanently locked hard negatives (SQL UUID inserts, Markdown checklists, German SHA prose)
+    (
+        "sql_insert_team_uuid_01",
+        "INSERT INTO teams (id) VALUES ('6cd71def-ce40-4273-9982-6e4dc0db7b80');",
+    ),
+    (
+        "sql_insert_team_uuid_02",
+        "INSERT INTO teams (id) VALUES ('6ea98fbf-60a5-4c82-8dd5-d8957540a6b2');",
+    ),
+    (
+        "sql_insert_team_uuid_03",
+        "INSERT INTO teams (id) VALUES ('d9f1b84e-ab1f-4816-96cf-ef382a1597de');",
+    ),
+    (
+        "markdown_checklist_uuid_01",
+        "- [ ] b07bce4d-83c7-4635-8c04-e55d33ed612e needs review",
+    ),
+    (
+        "markdown_checklist_uuid_02",
+        "- [ ] 68d06520-6cb5-4e8c-b840-73551ee0a602 needs review",
+    ),
+    (
+        "markdown_checklist_uuid_03",
+        "- [ ] 6839af93-88c0-4d49-869c-b4591332853b needs review",
+    ),
+    (
+        "german_sha_incident_prose",
+        "Der Fehler kam mit ec620f75bd216e51329dc01c7cfcd2de99bde541 rein",
+    ),
 ]
 
 
@@ -161,6 +190,34 @@ def test_hard_negatives_produce_zero_false_positives(shield: Lacuna, name: str, 
         f"False positive on {name}: p_real={dec.rubric_probs['HAS_REAL_SECRET']:.2f}, "
         f"spans={[(s.label, s.text[:30]) for s in dec.spans]}"
     )
+
+
+@pytest.mark.parametrize(
+    "name,text,secret_uuid",
+    [
+        ("yaml_api_key_uuid_01", 'api_key: "666d1231-11c5-4128-84f9-5b79e4a719d3"', "666d1231-11c5-4128-84f9-5b79e4a719d3"),
+        ("yaml_api_key_uuid_02", 'api_key: "c22e21a4-ef77-4ccf-adda-41e2fd6d5141"', "c22e21a4-ef77-4ccf-adda-41e2fd6d5141"),
+        ("yaml_api_key_uuid_03", 'api_key: "b1575d52-1d21-40ad-b563-e700a0783a1c"', "b1575d52-1d21-40ad-b563-e700a0783a1c"),
+        ("prose_password_uuid_01", "the password is f1ffab29-c84f-403a-a984-f745170b06ff", "f1ffab29-c84f-403a-a984-f745170b06ff"),
+        ("prose_password_uuid_02", "the password is 55fc90b6-cf9e-4296-ad40-9d5f42ea9e84", "55fc90b6-cf9e-4296-ad40-9d5f42ea9e84"),
+        ("prose_password_uuid_03", "the password is 802b67a8-da5c-46e0-8924-ebac854996f6", "802b67a8-da5c-46e0-8924-ebac854996f6"),
+    ],
+    ids=[
+        "yaml_api_key_uuid_01",
+        "yaml_api_key_uuid_02",
+        "yaml_api_key_uuid_03",
+        "prose_password_uuid_01",
+        "prose_password_uuid_02",
+        "prose_password_uuid_03",
+    ],
+)
+def test_gen16_uuid_secrets_redacted_cleanly(shield: Lacuna, name: str, text: str, secret_uuid: str):
+    """Gen 16 (v5 / v1.0.4) permanently locked UUID-formatted API keys and prose passwords."""
+    dec = shield.redact(text)
+    assert dec.action == "redact", f"Missed UUID secret {name}: {text!r}"
+    assert secret_uuid not in dec.sanitized_text, f"UUID secret leaked in {name}: {dec.sanitized_text!r}"
+    assert len(dec.spans) == 1 and dec.spans[0].text == secret_uuid, f"Imprecise UUID span in {name}: {dec.spans}"
+    assert dec.vault.restore(dec.sanitized_text) == text
 
 
 def test_metamorphic_invariance_across_10_code_and_human_formats(shield: Lacuna):

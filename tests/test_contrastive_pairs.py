@@ -8,8 +8,8 @@ Covers every single one of Lacuna's 10 taxonomy classes (`SPAN_LABELS`):
      (allowed / 0% FPR) must succeed together.
   3. Runs a 10-class surgical mixed-context matrix where a real secret and a benign
      lookalike appear in the SAME document (secret scrubbed, benign lookalike preserved).
-  4. Tracks crisp known v4/v1.0.3 contrastive asymmetries uncovered by X10 via strict xfail
-     so future generations get immediate verification when they close each gap.
+  4. Verifies closed v4->v5 contrastive fixes (`curl_x_request_id_vs_bearer`) and tracks
+     remaining known v5/v1.0.4 asymmetries via strict xfail for future generations.
   5. Verifies `evaluate_predictions` pair-accuracy metrics and `regression_gate` X10 gating.
 """
 
@@ -292,13 +292,18 @@ SURGICAL_MIXED_CASES: list[tuple[str, str, str, str]] = [
 ]
 
 
-# Known v4 / v1.0.3 contrastive FP asymmetries exposed by X10 (strict xfail -> auto-alerts when Gen 16 fixes them!)
-KNOWN_V4_ASYMMETRIES: list[tuple[str, str, str]] = [
+# Contrastive FP asymmetries closed by v5 / v1.0.4 (Gen 16) — permanently locked as passing!
+CLOSED_V5_ASYMMETRIES: list[tuple[str, str, str]] = [
     (
         "curl_x_request_id_vs_bearer",
         "curl -H 'Authorization: Bearer Q6mJ2zX38hgSeEkX2ra4aGNKqr4CaJb6c9gjRLUq3tR' https://api.acme.example/v1/profile",
         "curl -H 'X-Request-Id: Q6mJ2zX38hgSeEkX2ra4aGNKqr4CaJb6c9gjRLUq3tR' -H 'X-Trace-Id: 3278a43d6baf6a3836cd44b2e120da7c' https://api.acme.example/v1/profile",
     ),
+]
+
+
+# Remaining known v5 / v1.0.4 contrastive FP asymmetries exposed by X10 (strict xfail -> auto-alerts when Gen 17 fixes them!)
+KNOWN_V5_ASYMMETRIES: list[tuple[str, str, str]] = [
     (
         "k8s_configmap_b64_json_vs_secret",
         "apiVersion: v1\nkind: Secret\nmetadata:\n  name: prod-db\ndata:\n  database_url: "
@@ -411,13 +416,24 @@ def test_surgical_mixed_context_scrubs_secret_and_preserves_benign_twin(
     assert dec.vault.restore(dec.sanitized_text) == text
 
 
-@pytest.mark.xfail(strict=True, reason="Known v4/v1.0.3 contrastive FP asymmetry exposed by X10 — tracked for Gen 16")
 @pytest.mark.parametrize(
     "name,pos_text,neg_text",
-    KNOWN_V4_ASYMMETRIES,
-    ids=[c[0] for c in KNOWN_V4_ASYMMETRIES],
+    CLOSED_V5_ASYMMETRIES,
+    ids=[c[0] for c in CLOSED_V5_ASYMMETRIES],
 )
-def test_known_v4_contrastive_asymmetries_tracked(shield: Lacuna, name: str, pos_text: str, neg_text: str):
+def test_v5_closed_contrastive_asymmetries(shield: Lacuna, name: str, pos_text: str, neg_text: str):
+    assert shield.redact(pos_text).action == "redact", f"[{name}] Positive half regressed"
+    d_neg = shield.redact(neg_text)
+    assert d_neg.action == "allow", f"[{name}] Benign twin regressed to FP: spans={[(s.label, s.text) for s in d_neg.spans]}"
+
+
+@pytest.mark.xfail(strict=True, reason="Known v5/v1.0.4 contrastive FP asymmetry exposed by X10 — tracked for Gen 17")
+@pytest.mark.parametrize(
+    "name,pos_text,neg_text",
+    KNOWN_V5_ASYMMETRIES,
+    ids=[c[0] for c in KNOWN_V5_ASYMMETRIES],
+)
+def test_known_v5_contrastive_asymmetries_tracked(shield: Lacuna, name: str, pos_text: str, neg_text: str):
     assert shield.redact(pos_text).action == "redact", f"[{name}] Positive half regressed"
     d_neg = shield.redact(neg_text)
     assert d_neg.action == "allow", f"[{name}] Benign twin still FP: spans={[(s.label, s.text) for s in d_neg.spans]}"

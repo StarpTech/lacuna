@@ -14,4 +14,5 @@ checkpoints/gen_*/
 checkpoints/v1_onnx/
 checkpoints/v2_onnx/
 checkpoints/v3_onnx/
-checkpoints/v4_onnx/model.onnx
+checkpoints/v4_onnx/
+checkpoints/v5_onnx/model.onnx

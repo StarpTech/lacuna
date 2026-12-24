@@ -34,7 +34,7 @@ Traditional secret scanners rely on hundreds of hand-written regexes and entropy
 Lacuna replaces every regex and allowlist with a single **136 MB neural model** (`42M` active parameters) trained to read context instead of matching prefixes.
 
 * **Catches what pattern matching misses:** Plain passwords, API keys, connection URIs, private keys, and financial PII across **8+ languages** (`EN, DE, FR, ES, PT, JA, ZH, KO`).
-* **Ignores lookalikes automatically:** Leaves `${ENV_VAR}` templates, `package-lock.json` checksums, password hashes (`bcrypt`, `argon2`, `PBKDF2`), Stripe test cards, generic JSON `"id"` fields (UUIDs, 40-hex Git SHAs, 32-char IDs), abbreviated tags (`cus:`, `org:`), prefixed SaaS IDs (`cus_`, `sub_`, `org_`), share/profile URLs, `<@...>` mentions, and multilingual entity prose untouched, hitting **0.0% false alarms** on Betterleaks' own edge cases and **0.4%** on real GitHub code. Completely bare single tokens with zero surrounding context (`08b007a6-...`, `878be9ca...`) can still be flagged conservatively.
+* **Ignores lookalikes automatically:** Leaves `${ENV_VAR}` templates, `package-lock.json` checksums, password hashes (`bcrypt`, `argon2`, `PBKDF2`), Stripe test cards, generic JSON `"id"` fields (UUIDs, 40-hex Git SHAs, 32-char IDs), SQL `INSERT` UUIDs, Markdown checklist UUIDs, abbreviated tags (`cus:`, `org:`), prefixed SaaS IDs (`cus_`, `sub_`, `org_`), share/profile URLs, `<@...>` mentions, and multilingual entity/commit prose untouched, hitting **0.0% false alarms** on Betterleaks' own edge cases and **0.4%** on real GitHub code. Completely bare single tokens with zero surrounding context (`08b007a6-...`, `878be9ca...`) can still be flagged conservatively.
 * **Redacts without breaking your code:** A learned byte-boundary head trims secrets to the exact byte while keeping quotes, commas, semicolons, and brackets intact (**100.0%** valid JSON, YAML, TOML, Python, XML, and SQL across 140 files after redaction).
 * **Fast, native, and 100% offline:** Runs warm in **3.5-10 ms** on Apple M5 Pro (**9-13 ms** on 2-vCPU Linux) via a **21 MB** standalone binary (macOS & Linux) or lightweight Python library (`~190-220 ms` cached cold CLI startup on M5 Pro, `~66 MB` peak RAM in Rust; keep the Python library warm in-process for tight agent loops). No GPU, no cloud calls, and raw secrets never reach logs.
 
@@ -93,15 +93,15 @@ Evaluated head-to-head against official `betterleaks v2` and `gitleaks 8.30` bin
 | **Real GitHub Code** (`CredData`, `n=500`) | 57.9% | 67.9% | **99.2%** | **0.4%** *(vs 3.6%)* |
 | **Betterleaks' Edge Cases** (`n=76`) | 23.8% | 88.0% | **100.0%** | **0.0%** *(vs 17.1%)* |
 | **8-Language AI Prompts** (`n=516`) | 50.0% | 58.3% | **100.0%** | **0.0%** *(vs 22.8%)* |
-| **Blind Context Secrets** (`X6`, `n=219`) | n/a | 39.6% | **98.2%** | **0.0%** *(vs 4.0%)* |
+| **Blind Context Secrets** (`X6`, `n=219`) | n/a | 39.6% | **98.6%** | **0.0%** *(vs 4.0%)* |
 
-Across all **17 locked suites**, Lacuna reaches **88.95% All-16 Macro F1**, **80.32% Blind-7 Macro F1**, **96.4% X9 Chat/IDs F1** (`100.0%` recall, `0` span splits), **0.31% Core-4 FPR**, and **100.0% valid syntax** (`140/140`) on redacted code and config files in **4-10 ms** on Apple M5 Pro CPU (`9-13 ms` on 2-vCPU Linux). See every suite, TruffleHog comparisons, and reproduction commands in **[BENCHMARKS.md](BENCHMARKS.md)**.
+Across all **18 locked suites**, Lacuna reaches **88.93% All-16 Macro F1**, **80.26% Blind-7 Macro F1**, **97.6% X9 Chat/IDs F1** (`100.0%` recall, `4.0%` FPR, `0` span splits), **96.2% X10 10-Class Contrastive Pairs F1** (`92.0%` Strict Pair Accuracy), **0.31% Core-4 FPR**, and **100.0% valid syntax** (`140/140`) on redacted code and config files in **4-10 ms** on Apple M5 Pro CPU (`9-13 ms` on 2-vCPU Linux). See every suite, TruffleHog comparisons, and reproduction commands in **[BENCHMARKS.md](BENCHMARKS.md)**.
 
 ---
 
 ## How It Was Trained
 
-Lacuna builds on `mmBERT-small` with a UTF-8 `Char-CNN`, a learned Linear-Chain CRF, and a sub-token byte-boundary head. We trained it on a single Mac across **15 rounds of iterative adversarial training, hard-example mining, teacher distillation, and same-basin model souping**: larger local models red-teamed earlier rounds with disguised secrets and lookalikes, and each round's misses and false alarms became targeted training data for the next (75,589 examples, strictly separated from every eval suite).
+Lacuna builds on `mmBERT-small` with a UTF-8 `Char-CNN`, a learned Linear-Chain CRF, and a sub-token byte-boundary head. We trained it on a single Mac across **16 rounds of iterative adversarial training, hard-example mining, teacher distillation, LwF-QAT + L2-SP, and same-basin model souping**: larger local models red-teamed earlier rounds with disguised secrets and lookalikes, and each round's misses and false alarms became targeted training data for the next (77,909 examples, strictly separated from every eval suite).
 
 Read the full breakdown in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
@@ -112,10 +112,10 @@ Read the full breakdown in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 | Guide | What's inside |
 | :--- | :--- |
 | **[Usage & Integrations](docs/USAGE.md)** | CLI flags, in-process Python SDK + reversible vault, Docker, Homebrew, `pre-commit` |
-| **[Full 17-Suite Benchmarks](BENCHMARKS.md)** | All 17 suites, X9 chat/IDs regression gate, syntax checks, ablations, and `make gate` |
-| **[Architecture & Training](docs/ARCHITECTURE.md)** | Model design, UTF-8 byte-boundary head, INT8 QAT, and 15-round iterative training history |
+| **[Full 18-Suite Benchmarks](BENCHMARKS.md)** | All 18 suites, X9 chat/IDs & X10 contrastive pairs, syntax checks, ablations, and `make gate` |
+| **[Architecture & Training](docs/ARCHITECTURE.md)** | Model design, UTF-8 byte-boundary head, INT8 QAT, and 16-round iterative training history |
 | **[Security](SECURITY.md)** | Zero-egress guarantees, fail-fast defaults, and vulnerability reporting |
-| **[Contributing](CONTRIBUTING.md)** | Dev setup, 69-test suite, pure-neural rules, and running local training rounds |
+| **[Contributing](CONTRIBUTING.md)** | Dev setup, 120-test suite, pure-neural rules, and running local training rounds |
 
 ---
 

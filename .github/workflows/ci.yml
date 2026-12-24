@@ -30,15 +30,15 @@ jobs:
       - name: Log runner CPU model and AVX/VNNI capabilities
         run: lscpu | grep -iE "(Model name|Architecture|Flags)" | head -n 5 || true
 
-      - name: Cache v4 ONNX model weights
+      - name: Cache v5 ONNX model weights
         uses: actions/cache@v4
         with:
-          path: ~/.cache/lacuna/v4_onnx
-          key: lacuna-model-v4
+          path: ~/.cache/lacuna/v5_onnx
+          key: lacuna-model-v5
 
-      - name: Download v4 ONNX model bundle (if not cached)
+      - name: Download v5 ONNX model bundle (if not cached)
         run: |
-          if [ ! -f ~/.cache/lacuna/v4_onnx/model_int8.onnx ]; then
+          if [ ! -f ~/.cache/lacuna/v5_onnx/model_int8.onnx ]; then
             .venv/bin/lacuna download
           fi
 

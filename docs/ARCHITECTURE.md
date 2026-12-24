@@ -8,7 +8,7 @@ Lacuna replaces static rules entirely with **one compact distilled neural model*
 
 ---
 
-## Model Design (`v1.0.3` Single-Tier QAT INT8 ONNX + Char-CNN + Learned CRF + Byte-Boundary Head)
+## Model Design (`v1.0.4` Single-Tier QAT INT8 ONNX + Char-CNN + Learned CRF + Byte-Boundary Head)
 
 1. **Bidirectional Multilingual Encoder (`jhu-clsp/mmBERT-small`):**
    Reads full left-and-right context natively across 1,800+ languages in a single pass. Inputs exceeding 512 tokens automatically switch to overlapping newline-aligned sliding windows (`chunk_chars=650, overlap=150`) so arbitrarily large files and logs are scanned without truncation or overhead on short prompts.
@@ -23,9 +23,9 @@ Lacuna replaces static rules entirely with **one compact distilled neural model*
 
 ---
 
-## How Iterative Adversarial Training & Distillation Built `v1.0.3`
+## How Iterative Adversarial Training & Distillation Built `v1.0.4`
 
-Rather than hand-writing regex patches whenever a failure appeared, we ran **15 iterative training rounds** on an Apple M5 Pro (64 GB) combining adversarial red-teaming, live hard-example mining, multi-teacher knowledge distillation, Learning-without-Forgetting QAT (LwF-QAT), and same-basin sibling model souping — enforcing a **strict SHA-256 zero-overlap lock** against all 17 evaluation suites (`eval/suite_manifest.json`) at every step:
+Rather than hand-writing regex patches whenever a failure appeared, we ran **16 iterative training rounds** on an Apple M5 Pro (64 GB) combining adversarial red-teaming, live hard-example mining, multi-teacher knowledge distillation, Learning-without-Forgetting QAT (LwF-QAT) + decoupled L2-SP, and same-basin model souping — enforcing a **strict SHA-256 zero-overlap lock** against all 18 evaluation suites (`eval/suite_manifest.json`) at every step:
 
 1. **Multi-Family Local MoE Red-Teaming (`Rounds 1–4`):** Offline Apple MLX sparring partners (`Qwen3-Coder-30B-A3B` + `Gemma-4-26B-A4B`) actively generated adversarial obfuscated secrets, multilingual prompts, and decoys targeting the current guard's failures.
 2. **Live Failure Mining (`Rounds 5–10`):** Each round scored thousands of strictly disjoint unseen real code snippets, developer threads, financial PII rows, and contrastive edge cases, automatically harvesting and upweighting its own false negatives and false positives.
@@ -48,7 +48,8 @@ Rather than hand-writing regex patches whenever a failure appeared, we ran **15 
 | **Round 12** | UTF-8 Byte-Boundary Head + Multi-Corpus LwF-QAT | 0.0% | 99.2% (`0.4%` FPR) | 100.0% (`0.0%` FPR) | 66.50% / 77.66% | 100.0% |
 | **Round 13 (`v1.0.0` / `v1.0.1`)** | Chunk-Mined + Implicit-Auth + Cross-CPU `reduce_range=True` INT8 | 0.0% | 99.2% (`0.4%` FPR) | 100.0% (`0.0%` FPR) | 67.75% / 79.76% | 100.0% |
 | **Round 14 (`v1.0.2`)** | Entity-ID32 + Full-IBAN + Single-Span 4-Way LwF-QAT | 0.0% | 99.2% (`0.8%` FPR) | 100.0% (`0.0%` FPR) | 68.26% / 80.27% | 99.3% |
-| **Round 15 (`v1.0.3`)** | **General ID/UUID/SHA/KV/Multilingual + 3-Way Same-Basin Soup** | **0.0%** | **99.2% (`0.4%` FPR)** | **100.0% (`0.0%` FPR)** | **68.56%** / **80.32%** | **100.0%** |
+| **Round 15 (`v1.0.3`)** | General ID/UUID/SHA/KV/Multilingual + 3-Way Same-Basin Soup | 0.0% | 99.2% (`0.4%` FPR) | 100.0% (`0.0%` FPR) | 68.56% / 80.32% | 100.0% |
+| **Round 16 (`v1.0.4`)** | **UUID Secrets, SQL/Markdown/SHA Contrastives + L2-SP Soup** | **0.0%** | **99.2% (`0.4%` FPR)** | **100.0% (`0.0%` FPR)** | **68.19%** / **80.26%** | **100.0%** |
 
 ---
 
@@ -69,15 +70,15 @@ Rather than hand-writing regex patches whenever a failure appeared, we ran **15 
 │   │   └── pure_neural_engine.py # Optional PyTorch GPU/MPS backend
 │   └── training/                 # Iterative adversarial training, 4-way LwF-QAT & multi-corpus pipelines
 ├── rust-cli/                     # Standalone 21 MB native Rust CLI (`lacuna`, ~220 ms cached cold start & ~66 MB peak RAM on Apple M5 Pro)
-├── eval/                         # 17 locked zero-leakage eval suites, suite_manifest.json, regression_gate.py & runners
-├── tests/                        # 70 tests: unit, real-parser syntax preservation, 40+ hard negs, clean-codebase sweep, 20 KB seams, cache pruning, gate, installer & Rust parity
+├── eval/                         # 18 locked zero-leakage eval suites, suite_manifest.json, regression_gate.py & runners
+├── tests/                        # 120 tests: unit, real-parser syntax preservation, 40+ hard negs, 10-class contrastive pairs, clean-codebase sweep, 20 KB seams, cache pruning, gate, installer & Rust parity
 ├── website/                      # Static landing page (https://getlacuna.dev/)
-├── checkpoints/v4_onnx/          # Exported v4 QAT INT8 ONNX model bundle (136.5 MB, gitignored)
+├── checkpoints/v5_onnx/          # Exported v5 QAT INT8 ONNX model bundle (136.5 MB, gitignored)
 ├── docs/                         # Detailed usage & architecture guides
 ├── Formula/lacuna.rb             # Homebrew Tap formula template
 ├── .pre-commit-hooks.yaml        # Git pre-commit hook manifest
 ├── Dockerfile                    # Slim zero-PyTorch CPU CLI container
 ├── Makefile                      # Install, Rust build, export, dist, test & benchmark shortcuts
 ├── AGENTS.md                     # Architectural invariants, LwF-QAT discipline & immutable release rules
-└── BENCHMARKS.md                 # Full 17-suite methodology, X9 regression gate & retain/drop ablation audit
+└── BENCHMARKS.md                 # Full 18-suite methodology, X9/X10 regression gates & retain/drop ablation audit
 ```

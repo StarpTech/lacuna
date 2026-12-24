@@ -4,7 +4,7 @@ This file defines non-negotiable architectural invariants, ML training disciplin
 
 ---
 
-## 1. Core Architectural Invariants
+## 1. Core Architectural & Engineering Invariants
 
 1. **100% Pure Neural Runtime (Zero Regex, Zero Heuristics, Zero Allowlists):**
    - Never add regex patterns, prefix lists, entropy rules, hardcoded allowlists, or post-hoc emission-logit hacks (`emissions[:, 0] -= ...`) to `src/lacuna/` or `rust-cli/src/main.rs`.
@@ -19,6 +19,17 @@ This file defines non-negotiable architectural invariants, ML training disciplin
    - Block alerts and `--json` audit findings must only ever emit the 16-char SHA-256 prefix (`secret_sha256_prefix`), never raw secret text.
 5. **Cross-CPU INT8 Quantization Safety (`reduce_range=True`):**
    - Always pass `reduce_range=True` alongside `weight_type=QuantType.QInt8` and `per_channel=True` in `src/lacuna/export_crf_onnx.py`. Non-VNNI x86_64 CPUs (AVX2 / pre-VNNI AVX-512) execute `U8S8` `MatMulInteger` via 16-bit `VPMADDUBSW`, which overflows with full 8-bit weights (`255×127×2 > 32767`) but is mathematically overflow-free with 7-bit weights (`32640 < 32767`).
+6. **Regression-Safe Improvements & Permanent Case Locking:**
+   - Every codebase improvement, bug fix, or newly handled edge case must be strictly regression-safe: never trade away existing coverage, false-positive rate, syntax validity, latency, or Python/Rust parity to fix a new case.
+   - Lock every new behavior or edge case permanently with deterministic regression coverage:
+     - Runtime, CLI, redaction, chunking, or syntax changes: add tests in `tests/` (including hard-negative / parity tests where applicable) and pass `make test`.
+     - Model or scanning edge cases: add locked eval cases (updating `eval/suite_manifest.json` and re-verifying zero leakage via `lacuna benchmark --check-leakage`) and pass `make gate` with zero regressions against the locked baseline audit.
+   - Whenever scanning, tokenization, chunking, redaction, or model weights are touched, run both `make test` and `make gate` before committing.
+7. **Docs & Website Sync on Every User-Facing Change:**
+   - Treat documentation and the website as part of the definition of done—do not wait for a model release to update them.
+   - Whenever a change alters CLI flags, redaction behavior, supported formats/languages, installation steps, suite/test counts, versions, or benchmark numbers, update every affected surface in the same commit:
+     - Website: `website/index.html` (copy, stats, benchmark callouts, links, and JSON-LD `softwareVersion` / `featureList`), `website/main.js`, and `website/style.css` as needed.
+     - Docs: `README.md`, `BENCHMARKS.md`, `docs/USAGE.md`, `docs/ARCHITECTURE.md`, and `AGENTS.md` (when invariants or workflows change).
 
 ---
 
@@ -33,24 +44,24 @@ This file defines non-negotiable architectural invariants, ML training disciplin
 2. **Prevent Catastrophic Forgetting with LwF-QAT:**
    - When polishing an existing promoted generation on newly discovered edge cases, **do not** run un-anchored multi-epoch fine-tuning without teacher distillation (it erases placeholder calibration on blind suites like `X4_um_dlp_pci` and `X2_arthur_sec`).
    - Instead, use **Learning-without-Forgetting (LwF) Fake-INT8 QAT** (see `src/training/run_gen13_polish.py` / `src/training/run_gen12_robust.py`): run the previous promoted INT8 ONNX model as a frozen teacher providing token-level emission KL + 4-dim rubric KL + per-byte `char_logits` KL + gentle CRF transition anchoring on all replay rows, while training newly mined contrastives on pure ground truth.
-3. **Empirical 17-Suite & Automated Retain/Drop Regression Gate (`make gate`):**
-   - Never promote a new model generation without passing the automated Retain/Drop Regression Gate (`eval/regression_gate.py` via `make gate` / `make gate-run`) against the locked baseline audit (`eval/v4_baseline_audit.json`).
-   - The gate diffs every candidate across all **17 locked suites** (`Core-4`, `Blind-7`, `X8 Syntax Code`, `All-16`, and **`X9 Chat/IDs/UUID/SHA/IBAN/Single-Span`**, 270 deterministic rows), enforces aggregate & per-suite circuit breakers (F1, FPR, Exact Span F1, real-parser `Syntax OK`, zero-increase `X9` single-span splits, CPU latency), prints exact per-row `+fixed / -regressed` IDs, and sweeps Lacuna's own clean production source files for `0` false positives.
-   - Always run `make test` (all 70 tests: unit, real-parser syntax preservation across JSON/YAML/TOML/Python/XML/INI/JS/SQL/HCL, 40+ hard-negative zero-FP checks, clean repo source-file zero-FP sweep, metamorphic invariance, 20 KB chunk-seam straddling, Unicode UTF-8 alignment, X9 builder & regression gate checks, `file_fingerprint16` interior-probe & `prune_cache_dir` checks, installer Intel Mac safety, and single- + multi-chunk Python == Rust CLI parity).
-   - Keep `eval/suite_manifest.json` SHA-256 checksums intact (`lacuna benchmark --check-leakage` verifies both manifest integrity and 0 training-eval overlap across all 16 locked JSONL files / 17 suites).
+3. **Empirical 18-Suite & Automated Retain/Drop Regression Gate (`make gate`):**
+   - Never promote a new model generation without passing the automated Retain/Drop Regression Gate (`eval/regression_gate.py` via `make gate` / `make gate-run`) against the locked baseline audit (`eval/v5_baseline_audit.json`).
+   - The gate diffs every candidate across all **18 locked suites** (`Core-4`, `Blind-7`, `X8 Syntax Code`, `All-16`, **`X9 Chat/IDs/UUID/SHA/IBAN/Single-Span`** (270 rows), and **`X10 10-Class Contrastive Pairs`** (400 rows / 200 pairs)), enforces aggregate & per-suite circuit breakers (F1, FPR, Exact Span F1, real-parser `Syntax OK`, zero-increase `X9` single-span splits, `X10` Strict Pair Accuracy, CPU latency), prints exact per-row `+fixed / -regressed` IDs, and sweeps Lacuna's own clean production source files for `0` false positives.
+   - Always run `make test` (all 120 tests: unit, real-parser syntax preservation across JSON/YAML/TOML/Python/XML/INI/JS/SQL/HCL, 40+ hard-negative zero-FP checks, Gen 16 UUID secret regressions, 10-class contrastive minimal pairs & surgical mixed-context tests, clean repo source-file zero-FP sweep, metamorphic invariance, 20 KB chunk-seam straddling, Unicode UTF-8 alignment, X9/X10 builders & regression gate checks, `file_fingerprint16` interior-probe & `prune_cache_dir` checks, installer Intel Mac safety, and single- + multi-chunk Python == Rust CLI parity).
+   - Keep `eval/suite_manifest.json` SHA-256 checksums intact (`lacuna benchmark --check-leakage` verifies both manifest integrity and 0 training-eval overlap across all 17 locked JSONL files / 18 suites).
 
 ---
 
 ## 3. Immutable Model & CLI Release Versioning Protocol
 
-> **Critical Rule:** Always tag every promoted model version immutably on Hugging Face (`leverage-computer/lacuna`, tag `v<N>`) and pin its exact 40-char commit SHA alongside a new cache directory (`v<N>_onnx`).
+> **Critical Rule:** Whenever model weights change, **always upload and immutably tag the new model on Hugging Face (`leverage-computer/lacuna`, tag `v<N>`) before cutting or pushing any `vX.Y.Z` release tag**, and pin its exact 40-char commit SHA + `model_int8.onnx` SHA-256 alongside a new cache directory (`v<N>_onnx`). Never push a `vX.Y.Z` release tag until the Hugging Face upload and `v<N>` tag are live.
 >
-> **Why:** Lacuna is 100% offline at runtime, and `install.sh` skips downloading weights if `${MODEL_DIR}/model_int8.onnx` already exists on disk. If you push new weights to `main` on Hugging Face without bumping `v<N>_onnx` and pinning the new commit SHA, **existing users who re-run `install.sh` silently stay on the old cached weights**, and older CLI releases (`v1.0.0`, etc.) lose reproducibility.
+> **Why:** Lacuna is 100% offline at runtime, and `install.sh` skips downloading weights if `${MODEL_DIR}/model_int8.onnx` already exists on disk. If you release without uploading to Hugging Face first—or push new weights to `main` without bumping `v<N>_onnx` and pinning the new commit SHA—**fresh installs break or existing users who re-run `install.sh` silently stay on the old cached weights**, and older CLI releases (`v1.0.0`, etc.) lose reproducibility.
 
 Whenever a new model version **`v<N>_onnx`** is promoted, follow this exact checklist:
 
-### Step 1 — Publish an Immutable Model Tag (`v<N>`) on Hugging Face (`leverage-computer/lacuna`)
-Stage the ONNX runtime bundle (`model_int8.onnx`, `model.onnx`, `crf_params.npz`, `crf_params.json`, `tokenizer.json`, `tokenizer_config.json`, `config.json`, `checksums.txt`, `README.md`) plus optional BF16 SafeTensors (`model_bf16.safetensors`, `lacuna_config.json`), upload to `leverage-computer/lacuna`, tag `v<N>`, and capture the exact 40-char commit SHA:
+### Step 1 — Update the Model Card & Publish an Immutable Model Tag (`v<N>`) on Hugging Face (`leverage-computer/lacuna`)
+First update the Hugging Face Model Card (`checkpoints/v<N>_onnx/README.md`) with the new model version, verified benchmark numbers, and usage snippets. Then stage the ONNX runtime bundle (`model_int8.onnx`, `model.onnx`, `crf_params.npz`, `crf_params.json`, `tokenizer.json`, `tokenizer_config.json`, `config.json`, `checksums.txt`, `README.md`) plus optional BF16 SafeTensors (`model_bf16.safetensors`, `lacuna_config.json`), upload to `leverage-computer/lacuna`, tag `v<N>`, and capture the exact 40-char commit SHA:
 
 ```bash
 STAGE="$(mktemp -d /tmp/lacuna-hf-v<N>.XXXXXX)"
@@ -80,7 +91,7 @@ Update every version and default model path in one atomic commit so existing use
   - `.github/workflows/ci.yml` (`~/.cache/lacuna/v<N>_onnx` cache key) & `.github/workflows/release.yml` (release body text)
   - `Dockerfile` & `.dockerignore`
 - **Website, Benchmarks, Docs & Specs (never leave stale version numbers):**
-  - `eval/v<N>_baseline_audit.json` (save the promoted 17-suite audit JSON and update default `--baseline` in `Makefile` and `eval/regression_gate.py`)
+  - `eval/v<N>_baseline_audit.json` (save the promoted 18-suite audit JSON and update default `--baseline` in `Makefile` and `eval/regression_gate.py`)
   - `website/index.html` (false-alarm callout, CredData / Arthur-AI / Agentic chart bars, total suite count, redaction copy)
   - `README.md` (verified benchmark table, suite count, concise layout without em-dashes)
   - `BENCHMARKS.md` (all 17 suites, retain/drop ablation row for the new version, reproduction commands)
