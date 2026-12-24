@@ -3,7 +3,7 @@
 ## Installation
 
 ### 1. Prebuilt Standalone Binary Installer (macOS & Linux — Zero Python)
-Installs the native `lacuna` binary (`~21 MB`) into `~/.local/bin` and downloads the `298.3 MB` v6 `mmBERT-base` QAT INT8 ONNX model bundle from Hugging Face ([`leverage-computer/lacuna`](https://huggingface.co/leverage-computer/lacuna), pinned `v6` revision) into `~/.cache/lacuna/v6_onnx` with SHA-256 verification:
+Installs the native `lacuna` binary (`~21 MB`) into `~/.local/bin` and downloads the `308.4 MB` v7 `mmBERT-base` outlier-safe QAT INT8 ONNX model bundle from Hugging Face ([`leverage-computer/lacuna`](https://huggingface.co/leverage-computer/lacuna), pinned `v7` revision) into `~/.cache/lacuna/v7_onnx` with SHA-256 verification:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh
 ```
@@ -13,7 +13,7 @@ Common installer flags:
 ```bash
 # Pin an exact release tag and install system-wide
 curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | \
-  sh -s -- --version v1.1.0 --install-dir /usr/local/bin
+  sh -s -- --version v1.1.1 --install-dir /usr/local/bin
 
 # Install binary only (manage model weights separately via LACUNA_MODEL_DIR)
 curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | \
@@ -44,7 +44,7 @@ Install directly from GitHub today (works on macOS Apple Silicon & Intel, Linux,
 uv tool install git+https://github.com/leverage-computer/lacuna.git
 # or: pipx install git+https://github.com/leverage-computer/lacuna.git
 
-# Pre-download the ~298.3 MB QAT INT8 ONNX model once for offline / CI use
+# Pre-download the ~308.4 MB QAT INT8 ONNX model once for offline / CI use
 lacuna download
 ```
 Once published to PyPI (see [PUBLISHING.md](../PUBLISHING.md)), the PyPI distribution name is **`lacuna-scanner`** (the `lacuna` name on PyPI belongs to an unrelated package):
@@ -73,7 +73,7 @@ Add Lacuna to any repository's `.pre-commit-config.yaml` (backed by [.pre-commit
 ```yaml
 repos:
   - repo: https://github.com/leverage-computer/lacuna
-    rev: v1.1.0
+    rev: v1.1.1
     hooks:
       - id: lacuna
 ```
@@ -97,9 +97,9 @@ Both `lacuna` (Python) and `lacuna` (native Rust) support the same Unix-pipeable
 | `cat huge.log \| lacuna --redact` | **Pipeable redaction (`-r`):** automatically uses overlapping sliding windows on large files (`>512` tokens) and prints surgically redacted text (`<REDACTED_LABEL_N>`) to `stdout`. | `0` |
 | `echo '...' \| lacuna -r --json` | **Structured JSON output:** returns `action`, `sanitized_text`, `latency_ms`, and SHA-256 `findings` (never raw secrets). | `0` (or `1` if blocked without `-r`) |
 | `lacuna -t "inline text" -r` | Scan an inline string directly instead of stdin/files. | `0` |
-| `lacuna --onnx-file model.onnx` | Use exact FP32 ONNX weights (`1,179 MB`) instead of default `298.3 MB` QAT INT8. | `0` / `1` |
+| `lacuna --onnx-file model.onnx` | Use exact FP32 ONNX weights (`1,179 MB`) instead of default `308.4 MB` QAT INT8. | `0` / `1` |
 | `lacuna --backend torch --device mps` | Use optional PyTorch GPU/MPS backend (requires `lacuna-scanner[torch]`). | `0` / `1` |
-| `lacuna download` | Pre-download SHA-256-verified ONNX + CRF bundle from Hugging Face (`leverage-computer/lacuna`, pinned `v6` revision; pass `--variant fp32` for exact FP32 weights) into `~/.cache/lacuna/v6_onnx`. | `0` |
+| `lacuna download` | Pre-download SHA-256-verified ONNX + CRF bundle from Hugging Face (`leverage-computer/lacuna`, pinned `v7` revision; pass `--variant fp32` for exact FP32 weights) into `~/.cache/lacuna/v7_onnx`. | `0` |
 | `lacuna benchmark --suites fast --compare betterleaks,gitleaks` | Run reproducible benchmarks against static scanners. | `0` |
 
 ### Environment Variables
@@ -116,7 +116,7 @@ For tight AI agent loops — especially on smaller containers where cold CLI sta
 ```python
 from lacuna import Lacuna, PolicyConfig, ActionMode
 
-shield = Lacuna()  # Zero-PyTorch QAT INT8 mmBERT-base ONNX + Char-CNN + NumPy CRF (~298.3 MB)
+shield = Lacuna()  # Zero-PyTorch QAT INT8 mmBERT-base ONNX + Char-CNN + NumPy CRF (~308.4 MB)
 
 # 1. Surgical reversible redaction
 original = 'DATABASE_URL="postgresql://alice:p%40ssword@db.internal/app"'
@@ -142,7 +142,7 @@ On first load, Lacuna automatically writes a pre-optimized FlatBuffers `.ort` gr
 
 | Variable | Effect |
 | :--- | :--- |
-| `LACUNA_MODEL_DIR` | Override the model bundle directory (`v6_onnx`). |
+| `LACUNA_MODEL_DIR` | Override the model bundle directory (`v7_onnx`). |
 | `LACUNA_CACHE_DIR` | Override the derived runtime cache directory (default: `${XDG_CACHE_HOME:-~/.cache}/lacuna/runtime_cache`). |
 | `LACUNA_NO_CACHE=1` | Disable derived `.ort` / `LTOK` runtime caching and load `model_int8.onnx` + `tokenizer.json` directly. |
 | `LACUNA_TIMING=1` | Print cold-load phase timings to `stderr` (native Rust CLI). |

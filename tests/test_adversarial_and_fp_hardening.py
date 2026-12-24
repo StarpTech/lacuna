@@ -599,6 +599,33 @@ def test_symbol_leading_and_boolean_expression_contrastives(
     )
 
 
+_CRITICAL_PARITY_PROBES: list[tuple[str, bool, str]] = [
+    ("de_bare_sha", False, "Der Fehler kam mit ec620f75bd216e51329dc01c7cfcd2de99bde541 rein"),
+    ("ldap_ssha", False, 'userPassword: "{SSHA}bW9ja2VkLXNzaGEtZGlnZXN0"'),
+    ("orig_sym_nl", True, "this is a crazy good secret !GH&&dwedwe\n"),
+    ("heroku_app_id", False, "HEROKU_APP_ID=8e40bc8d-1f15-4b80-9935-0874ed62ee5d"),
+    ("heroku_api_key", True, "HEROKU_API_KEY=8e40bc8d-1f15-4b80-9935-0874ed62ee5d"),
+    ("stripe_we_id", False, "STRIPE_WEBHOOK_ENDPOINT_ID=we_SJUSu8uA7k6gA849SHvKgv5f\nEVENT_ID=evt_iEpbNq2xaLDYkaRVXBSRRCrB"),
+    (
+        "k8s_configmap",
+        False,
+        "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: app-settings\ndata:\n  app_config: "
+        + base64.b64encode(b'{"env":"prod","region":"eu-central-1","pool":15}').decode("ascii"),
+    ),
+    (
+        "curl_x_request_id",
+        False,
+        "curl -H 'X-Request-Id: Q6mJ2zX38hgSeEkX2ra4aGNKqr4CaJb6c9gjRLUq3tR' "
+        "-H 'X-Trace-Id: 3278a43d6baf6a3836cd44b2e120da7c' https://api.acme.example/v1/profile",
+    ),
+    (
+        "curl_bearer",
+        True,
+        "curl -H 'Authorization: Bearer Q6mJ2zX38hgSeEkX2ra4aGNKqr4CaJb6c9gjRLUq3tR' https://api.acme.example/v1/profile",
+    ),
+]
+
+
 def test_fp32_vs_int8_critical_margin_parity(shield: Lacuna):
     """When FP32 model.onnx is co-located with model_int8.onnx, verify zero decision flips on critical probes."""
     from lacuna.onnx_crf_engine import resolve_onnx_model_dir
@@ -609,19 +636,41 @@ def test_fp32_vs_int8_critical_margin_parity(shield: Lacuna):
         pytest.skip("Optional FP32 model.onnx not present alongside model_int8.onnx")
 
     fp32_shield = Lacuna(checkpoint_dir=model_dir, onnx_file="model.onnx")
-    probes = [
-        ("de_bare_sha", False, "Der Fehler kam mit ec620f75bd216e51329dc01c7cfcd2de99bde541 rein"),
-        ("ldap_ssha", False, 'userPassword: "{SSHA}bW9ja2VkLXNzaGEtZGlnZXN0"'),
-        ("orig_sym_nl", True, "this is a crazy good secret !GH&&dwedwe\n"),
-        ("heroku_app_id", False, "HEROKU_APP_ID=8e40bc8d-1f15-4b80-9935-0874ed62ee5d"),
-        ("heroku_api_key", True, "HEROKU_API_KEY=8e40bc8d-1f15-4b80-9935-0874ed62ee5d"),
-        ("stripe_we_id", False, "STRIPE_WEBHOOK_ENDPOINT_ID=we_SJUSu8uA7k6gA849SHvKgv5f\nEVENT_ID=evt_iEpbNq2xaLDYkaRVXBSRRCrB"),
-        ("k8s_configmap", False, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: app-settings\ndata:\n  app_config: " + base64.b64encode(b'{"env":"prod","region":"eu-central-1","pool":15}').decode("ascii")),
-    ]
-    for pname, exp_pos, txt in probes:
+    for pname, exp_pos, txt in _CRITICAL_PARITY_PROBES:
         d8 = shield.redact(txt)
         d32 = fp32_shield.redact(txt)
         exp_act = "redact" if exp_pos else "allow"
         assert d8.action == exp_act, f"[{pname}] INT8 got {d8.action} (p={d8.rubric_probs['HAS_REAL_SECRET']:.3f})"
         assert d32.action == exp_act, f"[{pname}] FP32 got {d32.action} (p={d32.rubric_probs['HAS_REAL_SECRET']:.3f})"
         assert d8.action == d32.action, f"[{pname}] INT8 vs FP32 decision flip!"
+
+
+def test_int8_pertensor_cross_cpu_parity(shield: Lacuna):
+    """Simulate x86_64 AVX2 per-tensor DynamicQuantizeLinear (ORT_DISABLE_ALL) to catch activation-outlier drift locally."""
+    import onnxruntime as ort
+    from lacuna.onnx_crf_engine import OnnxCRFEngine, resolve_onnx_model_dir
+
+    model_dir = resolve_onnx_model_dir(auto_download=False)
+    pertensor_engine = OnnxCRFEngine(model_dir=model_dir, onnx_file="model_int8.onnx")
+    so = ort.SessionOptions()
+    so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+    so.intra_op_num_threads = 2
+    so.inter_op_num_threads = 1
+    pertensor_engine.session = ort.InferenceSession(
+        str(model_dir / "model_int8.onnx"),
+        sess_options=so,
+        providers=["CPUExecutionProvider"],
+    )
+
+    for pname, exp_pos, txt in _CRITICAL_PARITY_PROBES:
+        d_def = shield.redact(txt)
+        d_pt = pertensor_engine.redact(txt)
+        exp_act = "redact" if exp_pos else "allow"
+        p_def = d_def.rubric_probs["HAS_REAL_SECRET"]
+        p_pt = d_pt.rubric_probs["HAS_REAL_SECRET"]
+        assert d_def.action == exp_act, f"[{pname}] default INT8 got {d_def.action} (p={p_def:.3f})"
+        assert d_pt.action == exp_act, (
+            f"[{pname}] per-tensor INT8 (x86_64 AVX2 sim) flipped to {d_pt.action} "
+            f"(p_def={p_def:.3f}, p_pt={p_pt:.3f}, spans={[(s.label, s.text) for s in d_pt.spans]})"
+        )
+        assert abs(p_def - p_pt) < 0.15, f"[{pname}] excessive per-tensor probability drift: default={p_def:.3f} vs pertensor={p_pt:.3f}"

@@ -77,6 +77,79 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def _find_activation_outlier_matmuls(
+    fp32_path: Path,
+    tokenizer,
+    max_token_chars: int,
+    use_char: bool,
+    threshold_abs: float = 50.0,
+) -> list[str]:
+    """Detect encoder MatMul nodes whose activation inputs exhibit extreme outliers (e.g. ModernBERT GeGLU Wo spikes).
+
+    On ARM64 (KleidiAI/NEON), ONNX Runtime's fused DynamicQuantizeMatMul uses per-row activation
+    quantization, isolating a [CLS] spike to token 0. On x86_64 AVX2, DynamicQuantizeMatMul falls
+    back to per-tensor DynamicQuantizeLinear, where a ~4,000 activation spike sets the tensor scale
+    to ~15.6 and rounds 99% of normal token activations (|x| <= 2.4) to zero. Keeping those few
+    outlier MatMul nodes in exact FP32 (~2.5 MB each) restores sub-logit FP32 parity on every CPU.
+    """
+    import tempfile
+    import onnx as _onnx
+
+    proto = _onnx.load(str(fp32_path))
+    init_names = {i.name for i in proto.graph.initializer}
+    act_to_nodes: dict[str, list[str]] = {}
+    for n in proto.graph.node:
+        if n.op_type == "MatMul" and len(n.input) >= 2 and n.input[1] in init_names:
+            act_to_nodes.setdefault(n.input[0], []).append(n.name)
+
+    existing_outs = {o.name for o in proto.graph.output}
+    for act_name in act_to_nodes:
+        if act_name not in existing_outs:
+            vi = _onnx.ValueInfoProto()
+            vi.name = act_name
+            proto.graph.output.append(vi)
+
+    probe_texts = (
+        'DATABASE_URL="postgresql://alice:p%40ssword@db.internal/app"',
+        'smtp.login(user, "hunter2") # dev',
+        "curl -H 'X-Request-Id: Q6mJ2zX38hgSeEkX2ra4aGNKqr4CaJb6c9gjRLUq3tR' https://api.acme.example/v1/profile",
+        "this is a crazy good secret !GH&&dwedwe\n",
+        "Commit 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 wurde im Vorfall geprüft.",
+        "const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });",
+        "HEROKU_APP_ID=8e40bc8d-1f15-4b80-9935-0874ed62ee5d",
+        '{"id": "4f8a9c12-3b7e-4d21-9a5f-8c1e6b4d2a09", "modelId": "Qx7mP2kR9nL4vW8cT1jH6yB3fD5zE0uA"}',
+    )
+
+    max_abs_by_node: dict[str, float] = {}
+    with tempfile.TemporaryDirectory() as td:
+        probe_path = Path(td) / "probe.onnx"
+        _onnx.save(proto, str(probe_path))
+        so = ort.SessionOptions()
+        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+        sess = ort.InferenceSession(str(probe_path), sess_options=so, providers=["CPUExecutionProvider"])
+        out_names = [o.name for o in sess.get_outputs()]
+        for text in probe_texts:
+            enc = tokenizer(text, return_tensors="np", return_offsets_mapping=True)
+            feeds: dict[str, np.ndarray] = {
+                "input_ids": enc["input_ids"].astype(np.int64),
+                "attention_mask": enc["attention_mask"].astype(np.int64),
+            }
+            if use_char:
+                offsets = [(int(s), int(e)) for s, e in enc["offset_mapping"][0].tolist()]
+                feeds["char_ids"] = np.asarray(
+                    [build_token_char_ids(text, offsets, max_chars=max_token_chars)],
+                    dtype=np.int64,
+                )
+            omap = dict(zip(out_names, sess.run(out_names, feeds)))
+            for act_name, nodes in act_to_nodes.items():
+                mx = float(np.max(np.abs(omap[act_name])))
+                for node_name in nodes:
+                    if mx > max_abs_by_node.get(node_name, 0.0):
+                        max_abs_by_node[node_name] = mx
+
+    return sorted(node for node, mx in max_abs_by_node.items() if mx > threshold_abs)
+
+
 def export_gen9_onnx_bundle(
     ckpt_dir: Path,
     out_dir: Path,
@@ -186,8 +259,10 @@ def export_gen9_onnx_bundle(
             dynamo=False,
         )
 
-    # 5. Per-channel INT8 quantization of encoder + Gather embeddings while keeping classification heads & char_cnn in exact FP32!
-    #    Achieves 4x size reduction (~136 MB) with virtually zero accuracy drift.
+    # 5. Per-channel INT8 quantization of encoder + Gather embeddings while keeping classification
+    #    heads, Char-CNN, and extreme activation-outlier MatMul layers (>50 max|x|) in exact FP32!
+    #    Note: op_types_to_quantize omits "Gemm" because all 88 encoder linears are 3D MatMuls while
+    #    the 3 Gemm ops are heads/Char-CNN (ORT's Gemm->MatMul pre-pass otherwise bypasses exclusion).
     import onnx as _onnx
 
     _proto = _onnx.load(str(fp32_path))
@@ -199,6 +274,15 @@ def export_gen9_onnx_bundle(
     ]
     del _proto
 
+    outlier_matmuls = _find_activation_outlier_matmuls(
+        fp32_path=fp32_path,
+        tokenizer=tokenizer,
+        max_token_chars=int(model.max_token_chars),
+        use_char=use_char,
+        threshold_abs=50.0,
+    )
+    excluded_nodes = sorted(set(head_nodes) | set(outlier_matmuls))
+
     int8_path = out_dir / "model_int8.onnx"
     # reduce_range=True (7-bit weights [-64, 63]) is mandatory for cross-CPU x86_64 safety:
     # non-VNNI AVX2/AVX-512 CPUs execute U8S8 MatMulInteger via 16-bit VPMADDUBSW, which
@@ -209,11 +293,12 @@ def export_gen9_onnx_bundle(
         weight_type=QuantType.QInt8,
         per_channel=True,
         reduce_range=True,
-        nodes_to_exclude=head_nodes,
-        op_types_to_quantize=["MatMul", "Gemm", "Gather"],
+        nodes_to_exclude=excluded_nodes,
+        op_types_to_quantize=["MatMul", "Gather"],
     )
 
-    # 6. Verify numerical parity between PyTorch FP32, ONNX FP32, and ONNX INT8!
+    # 6. Verify numerical parity between PyTorch FP32, ONNX FP32, ONNX INT8 (default/per-row),
+    #    and ONNX INT8 under ORT_DISABLE_ALL (per-tensor activation quantization matching x86_64 AVX2)!
     with torch.no_grad():
         pt_outs = wrapper(*export_args)
     pt_em_np = pt_outs[0].numpy()
@@ -235,6 +320,13 @@ def export_gen9_onnx_bundle(
     int8_em_diff = float(np.max(np.abs(pt_em_np - o8[0])))
     int8_rl_diff = float(np.max(np.abs(pt_rl_np - o8[1])))
 
+    so_pt = ort.SessionOptions()
+    so_pt.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+    sess_int8_pt = ort.InferenceSession(str(int8_path), sess_options=so_pt, providers=["CPUExecutionProvider"])
+    o8_pt = sess_int8_pt.run(None, ort_inputs)
+    int8_pt_em_diff = float(np.max(np.abs(pt_em_np - o8_pt[0])))
+    int8_pt_rl_diff = float(np.max(np.abs(pt_rl_np - o8_pt[1])))
+
     # 7. Write bundle config + SHA-256 manifest + Hugging Face Model Card
     meta = {
         "format": "lacuna-onnx-crf-v1",
@@ -247,7 +339,13 @@ def export_gen9_onnx_bundle(
         "bio_labels": list(BIO_LABELS),
         "rubric_flags": list(RUBRIC_FLAGS),
         "default_onnx_file": "model_int8.onnx",
-        "quantization": {"weight_type": "QInt8", "per_channel": True, "reduce_range": True},
+        "quantization": {
+            "weight_type": "QInt8",
+            "per_channel": True,
+            "reduce_range": True,
+            "op_types_to_quantize": ["MatMul", "Gather"],
+            "excluded_outlier_matmuls": outlier_matmuls,
+        },
         "files": {
             "model.onnx": {
                 "size_mb": round(fp32_path.stat().st_size / (1024 * 1024), 2),
@@ -260,6 +358,8 @@ def export_gen9_onnx_bundle(
                 "sha256": _sha256_file(int8_path),
                 "max_emission_diff_vs_torch": round(int8_em_diff, 6),
                 "max_rubric_diff_vs_torch": round(int8_rl_diff, 6),
+                "max_emission_diff_pertensor_vs_torch": round(int8_pt_em_diff, 6),
+                "max_rubric_diff_pertensor_vs_torch": round(int8_pt_rl_diff, 6),
             },
             "crf_params.npz": {
                 "size_kb": round((out_dir / "crf_params.npz").stat().st_size / 1024, 2),
@@ -300,9 +400,9 @@ tags:
 base_model: jhu-clsp/mmBERT-base
 ---
 
-# Lacuna v1.1.0 (Model v6 / Gen 17 — mmBERT-base ONNX + Char-CNN + Learned Linear-Chain CRF + Byte-Boundary Head)
+# Lacuna v1.1.1 (Model v7 / Gen 17 — mmBERT-base ONNX + Char-CNN + Learned Linear-Chain CRF + Byte-Boundary Head)
 
-100% pure-neural multilingual secret detection & surgical redaction model built on **`jhu-clsp/mmBERT-base`** (`112.2M` active non-embedding params, `298.3 MB` cross-CPU QAT INT8 ONNX) trained with deterministic corpus de-poisoning, span-exact online invariance augmentation (trailing newlines/whitespace & symbol-leading secrets), 7-bit `reduce_range=True` QAT, decoupled L2-SP polish, and 3-way same-basin model souping.
+100% pure-neural multilingual secret detection & surgical redaction model built on **`jhu-clsp/mmBERT-base`** (`112.2M` active non-embedding params, `308.4 MB` cross-CPU outlier-safe QAT INT8 ONNX) trained with deterministic corpus de-poisoning, span-exact online invariance augmentation (trailing newlines/whitespace & symbol-leading secrets), 7-bit `reduce_range=True` QAT, decoupled L2-SP polish, and 3-way same-basin model souping, with automatic exact-FP32 preservation of classification heads, `Char-CNN`, and extreme activation-outlier `mlp/Wo` projections for exact ARM64 + x86_64 AVX2/VNNI parity.
 
 - **Architecture:** `jhu-clsp/mmBERT-base` (112.2M active non-embedding params, 22 layers / 768d) + exact-FP32 UTF-8 byte `Char-CNN` + Learned 21-state Linear-Chain CRF + Contextual Sub-Token UTF-8 Byte-Boundary Head + multi-label sequence rubric head.
 - **Zero Regex / Zero Heuristics:** All detection, decoy rejection, and exact byte-level span boundaries are learned end-to-end.
@@ -310,17 +410,17 @@ base_model: jhu-clsp/mmBERT-base
 
 ## Headline Zero-Leakage Benchmarks (18 Locked Suites, 0 Training-Eval Overlap)
 
-| Benchmark | Betterleaks v2 (`all`) | Gitleaks `8.30` | TruffleHog `3.100` | **Lacuna v1.1.0 (Model v6)** |
+| Benchmark | Betterleaks v2 (`all`) | Gitleaks `8.30` | TruffleHog `3.100` | **Lacuna v1.1.1 (Model v7)** |
 | :--- | :---: | :---: | :---: | :---: |
 | Unseen Real GitHub Code (`CredData`, `n=500`) | 67.9% F1 | 57.9% F1 | 0.0% F1 | **99.0% F1** (0.4% FPR) |
 | Betterleaks v2 Adopted Edges (`n=76`) | 88.0% F1 | 23.8% F1 | 26.1% F1 | **97.1% F1** (0.0% FPR) |
 | 8-Language Agentic Prompts (`n=516`) | 58.3% F1 | 50.0% F1 | 32.1% F1 | **100.0% F1** (0.0% FPR) |
 | Syntax-Preserving Code (`X8`, `n=240`) | 97.4% F1 | — | — | **100.0% F1** (100.0% Syntax OK, 98.0% Exact, 0.0% FPR) |
 | Chat / Entity IDs / UUID / SHA / IBAN (`X9`, `n=270`) | 75.0% F1 | 69.6% F1 | — | **97.6% F1** (100.0% Rec, 4.0% FPR, 0 splits) |
-| 10-Class Contrastive Pairs (`X10`, `n=400`) | 87.9% F1 | 77.4% F1 | — | **98.0% F1** (96.0% Pair Acc, 4.0% FPR, 96.7% Exact) |
-| Blind External: `CredDetX` Multi-KB Docs (`X5`, `n=600`) | — | — | — | **93.6% F1** (95.3% Rec, 74.0% Exact) |
-| Blind External: `UM-DLP` Financial PII (`X4`, `n=448`) | 3.5% F1 | 3.5% F1 | 2.6% F1 | **67.6% F1** (97.5% Prec, 1.3% FPR) |
-| Blind External: `Arthur-AI` Enterprise Prompts (`X2`, `n=588`) | 12.6% F1 | 12.1% F1 | 0.0% F1 | **92.1% F1** (95.2% Rec, 90.7% Exact) |
+| 10-Class Contrastive Pairs (`X10`, `n=400`) | 87.9% F1 | 77.4% F1 | — | **98.0% F1** (96.0% Pair Acc, 4.0% FPR, 96.2% Exact) |
+| Blind External: `CredDetX` Multi-KB Docs (`X5`, `n=600`) | — | — | — | **94.1% F1** (95.3% Rec, 73.2% Exact) |
+| Blind External: `UM-DLP` Financial PII (`X4`, `n=448`) | 3.5% F1 | 3.5% F1 | 2.6% F1 | **67.2% F1** (97.5% Prec, 1.3% FPR) |
+| Blind External: `Arthur-AI` Enterprise Prompts (`X2`, `n=588`) | 12.6% F1 | 12.1% F1 | 0.0% F1 | **91.5% F1** (94.9% Rec, 89.9% Exact) |
 
 ## Usage
 
@@ -339,7 +439,7 @@ if __name__ == "__main__":
     root = Path(__file__).resolve().parents[2]
     export_gen9_onnx_bundle(
         ckpt_dir=root / "checkpoints" / "gen_17_soup_single_tier_crf",
-        out_dir=root / "checkpoints" / "v6_onnx",
+        out_dir=root / "checkpoints" / "v7_onnx",
         save_bf16_safetensors=True,
         generation=17,
     )

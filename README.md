@@ -97,13 +97,13 @@ Evaluated head-to-head against official `betterleaks v2` and `gitleaks 8.30` bin
 | **Blind Context Secrets** (`X6`, `n=219`) | n/a | 39.6% | **99.0%** | **1.3%** *(vs 4.0%)* |
 | **Blind Hard Lookalikes** (`X7`, `n=464`) | n/a | 85.7% | **100.0%** | **0.0%** *(vs 5.2%)* |
 
-Across all **18 locked suites**, Lacuna `v1.1.0` (`Model v6`, `mmBERT-base`) reaches a new record **81.07% Blind-7 Macro F1** (`93.6%` on multi-KB `CredDetX`, `67.6%` / `1.3%` FPR on `UM-DLP` PCI-DSS, `100.0%` on `X7` lookalikes), **72.62% All-16 Exact Span F1**, **97.6% X9 Chat/IDs F1** (`100.0%` recall, `4.0%` FPR, `0` span splits), **98.0% X10 10-Class Contrastive Pairs F1** (`96.0%` Strict Pair Accuracy, `100%` recall across all 10 classes), and **100.0% valid syntax** (`140/140`, `98.0%` Exact Span F1) on redacted code and config files in **~6-15 ms** on Apple M5 Pro CPU (`11.3 ms` Core-4 median). See every suite, TruffleHog comparisons, and reproduction commands in **[BENCHMARKS.md](BENCHMARKS.md)**.
+Across all **18 locked suites**, Lacuna `v1.1.1` (`Model v7`, `mmBERT-base`) reaches a new record **81.09% Blind-7 Macro F1** (`94.1%` on multi-KB `CredDetX`, `67.2%` / `1.3%` FPR on `UM-DLP` PCI-DSS, `100.0%` on `X7` lookalikes), **72.56% All-16 Exact Span F1**, **97.6% X9 Chat/IDs F1** (`100.0%` recall, `4.0%` FPR, `0` span splits), **98.0% X10 10-Class Contrastive Pairs F1** (`96.0%` Strict Pair Accuracy, `100%` recall across all 10 classes), and **100.0% valid syntax** (`140/140`, `98.0%` Exact Span F1) on redacted code and config files in **~6-15 ms** on Apple M5 Pro CPU (`11.5 ms` Core-4 median). See every suite, TruffleHog comparisons, and reproduction commands in **[BENCHMARKS.md](BENCHMARKS.md)**.
 
 ---
 
 ## How It Was Trained
 
-Lacuna `v1.1.0` (`Model v6`) upgrades the backbone to **`mmBERT-base`** (`112M` active non-embedding parameters) with an exact-FP32 UTF-8 `Char-CNN`, a learned Linear-Chain CRF, and a sub-token byte-boundary head. We trained it on a single Mac across **17 iterative rounds**, combining deterministic corpus de-poisoning (removing 1,512 upstream mislabeled negative rows), span-exact online invariance augmentation (trailing newlines/whitespace & symbol-leading secrets), exact 7-bit `reduce_range=True` QAT, decoupled L2-SP polish, and 3-way same-basin model souping (79,435 examples, strictly separated from every eval suite with `0` SHA-256 overlap).
+Lacuna `v1.1.1` (`Model v7`) upgrades the backbone to **`mmBERT-base`** (`112M` active non-embedding parameters) with an exact-FP32 UTF-8 `Char-CNN`, a learned Linear-Chain CRF, a sub-token byte-boundary head, and outlier-safe cross-CPU INT8 quantization (keeping heads and extreme activation-outlier `mlp/Wo` projections in exact FP32 for ARM64 and x86_64 AVX2/VNNI parity). We trained it on a single Mac across **17 iterative rounds**, combining deterministic corpus de-poisoning (removing 1,512 upstream mislabeled negative rows), span-exact online invariance augmentation (trailing newlines/whitespace & symbol-leading secrets), exact 7-bit `reduce_range=True` QAT, decoupled L2-SP polish, and 3-way same-basin model souping (79,435 examples, strictly separated from every eval suite with `0` SHA-256 overlap).
 
 Read the full breakdown in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
@@ -117,7 +117,7 @@ Read the full breakdown in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 | **[Full 18-Suite Benchmarks](BENCHMARKS.md)** | All 18 suites, X9 chat/IDs & X10 contrastive pairs, syntax checks, ablations, and `make gate` |
 | **[Architecture & Training](docs/ARCHITECTURE.md)** | `mmBERT-base` design, UTF-8 byte-boundary head, 7-bit INT8 QAT, and 17-round training history |
 | **[Security](SECURITY.md)** | Zero-egress guarantees, fail-fast defaults, and vulnerability reporting |
-| **[Contributing](CONTRIBUTING.md)** | Dev setup, 146-test zero-xfail suite, pure-neural rules, and running local training rounds |
+| **[Contributing](CONTRIBUTING.md)** | Dev setup, 147-test zero-xfail suite, pure-neural rules, and running local training rounds |
 
 ---
 

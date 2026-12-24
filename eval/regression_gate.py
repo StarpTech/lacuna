@@ -1,7 +1,7 @@
 """Automated Retain/Drop Regression Gate for Lacuna Model Generations.
 
 Compares a candidate model's JSON benchmark audit against the promoted baseline audit
-(`eval/v6_baseline_audit.json` by default), checking:
+(`eval/v7_baseline_audit.json` by default), checking:
   1. Zero-leakage & `eval/suite_manifest.json` integrity (when `--train-file` is passed or locally present)
   2. Aggregate quality thresholds across Core-4, Blind-7, All-16, X8 Syntax, X9 Chat/IDs, and X10 Contrastive Pairs
   3. Per-suite emergency circuit breakers (no suite may drop > 1.5% F1 or spike > 2.5% FPR)
@@ -12,12 +12,12 @@ Compares a candidate model's JSON benchmark audit against the promoted baseline 
 Usage:
   # Compare an existing candidate audit JSON against the promoted baseline:
   PYTHONPATH=src:. .venv/bin/python -m eval.regression_gate \
-    --baseline eval/v6_baseline_audit.json \
+    --baseline eval/v7_baseline_audit.json \
     --candidate eval/latest_benchmark.json
 
   # Run full 18-suite benchmark on a new checkpoint and gate it in one command:
   PYTHONPATH=src:. .venv/bin/python -m eval.regression_gate \
-    --checkpoint checkpoints/v6_onnx \
+    --checkpoint checkpoints/v7_onnx \
     --train-file data/gen17_polish_train.jsonl
 """
 
@@ -310,8 +310,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--baseline",
         type=Path,
-        default=root / "eval" / "v6_baseline_audit.json",
-        help="Promoted baseline benchmark JSON (default: eval/v6_baseline_audit.json).",
+        default=root / "eval" / "v7_baseline_audit.json",
+        help="Promoted baseline benchmark JSON (default: eval/v7_baseline_audit.json).",
     )
     parser.add_argument(
         "--candidate",
