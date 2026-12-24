@@ -364,7 +364,7 @@ def test_general_id_uuid_sha_short_kv_and_multilingual_prose_zero_fp(shield: Lac
         "GET /v1/records/org_dPKba8xl7S7YUEIfhdAjdU6K -> 200 OK (8ms)",
         "L'utilisateur K7mP2xR9nL4vW8cT1jH6yB3fD5zE0uAq a partagé le document",
         "El usuario Q9xL4vW8cT1jH6yB3fD5zE0uAqK7mP2nR compartió el proyecto",
-        "ユーザー P2kR9nL4vW8cT1jH6yB3fD5zE0uAqM7xL がタスクを完了しました",
+        "ユーザー P2kR9nL4vW8cT1jH6yB3fD5zE0uAqM7xL がドキュメントを共有しました",
     ]
     for txt in benign_cases:
         dec = shield.scan(txt)
