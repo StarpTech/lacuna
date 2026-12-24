@@ -115,7 +115,7 @@ Read the full breakdown in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 | **[Full 18-Suite Benchmarks](BENCHMARKS.md)** | All 18 suites, X9 chat/IDs & X10 contrastive pairs, syntax checks, ablations, and `make gate` |
 | **[Architecture & Training](docs/ARCHITECTURE.md)** | Model design, UTF-8 byte-boundary head, INT8 QAT, and 16-round iterative training history |
 | **[Security](SECURITY.md)** | Zero-egress guarantees, fail-fast defaults, and vulnerability reporting |
-| **[Contributing](CONTRIBUTING.md)** | Dev setup, 120-test suite, pure-neural rules, and running local training rounds |
+| **[Contributing](CONTRIBUTING.md)** | Dev setup, 121-test suite, pure-neural rules, and running local training rounds |
 
 ---
 

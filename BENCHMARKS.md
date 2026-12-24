@@ -103,7 +103,7 @@ make gate-run      # Run all 18 suites fresh and gate against eval/v5_baseline_a
 # Verify SHA-256 suite_manifest.json integrity & 0 train overlap across all locked suites
 make check-leakage
 
-# Run all 120 unit, syntax-preservation, hard-negative, contrastive-pair, clean-codebase, adversarial, gate, installer & Rust parity tests
+# Run all 121 unit, syntax-preservation, hard-negative, contrastive-pair, clean-codebase, adversarial, gate, installer & Rust parity tests
 make test
 ```
 

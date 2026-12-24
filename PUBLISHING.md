@@ -107,7 +107,7 @@ docker push ghcr.io/leverage-computer/lacuna:latest
 ## Pre-Release Verification Commands (All Local)
 
 ```bash
-make test             # All 120 unit, syntax-preservation, hard-negative, contrastive-pair, clean-codebase, 20 KB sliding-window, gate, installer & Rust parity tests
+make test             # All 121 unit, syntax-preservation, hard-negative, contrastive-pair, clean-codebase, 20 KB sliding-window, gate, installer & Rust parity tests
 make check-leakage    # Verify suite_manifest.json integrity & 0 SHA-256 overlap across all 18 locked eval suites
 make gate             # Verify automated retain/drop regression gate passes against eval/v5_baseline_audit.json
 make benchmark-fast   # Verify live QAT INT8 ONNX accuracy, 100% syntax validity & ~4-10ms latency vs Betterleaks
