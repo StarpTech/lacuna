@@ -6,8 +6,81 @@ use std::env;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tokenizers::Tokenizer;
+
+/// Zero-copy read-only memory mapping of a file (lives for process lifetime).
+/// Falls back to heap-allocated `fs::read` on non-64-bit Unix or non-Unix platforms.
+pub fn mmap_file_static(path: &Path) -> Result<&'static [u8], String> {
+    #[cfg(all(unix, target_pointer_width = "64"))]
+    {
+        use std::ffi::{c_int, c_void};
+        use std::os::unix::io::AsRawFd;
+
+        extern "C" {
+            fn mmap(
+                addr: *mut c_void,
+                len: usize,
+                prot: c_int,
+                flags: c_int,
+                fd: c_int,
+                offset: i64,
+            ) -> *mut c_void;
+        }
+        const PROT_READ: c_int = 1;
+        const MAP_PRIVATE: c_int = 2;
+
+        let f = File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
+        let len = f
+            .metadata()
+            .map_err(|e| format!("metadata {}: {e}", path.display()))?
+            .len() as usize;
+        if len == 0 {
+            return Err(format!("Empty file: {}", path.display()));
+        }
+        let ptr = unsafe { mmap(std::ptr::null_mut(), len, PROT_READ, MAP_PRIVATE, f.as_raw_fd(), 0) };
+        let map_failed = !0usize as *mut c_void;
+        if ptr != map_failed && !ptr.is_null() {
+            // `f` can be closed immediately after `mmap` succeeds on POSIX; mapping persists.
+            let slice = unsafe { std::slice::from_raw_parts(ptr as *const u8, len) };
+            return Ok(slice);
+        }
+    }
+    let bytes = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    if bytes.is_empty() {
+        return Err(format!("Empty file: {}", path.display()));
+    }
+    Ok(Box::leak(bytes.into_boxed_slice()))
+}
+
+/// Remove oldest derived cache files matching `(prefix, suffix)` beyond `keep` newest.
+pub fn prune_cache_dir(dir: &Path, prefix: &str, suffix: &str, keep: usize) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut matched: Vec<(SystemTime, PathBuf)> = Vec::new();
+    for ent in entries.flatten() {
+        let p = ent.path();
+        let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.contains(".tmp.") || !name.starts_with(prefix) || !name.ends_with(suffix) {
+            continue;
+        }
+        let mtime = ent
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(UNIX_EPOCH);
+        matched.push((mtime, p));
+    }
+    if matched.len() <= keep {
+        return;
+    }
+    matched.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, old_path) in matched.into_iter().skip(keep) {
+        let _ = fs::remove_file(old_path);
+    }
+}
 
 const LTOK_MAGIC: &[u8; 4] = b"LTOK";
 const LTOK_VERSION: u32 = 1;
@@ -148,7 +221,7 @@ pub struct FastEncoding {
 }
 
 pub struct FastBpeTokenizer {
-    data: Vec<u8>,
+    data: &'static [u8],
     bos_id: u32,
     eos_id: u32,
     unk_id: u32,
@@ -193,7 +266,7 @@ impl PartialOrd for MergeCand {
 }
 
 impl FastBpeTokenizer {
-    fn from_bytes(data: Vec<u8>, expected_src_size: Option<u64>) -> Result<Self, String> {
+    fn from_bytes(data: &'static [u8], expected_src_size: Option<u64>) -> Result<Self, String> {
         if data.len() < HEADER_SIZE + 1024 {
             return Err("Truncated LTOK cache".to_string());
         }
@@ -894,7 +967,7 @@ impl LacunaTokenizer {
                 let src_size = meta.len();
                 let bin_path = cache_dir.join(format!("tok_{fp}.v{LTOK_VERSION}.bin"));
                 if bin_path.exists() {
-                    if let Ok(bytes) = fs::read(&bin_path) {
+                    if let Ok(bytes) = mmap_file_static(&bin_path) {
                         if let Ok(tok) = FastBpeTokenizer::from_bytes(bytes, Some(src_size)) {
                             return Ok(Self::Fast(tok));
                         }
@@ -902,7 +975,8 @@ impl LacunaTokenizer {
                     let _ = fs::remove_file(&bin_path);
                 }
                 if build_ltok_cache(tok_path, &bin_path).is_ok() {
-                    if let Ok(bytes) = fs::read(&bin_path) {
+                    prune_cache_dir(&cache_dir, "tok_", ".bin", 4);
+                    if let Ok(bytes) = mmap_file_static(&bin_path) {
                         if let Ok(tok) = FastBpeTokenizer::from_bytes(bytes, Some(src_size)) {
                             return Ok(Self::Fast(tok));
                         }

@@ -21,7 +21,7 @@ from typing import Any
 import numpy as np
 import onnxruntime as ort
 
-from lacuna.fast_bpe import file_fingerprint16, load_fast_tokenizer, runtime_cache_dir
+from lacuna.fast_bpe import file_fingerprint16, load_fast_tokenizer, prune_cache_dir, runtime_cache_dir
 from lacuna.redactor import LacunaDecision, apply_policy, merge_overlapping_spans
 from lacuna.taxonomy import BIO_LABELS, DetectedSpan, PolicyConfig, RUBRIC_FLAGS
 
@@ -517,20 +517,27 @@ class OnnxCRFEngine:
             opts.log_severity_level = 3
             return opts
 
-        tok_box: list[Any] = [None, None]
-        sess_box: list[Any] = [None, None]
+        tok_box: list[Any] = [None, None, None]  # [tokenizer, exc, crf_tuple]
+        sess_box: list[Any] = [None, None]  # [session, exc]
 
-        def _load_tok() -> None:
+        def _load_tok_and_crf() -> None:
             try:
                 fast = load_fast_tokenizer(tok_path)
                 if fast is not None:
                     tok_box[0] = fast
-                    return
-                from tokenizers import Tokenizer
+                else:
+                    from tokenizers import Tokenizer
 
-                t = Tokenizer.from_file(str(tok_path))
-                t.no_truncation()
-                tok_box[0] = t
+                    t = Tokenizer.from_file(str(tok_path))
+                    t.no_truncation()
+                    tok_box[0] = t
+                # Load tiny ~2 KB CRF matrices while ORT initializes in parallel
+                crf_npz = np.load(self.model_dir / "crf_params.npz")
+                tok_box[2] = (
+                    crf_npz["transitions"].astype(np.float32),
+                    crf_npz["start_transitions"].astype(np.float32),
+                    crf_npz["end_transitions"].astype(np.float32),
+                )
             except Exception as exc:
                 tok_box[1] = exc
 
@@ -570,6 +577,7 @@ class OnnxCRFEngine:
                     if tmp_ort.exists() and tmp_ort.stat().st_size > 0:
                         try:
                             os.replace(tmp_ort, ort_cache)
+                            prune_cache_dir(cache_dir, "model_", ".ort", keep=4)
                         except OSError:
                             try:
                                 tmp_ort.unlink(missing_ok=True)
@@ -586,7 +594,7 @@ class OnnxCRFEngine:
             except Exception as exc:
                 sess_box[1] = exc
 
-        t_tok = threading.Thread(target=_load_tok)
+        t_tok = threading.Thread(target=_load_tok_and_crf)
         t_tok.start()
         _load_sess()
         t_tok.join()
@@ -602,11 +610,7 @@ class OnnxCRFEngine:
         self.chunk_overlap_chars = 150
         self._max_vocab_token_chars = int(getattr(self.tokenizer, "max_token_chars", 0))
 
-        # Learned Linear-Chain CRF matrices (~2 KB)
-        crf_npz = np.load(self.model_dir / "crf_params.npz")
-        self.transitions = crf_npz["transitions"].astype(np.float32)
-        self.start_transitions = crf_npz["start_transitions"].astype(np.float32)
-        self.end_transitions = crf_npz["end_transitions"].astype(np.float32)
+        self.transitions, self.start_transitions, self.end_transitions = tok_box[2]
         self._input_names = {inp.name for inp in self.session.get_inputs()}
         self._output_names = [out.name for out in self.session.get_outputs()]
         self.use_char_cnn = "char_ids" in self._input_names

@@ -49,6 +49,30 @@ def runtime_cache_dir() -> Path | None:
         return None
 
 
+def prune_cache_dir(cache_dir: Path, prefix: str, suffix: str, keep: int = 4) -> None:
+    """Keep only the `keep` most recently modified derived cache files matching `(prefix, suffix)`."""
+    try:
+        entries: list[tuple[float, Path]] = []
+        for p in cache_dir.iterdir():
+            name = p.name
+            if ".tmp." in name or not name.startswith(prefix) or not name.endswith(suffix):
+                continue
+            try:
+                entries.append((p.stat().st_mtime, p))
+            except OSError:
+                continue
+        if len(entries) <= keep:
+            return
+        entries.sort(key=lambda item: item[0], reverse=True)
+        for _, old_path in entries[keep:]:
+            try:
+                old_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
 def file_fingerprint16(path: Path) -> str:
     """Fast (~0.1 ms) content fingerprint from file size + head, 8 interior weight probes, and tail."""
     st = path.stat()
@@ -674,6 +698,7 @@ def load_fast_tokenizer(tok_path: Path) -> FastBPETokenizer | None:
                 pass
 
     if build_ltok_cache(tok_path, bin_path):
+        prune_cache_dir(cache_dir, "tok_", ".bin", keep=4)
         try:
             return FastBPETokenizer(bin_path, expected_src_size=src_size)
         except Exception:

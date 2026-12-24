@@ -327,5 +327,21 @@ def test_rust_cli_exact_parity_if_built():
         assert p_py.returncode == p_rs.returncode
         assert p_py.stdout == p_rs.stdout
 
+    # Multi-chunk (>6 windows) parallel Rust == Python exact parity on a ~10 KB log file
+    filler = "2026-12-24T09:15:00Z INFO api.gateway request_id=req_4421 status=200 latency_ms=4 region=eu-central-1\n"
+    big_doc = (
+        filler * 35
+        + '2026-12-24T09:15:01Z WARN db DATABASE_URL="postgresql://svc:V3ryStr0ng!Pass9@pg.internal:5432/app"\n'
+        + filler * 40
+        + '2026-12-24T09:15:02Z ERROR smtp.login(user, "nordic-falcon-842!")\n'
+        + filler * 25
+    )
+    p_py_big = subprocess.run(cmd_py + ["--redact"], input=big_doc, text=True, capture_output=True)
+    p_rs_big = subprocess.run([str(rs_bin), "--redact"], input=big_doc, text=True, capture_output=True)
+    assert p_py_big.returncode == p_rs_big.returncode == 0
+    assert p_py_big.stdout == p_rs_big.stdout
+    assert "V3ryStr0ng!Pass9" not in p_rs_big.stdout
+    assert "nordic-falcon-842!" not in p_rs_big.stdout
+
 
 

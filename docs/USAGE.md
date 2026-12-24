@@ -3,7 +3,7 @@
 ## Installation
 
 ### 1. Prebuilt Standalone Binary Installer (macOS & Linux — Zero Python)
-Installs the native `lacuna` binary (`~21 MB`, `~360 ms` cold start on Apple M5 Pro; `~1.7 s` on 2-vCPU Linux VMs) into `~/.local/bin` and downloads the `136.5 MB` v4 QAT INT8 ONNX model bundle from Hugging Face ([`leverage-computer/lacuna`](https://huggingface.co/leverage-computer/lacuna), pinned `v4` revision) into `~/.cache/lacuna/v4_onnx` with SHA-256 verification:
+Installs the native `lacuna` binary (`~21 MB`, `~220 ms` cached cold start and `~66 MB` peak RAM on Apple M5 Pro) into `~/.local/bin` and downloads the `136.5 MB` v4 QAT INT8 ONNX model bundle from Hugging Face ([`leverage-computer/lacuna`](https://huggingface.co/leverage-computer/lacuna), pinned `v4` revision) into `~/.cache/lacuna/v4_onnx` with SHA-256 verification:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh
 ```
@@ -31,8 +31,8 @@ git clone https://github.com/leverage-computer/lacuna.git && cd lacuna
 make install
 ```
 
-### 3. Build Standalone Native Rust CLI From Source (`~360 ms` Cold Start on Apple M5 Pro, Zero Python)
-Requires Rust (`cargo`). Compiles the self-contained **21 MB** binary (`rust-cli/target/release/lacuna`) with statically linked ONNX Runtime, Hugging Face `tokenizers`, and pure-Rust Linear-Chain CRF Viterbi decoding:
+### 3. Build Standalone Native Rust CLI From Source (`~220 ms` Cached Cold Start on Apple M5 Pro, Zero Python)
+Requires Rust (`cargo`). Compiles the self-contained **21 MB** binary (`rust-cli/target/release/lacuna`) with statically linked ONNX Runtime, zero-copy `mmap` `.ort` + binary `LTOK` tokenizer cache, parallel multi-chunk scanning, and pure-Rust Linear-Chain CRF Viterbi decoding:
 ```bash
 make build-rust
 echo 'smtp.login(user, "hunter2") # dev' | rust-cli/target/release/lacuna --redact
@@ -133,3 +133,16 @@ assert restored == original
 blocked = shield.scan(original, PolicyConfig(mode=ActionMode.BLOCK))
 assert blocked.action == "block"
 ```
+
+---
+
+## Runtime Cache & Environment Variables
+
+On first load, Lacuna automatically writes a pre-optimized FlatBuffers `.ort` graph and a shared binary BPE table (`LTOK` v1) to `~/.cache/lacuna/runtime_cache/` (auto-pruned to the 4 newest entries per type), cutting CLI cold start to **~190–220 ms** on Apple M5 Pro (`~0.5 ms` tokenizer load).
+
+| Variable | Effect |
+| :--- | :--- |
+| `LACUNA_MODEL_DIR` | Override the model bundle directory (`v4_onnx`). |
+| `LACUNA_CACHE_DIR` | Override the derived runtime cache directory (default: `${XDG_CACHE_HOME:-~/.cache}/lacuna/runtime_cache`). |
+| `LACUNA_NO_CACHE=1` | Disable derived `.ort` / `LTOK` runtime caching and load `model_int8.onnx` + `tokenizer.json` directly. |
+| `LACUNA_TIMING=1` | Print cold-load phase timings to `stderr` (native Rust CLI). |

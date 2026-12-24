@@ -352,6 +352,24 @@ def test_file_fingerprint16_detects_middle_byte_changes(tmp_path: Path):
     assert file_fingerprint16(f1) != file_fingerprint16(f2)
 
 
+def test_prune_cache_dir_keeps_newest_and_ignores_tmp(tmp_path: Path):
+    """Automatic LRU cache pruning must keep newest entries and never touch in-flight `.tmp.` files."""
+    import os
+    from lacuna.fast_bpe import prune_cache_dir
+
+    for idx in range(6):
+        p = tmp_path / f"model_{idx}.ort"
+        p.write_bytes(b"x")
+        os.utime(p, (1000 + idx, 1000 + idx))
+    tmp_inflight = tmp_path / "model_live.ort.tmp.99999"
+    tmp_inflight.write_bytes(b"wip")
+    os.utime(tmp_inflight, (1, 1))
+
+    prune_cache_dir(tmp_path, "model_", ".ort", keep=4)
+    kept = sorted(p.name for p in tmp_path.iterdir())
+    assert kept == ["model_2.ort", "model_3.ort", "model_4.ort", "model_5.ort", "model_live.ort.tmp.99999"]
+
+
 def test_general_id_uuid_sha_short_kv_and_multilingual_prose_zero_fp(shield: Lacuna):
     """Gen 15 / v4 must stay zero-FP on general entity IDs/UUIDs/SHAs/short-KV/prose while catching adjacent secrets."""
     benign_cases = [

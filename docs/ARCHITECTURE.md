@@ -59,7 +59,8 @@ Rather than hand-writing regex patches whenever a failure appeared, we ran **15 
 ├── src/
 │   ├── lacuna/            # Zero-PyTorch runtime, NumPy CRF, byte-boundary trimmer, CLI & ONNX exporter
 │   │   ├── cli.py                # `lacuna` Unix-pipeable Python CLI
-│   │   ├── onnx_crf_engine.py    # Zero-PyTorch ONNX + NumPy CRF + byte-boundary + sliding-window engine
+│   │   ├── fast_bpe.py           # Zero-regex mmap `LTOK` binary BPE tokenizer cache & LRU cache pruner
+│   │   ├── onnx_crf_engine.py    # Zero-PyTorch ONNX + NumPy CRF + byte-boundary + parallel sliding-window engine
 │   │   ├── export_crf_onnx.py    # PyTorch -> 136.5 MB INT8 ONNX (3-output) + crf_params.{npz,json} exporter
 │   │   ├── crf_model.py          # mmBERT-small + CharCNNFusion + ByteBoundaryHead + FakeInt8Linear QAT + CRF
 │   │   ├── gemma4_teacher.py     # Offline google/gemma-4-E2B-it LoRA teacher
@@ -67,9 +68,9 @@ Rather than hand-writing regex patches whenever a failure appeared, we ran **15 
 │   │   ├── taxonomy.py           # 10 span classes (21 BIO tags), 4 rubric flags & PolicyConfig
 │   │   └── pure_neural_engine.py # Optional PyTorch GPU/MPS backend
 │   └── training/                 # Iterative adversarial training, 4-way LwF-QAT & multi-corpus pipelines
-├── rust-cli/                     # Standalone 21 MB native Rust CLI (`lacuna`, ~360 ms cold start on Apple M5 Pro)
+├── rust-cli/                     # Standalone 21 MB native Rust CLI (`lacuna`, ~220 ms cached cold start & ~66 MB peak RAM on Apple M5 Pro)
 ├── eval/                         # 17 locked zero-leakage eval suites, suite_manifest.json, regression_gate.py & runners
-├── tests/                        # 69 tests: unit, real-parser syntax preservation, 40+ hard negs, clean-codebase sweep, 20 KB seams, gate, installer & Rust parity
+├── tests/                        # 70 tests: unit, real-parser syntax preservation, 40+ hard negs, clean-codebase sweep, 20 KB seams, cache pruning, gate, installer & Rust parity
 ├── website/                      # Static landing page (https://lacuna-scanner.vercel.app/)
 ├── checkpoints/v4_onnx/          # Exported v4 QAT INT8 ONNX model bundle (136.5 MB, gitignored)
 ├── docs/                         # Detailed usage & architecture guides
