@@ -6,7 +6,7 @@ class Lacuna < Formula
 
   desc "100% pure-neural multilingual secret scanner & pipeable redactor CLI"
   homepage "https://github.com/leverage-computer/lacuna"
-  url "https://files.pythonhosted.org/packages/source/l/lacuna-scanner/lacuna_scanner-1.0.4.tar.gz"
+  url "https://files.pythonhosted.org/packages/source/l/lacuna-scanner/lacuna_scanner-1.1.0.tar.gz"
   sha256 "<REPLACE_WITH_SDIST_SHA256>"
   license "Apache-2.0"
 
@@ -20,7 +20,7 @@ class Lacuna < Formula
 
   def caveats
     <<~EOS
-      On first run, lacuna downloads the ~136 MB INT8 ONNX model from Hugging Face Hub
+      On first run, lacuna downloads the ~298 MB INT8 ONNX model from Hugging Face Hub
       into ~/.cache/lacuna/. To pre-download weights for offline use:
         lacuna download
     EOS

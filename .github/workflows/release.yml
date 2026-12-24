@@ -146,13 +146,13 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Optionally package v5 ONNX model bundle from HF Hub
+      - name: Optionally package v6 ONNX model bundle from HF Hub
         env:
           HF_MODEL_REPO: ${{ vars.HF_MODEL_REPO }}
           HF_MODEL_REV: ${{ vars.HF_MODEL_REVISION || 'main' }}
         run: |
           if [ -n "${HF_MODEL_REPO}" ]; then
-            echo "Fetching v5 ONNX model bundle from ${HF_MODEL_REPO}@${HF_MODEL_REV}..."
+            echo "Fetching v6 ONNX model bundle from ${HF_MODEL_REPO}@${HF_MODEL_REV}..."
             mkdir -p model-stage
             for f in config.json crf_params.json crf_params.npz tokenizer.json model_int8.onnx; do
               curl -fsSL --retry 3 "https://huggingface.co/${HF_MODEL_REPO}/resolve/${HF_MODEL_REV}/${f}" -o "model-stage/${f}"
@@ -167,10 +167,10 @@ jobs:
               assert actual == expected, f"SHA-256 mismatch: {actual} != {expected}"
               print(f"Verified model_int8.onnx SHA-256: {actual}")
           PY
-            tar -czf release-assets/lacuna-model-v5.tar.gz -C model-stage .
-            (cd release-assets && sha256sum lacuna-model-v5.tar.gz > lacuna-model-v5.tar.gz.sha256)
+            tar -czf release-assets/lacuna-model-v6.tar.gz -C model-stage .
+            (cd release-assets && sha256sum lacuna-model-v6.tar.gz > lacuna-model-v6.tar.gz.sha256)
           else
-            echo "Using hosted model-v5 GitHub Release asset for model weights."
+            echo "Using hosted model-v6 GitHub Release asset for model weights."
           fi
 
       - name: Generate unified checksums.txt
@@ -197,7 +197,7 @@ jobs:
             - **Linux x86_64** (`x86_64-unknown-linux-gnu`)
             - **Linux ARM64** (`aarch64-unknown-linux-gnu`)
 
-            Both the binary and the v5 QAT INT8 ONNX model bundle (hosted on Hugging Face [`leverage-computer/lacuna`](https://huggingface.co/leverage-computer/lacuna), pinned `v5` revision with `reduce_range=True` for cross-CPU x86_64 AVX2/VNNI & ARM64 parity) are SHA-256 verified during installation.
+            Both the binary and the v6 `mmBERT-base` QAT INT8 ONNX model bundle (hosted on Hugging Face [`leverage-computer/lacuna`](https://huggingface.co/leverage-computer/lacuna), pinned `v6` revision with `reduce_range=True` for cross-CPU x86_64 AVX2/VNNI & ARM64 parity) are SHA-256 verified during installation.
           files: |
             release-assets/*.tar.gz
             release-assets/checksums.txt

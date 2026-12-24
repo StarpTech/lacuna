@@ -8,8 +8,9 @@ Covers every single one of Lacuna's 10 taxonomy classes (`SPAN_LABELS`):
      (allowed / 0% FPR) must succeed together.
   3. Runs a 10-class surgical mixed-context matrix where a real secret and a benign
      lookalike appear in the SAME document (secret scrubbed, benign lookalike preserved).
-  4. Verifies closed v4->v5 contrastive fixes (`curl_x_request_id_vs_bearer`) and tracks
-     remaining known v5/v1.0.4 asymmetries via strict xfail for future generations.
+  4. Verifies all closed v4->v5->v6 contrastive asymmetry fixes (`curl_x_request_id_vs_bearer`,
+     `k8s_configmap_b64_json_vs_secret`, `heroku_app_id_vs_heroku_api_key`, and
+     `stripe_webhook_endpoint_we_vs_whsec`) as permanently locked passing tests (zero xfails).
   5. Verifies `evaluate_predictions` pair-accuracy metrics and `regression_gate` X10 gating.
 """
 
@@ -302,8 +303,8 @@ CLOSED_V5_ASYMMETRIES: list[tuple[str, str, str]] = [
 ]
 
 
-# Remaining known v5 / v1.0.4 contrastive FP asymmetries exposed by X10 (strict xfail -> auto-alerts when Gen 17 fixes them!)
-KNOWN_V5_ASYMMETRIES: list[tuple[str, str, str]] = [
+# Contrastive FP asymmetries closed by v6 / Gen 17 (mmBERT-base) — permanently locked as passing!
+CLOSED_V6_ASYMMETRIES: list[tuple[str, str, str]] = [
     (
         "k8s_configmap_b64_json_vs_secret",
         "apiVersion: v1\nkind: Secret\nmetadata:\n  name: prod-db\ndata:\n  database_url: "
@@ -427,16 +428,16 @@ def test_v5_closed_contrastive_asymmetries(shield: Lacuna, name: str, pos_text: 
     assert d_neg.action == "allow", f"[{name}] Benign twin regressed to FP: spans={[(s.label, s.text) for s in d_neg.spans]}"
 
 
-@pytest.mark.xfail(strict=True, reason="Known v5/v1.0.4 contrastive FP asymmetry exposed by X10 — tracked for Gen 17")
 @pytest.mark.parametrize(
     "name,pos_text,neg_text",
-    KNOWN_V5_ASYMMETRIES,
-    ids=[c[0] for c in KNOWN_V5_ASYMMETRIES],
+    CLOSED_V6_ASYMMETRIES,
+    ids=[c[0] for c in CLOSED_V6_ASYMMETRIES],
 )
-def test_known_v5_contrastive_asymmetries_tracked(shield: Lacuna, name: str, pos_text: str, neg_text: str):
+def test_v6_closed_contrastive_asymmetries(shield: Lacuna, name: str, pos_text: str, neg_text: str):
+    """All 3 remaining X10 v5 asymmetries are permanently closed by v6 / Gen 17 (mmBERT-base)."""
     assert shield.redact(pos_text).action == "redact", f"[{name}] Positive half regressed"
     d_neg = shield.redact(neg_text)
-    assert d_neg.action == "allow", f"[{name}] Benign twin still FP: spans={[(s.label, s.text) for s in d_neg.spans]}"
+    assert d_neg.action == "allow", f"[{name}] Benign twin regressed to FP: spans={[(s.label, s.text) for s in d_neg.spans]}"
 
 
 def test_evaluate_predictions_computes_strict_pair_accuracy_and_categories():

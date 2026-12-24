@@ -11,10 +11,10 @@
 #   --repo <owner/repo>       GitHub repo hosting releases      (env: LACUNA_REPO)
 #   --version <vX.Y.Z|latest> Release tag to install            (env: LACUNA_VERSION, default: latest)
 #   --install-dir <dir>       Binary install directory          (env: LACUNA_INSTALL_DIR, default: ~/.local/bin)
-#   --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v5_onnx)
+#   --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v6_onnx)
 #   --hf-repo <org/repo>      Hugging Face model repo           (env: LACUNA_HF_REPO, default: leverage-computer/lacuna)
-#   --hf-rev <rev>            Pinned Hugging Face revision/tag  (env: LACUNA_HF_REVISION, default: v5 pinned SHA)
-#   --no-model                Install binary only (skip ~150 MB model download)
+#   --hf-rev <rev>            Pinned Hugging Face revision/tag  (env: LACUNA_HF_REVISION, default: v6 pinned SHA)
+#   --no-model                Install binary only (skip ~300 MB model download)
 #   --force-model             Re-download model weights even if already cached
 #   --uninstall               Remove installed binary and cached model bundle
 #   --keep-model              With --uninstall, keep cached model weights on disk
@@ -25,13 +25,13 @@ set -eu
 
 REPO="${LACUNA_REPO:-leverage-computer/lacuna}"
 VERSION="${LACUNA_VERSION:-latest}"
-MODEL_TAG="${LACUNA_MODEL_TAG:-model-v5}"
+MODEL_TAG="${LACUNA_MODEL_TAG:-model-v6}"
 INSTALL_DIR="${LACUNA_INSTALL_DIR:-${HOME}/.local/bin}"
 XDG_CACHE_BASE="${XDG_CACHE_HOME:-${HOME}/.cache}"
-MODEL_DIR="${LACUNA_MODEL_DIR:-${XDG_CACHE_BASE}/lacuna/v5_onnx}"
+MODEL_DIR="${LACUNA_MODEL_DIR:-${XDG_CACHE_BASE}/lacuna/v6_onnx}"
 DEFAULT_HF_REPO="leverage-computer/lacuna"
-DEFAULT_HF_REV="31e2b228fda883bdbeafce4b5ee79cba49daecc6"
-DEFAULT_MODEL_INT8_SHA256="e0f33c85040be1c9d7e9b4ce838356aab6a00d955c6d57c7769cb0b90bfe3852"
+DEFAULT_HF_REV="c55ab358b5f28a3eeea7260534008b57891db7af"
+DEFAULT_MODEL_INT8_SHA256="7275b162a7d2dfa56f32d2b447558d6add335f854af789e0953f5ba5d3789623"
 HF_REPO="${LACUNA_HF_REPO:-${DEFAULT_HF_REPO}}"
 HF_REV="${LACUNA_HF_REVISION:-${DEFAULT_HF_REV}}"
 INSTALL_MODEL="1"
@@ -39,7 +39,7 @@ FORCE_MODEL="0"
 UNINSTALL="0"
 KEEP_MODEL="0"
 LOCAL_DIST=""
-MODEL_ARCHIVE="lacuna-model-v5.tar.gz"
+MODEL_ARCHIVE="lacuna-model-v6.tar.gz"
 
 usage() {
     cat <<'EOF'
@@ -55,10 +55,10 @@ Options (CLI flags or environment variables):
   --repo <owner/repo>       GitHub repo hosting releases      (env: LACUNA_REPO)
   --version <vX.Y.Z|latest> Release tag to install            (env: LACUNA_VERSION, default: latest)
   --install-dir <dir>       Binary install directory          (env: LACUNA_INSTALL_DIR, default: ~/.local/bin)
-  --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v5_onnx)
+  --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v6_onnx)
   --hf-repo <org/repo>      Hugging Face model repo           (env: LACUNA_HF_REPO, default: leverage-computer/lacuna)
-  --hf-rev <rev>            Pinned Hugging Face revision/tag  (env: LACUNA_HF_REVISION, default: v5 pinned SHA)
-  --no-model                Install binary only (skip ~150 MB model download)
+  --hf-rev <rev>            Pinned Hugging Face revision/tag  (env: LACUNA_HF_REVISION, default: v6 pinned SHA)
+  --no-model                Install binary only (skip ~300 MB model download)
   --force-model             Re-download model weights even if already cached
   --uninstall               Remove installed binary and cached model bundle
   --keep-model              With --uninstall, keep cached model weights on disk
@@ -292,7 +292,7 @@ chmod 755 "${INSTALL_DIR}/lacuna.tmp"
 mv -f "${INSTALL_DIR}/lacuna.tmp" "${INSTALL_DIR}/lacuna"
 log "Installed binary -> ${INSTALL_DIR}/lacuna"
 
-# Install v5 QAT INT8 ONNX model bundle (~150 MB) from Hugging Face Hub unless --no-model was passed
+# Install v6 QAT INT8 ONNX model bundle (~300 MB, mmBERT-base) from Hugging Face Hub unless --no-model was passed
 if [ "$INSTALL_MODEL" = "1" ]; then
     if [ "$FORCE_MODEL" != "1" ] && [ -f "${MODEL_DIR}/model_int8.onnx" ] && [ -f "${MODEL_DIR}/crf_params.json" ] && [ -f "${MODEL_DIR}/tokenizer.json" ]; then
         log "Model bundle already present at ${MODEL_DIR} (skipping download; pass --force-model to refresh)."
@@ -312,7 +312,7 @@ if [ "$INSTALL_MODEL" = "1" ]; then
                 HF_STAGE="${TMP_DIR}/hf-model"
                 mkdir -p "$HF_STAGE"
                 HF_BASE="https://huggingface.co/${HF_REPO}/resolve/${HF_REV}"
-                log "Downloading v5 ONNX model bundle (~150 MB) from Hugging Face (${HF_REPO}@${HF_REV})..."
+                log "Downloading v6 ONNX model bundle (~300 MB) from Hugging Face (${HF_REPO}@${HF_REV})..."
                 hf_dl_ok="1"
                 for fname in config.json crf_params.json crf_params.npz tokenizer_config.json tokenizer.json model_int8.onnx; do
                     if [ "$fname" = "model_int8.onnx" ] || [ "$fname" = "tokenizer.json" ]; then
@@ -355,7 +355,7 @@ if [ "$INSTALL_MODEL" = "1" ]; then
             if [ "$hf_ok" != "1" ]; then
                 MODEL_URL="${BASE_URL}/${MODEL_ARCHIVE}"
                 MODEL_BASE_URL="https://github.com/${REPO}/releases/download/${MODEL_TAG}"
-                log "Downloading v5 ONNX model bundle (~120 MB) from GitHub Releases..."
+                log "Downloading v6 ONNX model bundle (~300 MB) from GitHub Releases..."
                 use_release_model="0"
                 if [ -f "${TMP_DIR}/checksums.txt" ]; then
                     if awk -v f="$MODEL_ARCHIVE" '$2 == f || $2 == ("*" f) {found=1; exit} END {exit !found}' "${TMP_DIR}/checksums.txt"; then
@@ -378,7 +378,7 @@ if [ "$INSTALL_MODEL" = "1" ]; then
                     tar -xzf "${TMP_DIR}/${MODEL_ARCHIVE}" -C "$MODEL_DIR"
                     log "Installed model bundle -> ${MODEL_DIR}"
                 else
-                    err "Failed downloading v5 model bundle from Hugging Face (${HF_REPO}@${HF_REV}) or GitHub Releases (${MODEL_TAG})."
+                    err "Failed downloading v6 model bundle from Hugging Face (${HF_REPO}@${HF_REV}) or GitHub Releases (${MODEL_TAG})."
                 fi
             fi
         fi

@@ -30,40 +30,54 @@ jobs:
       - name: Log runner CPU model and AVX/VNNI capabilities
         run: lscpu | grep -iE "(Model name|Architecture|Flags)" | head -n 5 || true
 
-      - name: Cache v5 ONNX model weights
+      - name: Cache v6 ONNX model weights
         uses: actions/cache@v4
         with:
-          path: ~/.cache/lacuna/v5_onnx
-          key: lacuna-model-v5
+          path: ~/.cache/lacuna/v6_onnx
+          key: lacuna-model-v6
 
-      - name: Download v5 ONNX model bundle (if not cached)
+      - name: Download v6 ONNX model bundle (if not cached)
         run: |
-          if [ ! -f ~/.cache/lacuna/v5_onnx/model_int8.onnx ]; then
+          if [ ! -f ~/.cache/lacuna/v6_onnx/model_int8.onnx ]; then
             .venv/bin/lacuna download
           fi
 
-      - name: Run full test suite (unit, syntax-preservation, hard-negatives, adversarial, e2e)
+      - name: Run full test suite (unit, syntax-preservation, hard-negatives, invariance, contrastive pairs, adversarial, e2e)
         run: PYTHONPATH=src:. .venv/bin/pytest -v tests/
 
-      - name: Run locked X9 chat/IDs/IBAN/single-span suite (x86_64 INT8 parity)
+      - name: Run locked X9 chat/IDs/IBAN/single-span & X10 10-class contrastive suites (x86_64 INT8 parity)
         run: |
-          .venv/bin/lacuna benchmark --suites x9 --json-out /tmp/ci_x9.json
+          .venv/bin/lacuna benchmark --suites x9,x10 --json-out /tmp/ci_x9_x10.json
           .venv/bin/lacuna benchmark --check-leakage
           PYTHONPATH=src:. .venv/bin/python - <<'PY'
           import json
-          data = json.loads(open("/tmp/ci_x9.json", encoding="utf-8").read())["suites"]["x9-chat-ids"]["lacuna"]
-          splits = len(data.get("span_split_ids", []))
+          suites = json.loads(open("/tmp/ci_x9_x10.json", encoding="utf-8").read())["suites"]
+          x9 = suites["x9-chat-ids"]["lacuna"]
+          splits = len(x9.get("span_split_ids", []))
           print(
-              f"x86_64 X9: F1={data['prompt_f1']*100:.2f}% "
-              f"Rec={data['prompt_recall']*100:.2f}% "
-              f"FPR={data['benign_fpr']*100:.2f}% "
-              f"Exact={data['exact_span_f1']*100:.2f}% "
+              f"x86_64 X9: F1={x9['prompt_f1']*100:.2f}% "
+              f"Rec={x9['prompt_recall']*100:.2f}% "
+              f"FPR={x9['benign_fpr']*100:.2f}% "
+              f"Exact={x9['exact_span_f1']*100:.2f}% "
               f"Splits={splits}"
           )
-          assert data["prompt_recall"] >= 0.99, f"x86_64 X9 recall regressed: {data['prompt_recall']}"
-          assert data["prompt_f1"] >= 0.94, f"x86_64 X9 F1 regressed: {data['prompt_f1']}"
-          assert data["exact_span_f1"] >= 0.93, f"x86_64 X9 Exact Span F1 regressed: {data['exact_span_f1']}"
+          assert x9["prompt_recall"] >= 0.99, f"x86_64 X9 recall regressed: {x9['prompt_recall']}"
+          assert x9["prompt_f1"] >= 0.95, f"x86_64 X9 F1 regressed: {x9['prompt_f1']}"
+          assert x9["exact_span_f1"] >= 0.94, f"x86_64 X9 Exact Span F1 regressed: {x9['exact_span_f1']}"
           assert splits == 0, f"x86_64 X9 single-span splits regressed: {splits}"
+
+          x10 = suites["x10-pairs"]["lacuna"]
+          print(
+              f"x86_64 X10: F1={x10['prompt_f1']*100:.2f}% "
+              f"Rec={x10['prompt_recall']*100:.2f}% "
+              f"FPR={x10['benign_fpr']*100:.2f}% "
+              f"PairAcc={x10['pair_accuracy']*100:.2f}% "
+              f"Exact={x10['exact_span_f1']*100:.2f}%"
+          )
+          assert x10["prompt_recall"] >= 0.99, f"x86_64 X10 recall regressed: {x10['prompt_recall']}"
+          assert x10["pair_accuracy"] >= 0.94, f"x86_64 X10 Pair Acc regressed: {x10['pair_accuracy']}"
+          assert x10["prompt_f1"] >= 0.96, f"x86_64 X10 F1 regressed: {x10['prompt_f1']}"
+          assert x10["exact_span_f1"] >= 0.94, f"x86_64 X10 Exact Span F1 regressed: {x10['exact_span_f1']}"
           PY
 
       - name: Build wheel and sdist cleanly

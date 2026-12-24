@@ -1,7 +1,7 @@
-"""Lacuna: Sub-10ms 100% Pure-Neural Multilingual Secret Scanner & Redactor.
+"""Lacuna: Fast 100% Pure-Neural Multilingual Secret Scanner & Redactor.
 
 Zero-PyTorch default runtime: uses `onnxruntime` + Rust `tokenizers` + pure-NumPy Linear-Chain CRF
-(~136 MB INT8 model, ~35 MB dependencies, ~4-10 ms inference, zero regex, zero heuristics).
+(`mmBERT-base`, ~298 MB INT8 model, ~35 MB dependencies, ~6-15 ms CPU inference, zero regex, zero heuristics).
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from typing import Any
 from lacuna.redactor import AuditFinding, RedactionVault, LacunaDecision
 from lacuna.taxonomy import ActionMode, DetectedSpan, PolicyConfig
 
-__version__ = "1.0.4"
+__version__ = "1.1.0"
 
 _LAZY_ONNX_EXPORTS = {
     "OnnxCRFEngine",
@@ -36,8 +36,8 @@ def __getattr__(name: str) -> Any:
 class Lacuna:
     """High-level ergonomic entrypoint for Lacuna.
 
-    Defaults to the zero-PyTorch ONNX + NumPy CRF engine (`backend="onnx"`, ~136 MB INT8,
-    ~4-10 ms on Apple Silicon CPU / ~9-13 ms on 2-vCPU Linux). Pass `backend="torch"`
+    Defaults to the zero-PyTorch ONNX + NumPy CRF engine (`backend="onnx"`, ~298 MB INT8 `mmBERT-base`,
+    ~6-15 ms on Apple Silicon CPU). Pass `backend="torch"`
     (requires `pip install lacuna-scanner[torch]`) to run on Apple Silicon MPS or NVIDIA CUDA GPUs.
     """
 

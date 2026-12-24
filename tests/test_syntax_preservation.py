@@ -96,6 +96,12 @@ SYNTAX_CASES: list[tuple[str, str, str, list[str]]] = [
         [_GHP, "cobalt-ridge-842!"],
     ),
     (
+        "json_symbol_leading_secret",
+        "json",
+        '{"secret": "!GH&&dwedwe", "ok": true}',
+        ["!GH&&dwedwe"],
+    ),
+    (
         "json_secret_array",
         "json",
         '{"keys": ["' + _WH1 + '", "' + _XOXB + '"]}',

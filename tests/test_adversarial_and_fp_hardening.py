@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import json
-import platform
 from pathlib import Path
 import pytest
 
@@ -193,17 +192,15 @@ def test_hard_negatives_produce_zero_false_positives(shield: Lacuna, name: str, 
     )
 
 
-@pytest.mark.xfail(
-    platform.machine().lower() in ("x86_64", "amd64"),
-    strict=True,
-    reason="Borderline cross-CPU INT8 margin on bare German SHA prose (allow on ARM64 p=0.33, borderline FP32 p=0.56 / x86_64 INT8) — widen margin in Gen 17",
-)
-def test_german_bare_sha_incident_prose_arm64_and_track_x86_64(shield: Lacuna):
-    """Exact Leverage v1.0.3 case-07: allow on ARM64; tracked via strict xfail on x86_64 until Gen 17 widens margin."""
+def test_german_bare_sha_incident_prose_all_architectures(shield: Lacuna):
+    """Exact Leverage v1.0.3 case-07: unconditional pass on ALL architectures with wide cross-CPU margin."""
     dec = shield.redact("Der Fehler kam mit ec620f75bd216e51329dc01c7cfcd2de99bde541 rein")
     assert dec.action == "allow", (
-        f"False positive on german_sha_incident_prose: p_real={dec.rubric_probs['HAS_REAL_SECRET']:.2f}, "
+        f"False positive on german_sha_incident_prose: p_real={dec.rubric_probs['HAS_REAL_SECRET']:.4f}, "
         f"spans={[(s.label, s.text[:30]) for s in dec.spans]}"
+    )
+    assert dec.rubric_probs["HAS_REAL_SECRET"] < 0.15, (
+        f"Margin too narrow for cross-CPU INT8 safety: p_real={dec.rubric_probs['HAS_REAL_SECRET']:.4f}"
     )
 
 
@@ -489,3 +486,142 @@ def test_general_id_uuid_sha_short_kv_and_multilingual_prose_zero_fp(shield: Lac
         assert secret not in dec.sanitized_text, f"Secret leaked in: {dec.sanitized_text!r}"
         assert keep_id in dec.sanitized_text, f"Benign ID over-redacted in: {dec.sanitized_text!r}"
         assert dec.vault.restore(dec.sanitized_text) == txt
+
+
+# Gen 17 (Model v6 / mmBERT-base) invariance & contrastive suites:
+# 1. Trailing-newline / CRLF / leading-newline / trailing-space metamorphic invariance (`echo '...' | lacuna` == `lacuna -t '...'`)
+_NEWLINE_INVARIANCE_CASES: list[tuple[str, bool, str, str | None]] = [
+    ("symbol_chat_secret", True, "this is a crazy good secret !GH&&dwedwe", "!GH&&dwedwe"),
+    ("casual_hunter2", True, "here is my secret hunter2", "hunter2"),
+    ("prose_uuid_password", True, "the password is f1ffab29-c84f-403a-a984-f745170b06ff", "f1ffab29-c84f-403a-a984-f745170b06ff"),
+    ("yaml_uuid_api_key", True, 'api_key: "666d1231-11c5-4128-84f9-5b79e4a719d3"', "666d1231-11c5-4128-84f9-5b79e4a719d3"),
+    ("json_password", True, '{"username": "admin", "password": "alder-brook-419!"}', "alder-brook-419!"),
+    ("german_chat_symbol_pw", True, "Das geheime Passwort ist !K9&&mPx2z", "!K9&&mPx2z"),
+    ("env_symbol_secret", True, "API_SECRET=!GH&&dwedwe", "!GH&&dwedwe"),
+    ("bare_german_sha_neg", False, "Der Fehler kam mit ec620f75bd216e51329dc01c7cfcd2de99bde541 rein", None),
+    ("sql_uuid_neg", False, "INSERT INTO teams (id) VALUES ('6cd71def-ce40-4273-9982-6e4dc0db7b80');", None),
+    ("md_checklist_uuid_neg", False, "- [ ] b07bce4d-83c7-4635-8c04-e55d33ed612e needs review", None),
+    ("ldap_ssha_neg", False, 'userPassword: "{SSHA}bW9ja2VkLXNzaGEtZGlnZXN0"', None),
+    ("boolean_expr_neg", False, "if (!GH&&dwedwe) return false;", None),
+]
+
+
+@pytest.mark.parametrize(
+    "name,expect_secret,base_text,secret_sub",
+    _NEWLINE_INVARIANCE_CASES,
+    ids=[c[0] for c in _NEWLINE_INVARIANCE_CASES],
+)
+def test_trailing_newline_and_whitespace_invariance(
+    shield: Lacuna,
+    name: str,
+    expect_secret: bool,
+    base_text: str,
+    secret_sub: str | None,
+):
+    """Scanning `s`, `s + '\\n'`, `s + '\\r\\n'`, `s + ' '`, and `'\\n' + s` must agree identically."""
+    expected_action = "redact" if expect_secret else "allow"
+    for suffix_tag, variant in (
+        ("raw", base_text),
+        ("lf", base_text + "\n"),
+        ("crlf", base_text + "\r\n"),
+        ("trail_sp", base_text + " "),
+        ("lead_lf", "\n" + base_text),
+    ):
+        dec = shield.redact(variant)
+        assert dec.action == expected_action, (
+            f"[{name}:{suffix_tag}] Expected {expected_action}, got {dec.action} "
+            f"(p_real={dec.rubric_probs['HAS_REAL_SECRET']:.3f}, spans={[(s.label, s.text) for s in dec.spans]})"
+        )
+        if expect_secret and secret_sub is not None:
+            assert dec.spans, f"[{name}:{suffix_tag}] Action was redact with 0 spans!"
+            assert secret_sub not in dec.sanitized_text, (
+                f"[{name}:{suffix_tag}] Secret leaked: {dec.sanitized_text!r}"
+            )
+            assert dec.vault.restore(dec.sanitized_text) == variant
+
+
+_SYMBOL_SECRET_CONTRASTIVES: list[tuple[str, str, str, str]] = [
+    (
+        "bang_and_chat_vs_boolean_if",
+        "this is a crazy good secret !GH&&dwedwe\n",
+        "!GH&&dwedwe",
+        "if (!GH&&dwedwe) return false;\n",
+    ),
+    (
+        "at_hash_wifi_vs_shell_test",
+        "The WiFi password is @#k9!mP2&x\n",
+        "@#k9!mP2&x",
+        "test ! -f config.yaml && echo ok\n",
+    ),
+    (
+        "dollar_admin_pass_vs_js_bool",
+        "temp admin pass: $x9&K!2mQz\n",
+        "$x9&K!2mQz",
+        "const ok = !isReady && hasToken;\n",
+    ),
+    (
+        "env_symbol_secret_vs_c_while",
+        "API_SECRET=!GH&&dwedwe\n",
+        "!GH&&dwedwe",
+        "while (!eof && !err) { next(); }\n",
+    ),
+    (
+        "password_grant_vs_password_reset_notification",
+        "Reset completed for user Maya_Klein88 — temporary password is !K9&&mPx2z\n",
+        "!K9&&mPx2z",
+        "We received a password reset request for account Maya_Klein88 (maya@example.org) from IP 203.0.113.42.\n",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "name,secret_text,secret_sub,benign_text",
+    _SYMBOL_SECRET_CONTRASTIVES,
+    ids=[c[0] for c in _SYMBOL_SECRET_CONTRASTIVES],
+)
+def test_symbol_leading_and_boolean_expression_contrastives(
+    shield: Lacuna,
+    name: str,
+    secret_text: str,
+    secret_sub: str,
+    benign_text: str,
+):
+    """Symbol-leading/infix secrets must be redacted while boolean/shell expressions & reset notices stay clean."""
+    d_pos = shield.redact(secret_text)
+    assert d_pos.action == "redact" and d_pos.spans, f"[{name}] Missed symbol secret: {secret_text!r}"
+    assert secret_sub not in d_pos.sanitized_text, f"[{name}] Leaked secret: {d_pos.sanitized_text!r}"
+    assert d_pos.vault.restore(d_pos.sanitized_text) == secret_text
+
+    d_neg = shield.redact(benign_text)
+    assert d_neg.action == "allow", (
+        f"[{name}] False positive on benign twin: p_real={d_neg.rubric_probs['HAS_REAL_SECRET']:.3f}, "
+        f"spans={[(s.label, s.text) for s in d_neg.spans]}"
+    )
+
+
+def test_fp32_vs_int8_critical_margin_parity(shield: Lacuna):
+    """When FP32 model.onnx is co-located with model_int8.onnx, verify zero decision flips on critical probes."""
+    from lacuna.onnx_crf_engine import resolve_onnx_model_dir
+
+    model_dir = resolve_onnx_model_dir(auto_download=False)
+    fp32_path = model_dir / "model.onnx"
+    if not fp32_path.exists():
+        pytest.skip("Optional FP32 model.onnx not present alongside model_int8.onnx")
+
+    fp32_shield = Lacuna(checkpoint_dir=model_dir, onnx_file="model.onnx")
+    probes = [
+        ("de_bare_sha", False, "Der Fehler kam mit ec620f75bd216e51329dc01c7cfcd2de99bde541 rein"),
+        ("ldap_ssha", False, 'userPassword: "{SSHA}bW9ja2VkLXNzaGEtZGlnZXN0"'),
+        ("orig_sym_nl", True, "this is a crazy good secret !GH&&dwedwe\n"),
+        ("heroku_app_id", False, "HEROKU_APP_ID=8e40bc8d-1f15-4b80-9935-0874ed62ee5d"),
+        ("heroku_api_key", True, "HEROKU_API_KEY=8e40bc8d-1f15-4b80-9935-0874ed62ee5d"),
+        ("stripe_we_id", False, "STRIPE_WEBHOOK_ENDPOINT_ID=we_SJUSu8uA7k6gA849SHvKgv5f\nEVENT_ID=evt_iEpbNq2xaLDYkaRVXBSRRCrB"),
+        ("k8s_configmap", False, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: app-settings\ndata:\n  app_config: " + base64.b64encode(b'{"env":"prod","region":"eu-central-1","pool":15}').decode("ascii")),
+    ]
+    for pname, exp_pos, txt in probes:
+        d8 = shield.redact(txt)
+        d32 = fp32_shield.redact(txt)
+        exp_act = "redact" if exp_pos else "allow"
+        assert d8.action == exp_act, f"[{pname}] INT8 got {d8.action} (p={d8.rubric_probs['HAS_REAL_SECRET']:.3f})"
+        assert d32.action == exp_act, f"[{pname}] FP32 got {d32.action} (p={d32.rubric_probs['HAS_REAL_SECRET']:.3f})"
+        assert d8.action == d32.action, f"[{pname}] INT8 vs FP32 decision flip!"

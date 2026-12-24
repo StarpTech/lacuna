@@ -8,7 +8,7 @@ This file defines non-negotiable architectural invariants, ML training disciplin
 
 1. **100% Pure Neural Runtime (Zero Regex, Zero Heuristics, Zero Allowlists):**
    - Never add regex patterns, prefix lists, entropy rules, hardcoded allowlists, or post-hoc emission-logit hacks (`emissions[:, 0] -= ...`) to `src/lacuna/` or `rust-cli/src/main.rs`.
-   - Every detection, decoy suppression, and exact byte-level span boundary must come purely from learned neural weights (`mmBERT-small` + UTF-8 byte `Char-CNN` + Learned 21-state Linear-Chain CRF + Contextual Sub-Token UTF-8 Byte-Boundary Head `char_logits`).
+   - Every detection, decoy suppression, and exact byte-level span boundary must come purely from learned neural weights (`mmBERT-base` + exact-FP32 UTF-8 byte `Char-CNN` + Learned 21-state Linear-Chain CRF + Contextual Sub-Token UTF-8 Byte-Boundary Head `char_logits`).
 2. **Ultra-Slim Zero-PyTorch Runtime:**
    - Core Python dependencies in `pyproject.toml` are strictly `onnxruntime`, `tokenizers>=0.21.0,<1.0.0` (`tokenizers==1.0.0` breaks `.no_truncation()`/`.encode()`), `numpy`, and `huggingface-hub`.
    - Keep `torch`, `transformers`, `datasets`, `onnx`, and `mlx` strictly under `[project.optional-dependencies]` (`torch` / `train`), and keep training imports lazy so `lacuna` CLI and `lacuna benchmark --check-leakage` work with zero PyTorch installed.
@@ -45,9 +45,9 @@ This file defines non-negotiable architectural invariants, ML training disciplin
    - When polishing an existing promoted generation on newly discovered edge cases, **do not** run un-anchored multi-epoch fine-tuning without teacher distillation (it erases placeholder calibration on blind suites like `X4_um_dlp_pci` and `X2_arthur_sec`).
    - Instead, use **Learning-without-Forgetting (LwF) Fake-INT8 QAT** (see `src/training/run_gen13_polish.py` / `src/training/run_gen12_robust.py`): run the previous promoted INT8 ONNX model as a frozen teacher providing token-level emission KL + 4-dim rubric KL + per-byte `char_logits` KL + gentle CRF transition anchoring on all replay rows, while training newly mined contrastives on pure ground truth.
 3. **Empirical 18-Suite & Automated Retain/Drop Regression Gate (`make gate`):**
-   - Never promote a new model generation without passing the automated Retain/Drop Regression Gate (`eval/regression_gate.py` via `make gate` / `make gate-run`) against the locked baseline audit (`eval/v5_baseline_audit.json`).
+   - Never promote a new model generation without passing the automated Retain/Drop Regression Gate (`eval/regression_gate.py` via `make gate` / `make gate-run`) against the locked baseline audit (`eval/v6_baseline_audit.json`).
    - The gate diffs every candidate across all **18 locked suites** (`Core-4`, `Blind-7`, `X8 Syntax Code`, `All-16`, **`X9 Chat/IDs/UUID/SHA/IBAN/Single-Span`** (270 rows), and **`X10 10-Class Contrastive Pairs`** (400 rows / 200 pairs)), enforces aggregate & per-suite circuit breakers (F1, FPR, Exact Span F1, real-parser `Syntax OK`, zero-increase `X9` single-span splits, `X10` Strict Pair Accuracy, CPU latency), prints exact per-row `+fixed / -regressed` IDs, and sweeps Lacuna's own clean production source files for `0` false positives.
-   - Always run `make test` (all 121 tests: unit, real-parser syntax preservation across JSON/YAML/TOML/Python/XML/INI/JS/SQL/HCL, 40+ hard-negative zero-FP checks, Gen 16 UUID secret regressions, 10-class contrastive minimal pairs & surgical mixed-context tests, clean repo source-file zero-FP sweep, metamorphic invariance, 20 KB chunk-seam straddling, Unicode UTF-8 alignment, X9/X10 builders & regression gate checks, `file_fingerprint16` interior-probe & `prune_cache_dir` checks, installer Intel Mac safety, and single- + multi-chunk Python == Rust CLI parity).
+   - Always run `make test` (all 146 zero-xfail tests: unit, real-parser syntax preservation across JSON/YAML/TOML/Python/XML/INI/JS/SQL/HCL, 40+ hard-negative zero-FP checks, bare German SHA wide-margin check, Gen 16 UUID secret regressions, Gen 17 newline/whitespace metamorphic invariance & symbol-leading/boolean contrastives, FP32 vs INT8 critical margin parity, 10-class contrastive minimal pairs & surgical mixed-context tests + all closed v5/v6 asymmetries, clean repo source-file zero-FP sweep, metamorphic invariance, 20 KB chunk-seam straddling, Unicode UTF-8 alignment, X9/X10 builders & regression gate checks, training augmentation & 7-bit QAT unit tests, `file_fingerprint16` interior-probe & `prune_cache_dir` checks, installer Intel Mac safety, and single- + multi-chunk Python == Rust CLI parity).
    - Keep `eval/suite_manifest.json` SHA-256 checksums intact (`lacuna benchmark --check-leakage` verifies both manifest integrity and 0 training-eval overlap across all 17 locked JSONL files / 18 suites).
 
 ---
@@ -114,8 +114,9 @@ Confirm `rust-cli/target/release/lacuna --version` outputs `lacuna X.Y.Z`.
 git push origin main
 git tag vX.Y.Z && git push origin vX.Y.Z
 ```
-1. Watch `.github/workflows/release.yml` complete green across the Linux CI platforms (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`) and confirm `vX.Y.Z` is marked **Latest** on GitHub Releases. (macOS Apple Silicon builds and tests run locally — package `rust-cli/target/release/lacuna` into `lacuna-vX.Y.Z-aarch64-apple-darwin.tar.gz`, refresh `checksums.txt`, and attach with `gh release upload vX.Y.Z --clobber`.)
-2. Live-test the real installer end-to-end into a temporary directory (and clean up afterwards):
+1. Watch `.github/workflows/release.yml` complete green across the Linux CI platforms (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`) and confirm `vX.Y.Z` is marked **Latest** on GitHub Releases.
+2. **Build & attach macOS Apple Silicon (`aarch64-apple-darwin`) locally (NEVER add a macOS GitHub Actions runner job):** GitHub's macOS runner minute cap is constantly tight, so macOS builds and tests intentionally run locally. After the Linux release publishes, package `rust-cli/target/release/lacuna` + `LICENSE` + `README.md` into `lacuna-vX.Y.Z-aarch64-apple-darwin.tar.gz`, download & append its SHA-256 to `checksums.txt`, and attach both with `gh release upload vX.Y.Z --clobber`.
+3. Live-test the real installer end-to-end into a temporary directory (and clean up afterwards):
    ```bash
    curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | \
      sh -s -- --install-dir /tmp/lacuna-verify-bin --model-dir /tmp/lacuna-verify-model

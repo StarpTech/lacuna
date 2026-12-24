@@ -93,19 +93,28 @@ class FakeInt8Linear(nn.Module):
     """Per-channel symmetric INT8 weight + dynamic per-token activation fake-quantization (STE) for QAT.
 
     Matches `onnxruntime.quantization.quantize_dynamic(per_channel=True, weight_type=QInt8)` while
-    keeping exact gradients flowing through straight-through estimation.
+    keeping exact gradients flowing through straight-through estimation. When `reduce_range=True`,
+    uses exact 7-bit weights (`[-64, 63]`) matching cross-CPU non-VNNI x86_64 ONNX export.
     """
 
-    def __init__(self, base: nn.Linear, quantize_activations: bool = True) -> None:
+    def __init__(
+        self,
+        base: nn.Linear,
+        quantize_activations: bool = True,
+        reduce_range: bool = False,
+    ) -> None:
         super().__init__()
         self.base = base
         self.quantize_activations = quantize_activations
+        self.reduce_range = reduce_range
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         w = self.base.weight
-        # Per-output-channel symmetric INT8 fake quantization on weights
-        w_scale = w.detach().abs().amax(dim=1, keepdim=True).clamp(min=1e-8) / 127.0
-        w_q = torch.clamp(torch.round(w / w_scale), -127.0, 127.0) * w_scale
+        # Per-output-channel symmetric INT8 (or 7-bit reduce_range) fake quantization on weights
+        qmax = 63.0 if self.reduce_range else 127.0
+        qmin = -64.0 if self.reduce_range else -127.0
+        w_scale = w.detach().abs().amax(dim=1, keepdim=True).clamp(min=1e-8) / qmax
+        w_q = torch.clamp(torch.round(w / w_scale), qmin, qmax) * w_scale
         w_ste = w + (w_q - w).detach()
 
         if self.quantize_activations:
@@ -121,7 +130,11 @@ class FakeInt8Linear(nn.Module):
         return F.linear(x_ste, w_ste, self.base.bias)
 
 
-def enable_qat_fake_int8(model: "PureNeuralMMBertCRF", quantize_activations: bool = True) -> int:
+def enable_qat_fake_int8(
+    model: "PureNeuralMMBertCRF",
+    quantize_activations: bool = True,
+    reduce_range: bool = False,
+) -> int:
     """Wrap all encoder nn.Linear layers with FakeInt8Linear (leaving heads & CRF in exact FP32)."""
     replaced = 0
 
@@ -129,7 +142,15 @@ def enable_qat_fake_int8(model: "PureNeuralMMBertCRF", quantize_activations: boo
         nonlocal replaced
         for name, child in list(mod.named_children()):
             if isinstance(child, nn.Linear):
-                setattr(mod, name, FakeInt8Linear(child, quantize_activations=quantize_activations))
+                setattr(
+                    mod,
+                    name,
+                    FakeInt8Linear(
+                        child,
+                        quantize_activations=quantize_activations,
+                        reduce_range=reduce_range,
+                    ),
+                )
                 replaced += 1
             else:
                 _walk(child)

@@ -1,9 +1,9 @@
-# Ultra-slim, zero-PyTorch CPU CLI container for Lacuna (~136 MB INT8 ONNX model, zero open ports)
+# Ultra-slim, zero-PyTorch CPU CLI container for Lacuna (~298 MB INT8 ONNX mmBERT-base model, zero open ports)
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    LACUNA_MODEL_DIR=/app/checkpoints/v5_onnx \
+    LACUNA_MODEL_DIR=/app/checkpoints/v6_onnx \
     LACUNA_ONNX_FILE=model_int8.onnx
 
 WORKDIR /app
@@ -13,13 +13,13 @@ COPY src/lacuna ./src/lacuna
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir .
 
-# Copy ONLY the compact 136.5 MB QAT INT8 ONNX model + CRF params + minified Rust tokenizer
-COPY checkpoints/v5_onnx/model_int8.onnx \
-     checkpoints/v5_onnx/crf_params.npz \
-     checkpoints/v5_onnx/crf_params.json \
-     checkpoints/v5_onnx/tokenizer.json \
-     checkpoints/v5_onnx/config.json \
-     ./checkpoints/v5_onnx/
+# Copy ONLY the 298.3 MB QAT INT8 ONNX model + CRF params + minified Rust tokenizer
+COPY checkpoints/v6_onnx/model_int8.onnx \
+     checkpoints/v6_onnx/crf_params.npz \
+     checkpoints/v6_onnx/crf_params.json \
+     checkpoints/v6_onnx/tokenizer.json \
+     checkpoints/v6_onnx/config.json \
+     ./checkpoints/v6_onnx/
 
 # Hardened non-root user
 RUN useradd --create-home --shell /bin/bash lacuna && \

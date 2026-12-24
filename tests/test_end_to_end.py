@@ -86,6 +86,28 @@ def test_cli_real_stdin_pipe_subprocess():
     assert "<REDACTED_" in p_red.stdout
     assert "# dev" in p_red.stdout
 
+    # Pipe symbol-leading casual chat secret with trailing newline (exact `echo '...' | lacuna --redact` path!)
+    p_sym = subprocess.run(
+        cmd_base + ["--redact"],
+        input="this is a crazy good secret !GH&&dwedwe\n",
+        text=True,
+        capture_output=True,
+    )
+    assert p_sym.returncode == 0
+    assert "!GH&&dwedwe" not in p_sym.stdout
+    assert "<REDACTED_" in p_sym.stdout
+
+    # Website hero contextual disambiguation example: branch stays intact, password is cut out!
+    p_hero = subprocess.run(
+        cmd_base + ["--redact"],
+        input="The branch is blue-falcon, the password is blue-falcon.\n",
+        text=True,
+        capture_output=True,
+    )
+    assert p_hero.returncode == 0
+    assert "The branch is blue-falcon," in p_hero.stdout
+    assert "the password is <REDACTED_" in p_hero.stdout
+
 
 def test_python_sdk_reversible_vault_and_adopted_betterleaks_v2_edges():
     """Verify Single-Tier Gen 9 Python SDK + adopted Betterleaks v2 edge cases (zero heuristics)."""
@@ -314,6 +336,9 @@ def test_rust_cli_exact_parity_if_built():
         ([], "Our Stripe sandbox uses test card 4242-4242-4242-4242."),
         (["--redact"], "export HTTPS_PROXY=http://svc_ci:my%21pass%402026@proxy.corp.local:3128"),
         (["--redact"], "Customer wrote card number with spaces: 4 5 3 2 - 7 1 9 0 - 3 3 8 4 - 6 2 1 1 (please do not log)."),
+        (["--redact"], "this is a crazy good secret !GH&&dwedwe\n"),
+        ([], "if (!GH&&dwedwe) return false;\n"),
+        (["--redact"], "The branch is blue-falcon, the password is blue-falcon.\n"),
         (
             ["--redact"],
             "-----BEGIN OPENSSH PRIVATE KEY-----\n"

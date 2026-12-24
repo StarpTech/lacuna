@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Lacuna: secret scanning, built for AI agents</title>
-<meta name="description" content="Open-source secret scanner built for AI agents. One tiny local model blocks or redacts secrets in prompts, file reads, and tool outputs in 4–10 ms on Apple Silicon (9–13 ms on 2-vCPU Linux), offline, with zero regex.">
+<meta name="description" content="Open-source secret scanner built for AI agents. One compact local model blocks or redacts secrets in prompts, file reads, and tool outputs in ~6–15 ms on Apple Silicon, offline, with zero regex.">
 <link rel="canonical" href="https://getlacuna.dev/">
 <meta name="robots" content="max-image-preview:large">
 
@@ -12,7 +12,7 @@
 <meta property="og:site_name" content="Lacuna">
 <meta property="og:url" content="https://getlacuna.dev/">
 <meta property="og:title" content="Lacuna: secret scanning, built for AI agents">
-<meta property="og:description" content="Open-source secret scanner built for AI agents. One tiny local model blocks or redacts secrets in prompts, file reads, and tool outputs in 4–10 ms on Apple Silicon (9–13 ms on 2-vCPU Linux), offline, with zero regex.">
+<meta property="og:description" content="Open-source secret scanner built for AI agents. One compact local model blocks or redacts secrets in prompts, file reads, and tool outputs in ~6–15 ms on Apple Silicon, offline, with zero regex.">
 <meta property="og:image" content="https://getlacuna.dev/og.png?v=4">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
@@ -20,7 +20,7 @@
 <meta property="og:image:alt" content="Lacuna: Secret scanning, built for AI agents. Below, the sentence: The branch is blue-falcon, the password is, followed by a glowing gap where the password was cut out.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Lacuna: secret scanning, built for AI agents">
-<meta name="twitter:description" content="Open-source secret scanner built for AI agents. One tiny local model blocks or redacts secrets in prompts, file reads, and tool outputs in 4–10 ms on Apple Silicon (9–13 ms on 2-vCPU Linux), offline, with zero regex.">
+<meta name="twitter:description" content="Open-source secret scanner built for AI agents. One compact local model blocks or redacts secrets in prompts, file reads, and tool outputs in ~6–15 ms on Apple Silicon, offline, with zero regex.">
 <meta name="twitter:image" content="https://getlacuna.dev/og.png?v=4">
 <meta name="twitter:image:alt" content="Lacuna: Secret scanning, built for AI agents. Below, the sentence: The branch is blue-falcon, the password is, followed by a glowing gap where the password was cut out.">
 
@@ -47,8 +47,8 @@
    "@id": "https://getlacuna.dev/#app",
    "name": "Lacuna",
    "url": "https://getlacuna.dev/",
-   "description": "Open-source secret scanner built for AI agents. One tiny local model blocks or redacts secrets in prompts, file reads, and tool outputs in 4–10 ms on Apple Silicon (9–13 ms on 2-vCPU Linux), offline, with zero regex.",
-   "softwareVersion": "1.0.4",
+   "description": "Open-source secret scanner built for AI agents. One compact local model blocks or redacts secrets in prompts, file reads, and tool outputs in ~6–15 ms on Apple Silicon, offline, with zero regex.",
+   "softwareVersion": "1.1.0",
    "keywords": "AI agent security, coding agent secret guard, prompt DLP, secret redaction, Claude Code, Codex, OpenCode, secret scanner, local ONNX",
    "image": "https://getlacuna.dev/og.png?v=4",
    "applicationCategory": "SecurityApplication",
@@ -65,7 +65,7 @@
     "Guards AI agent prompts, file reads, shell commands, and tool outputs",
     "Redacts secrets while keeping JSON, YAML, TOML, Python, XML, and SQL syntax valid",
     "Reads eight languages: English, German, French, Spanish, Portuguese, Japanese, Chinese and Korean",
-    "Runs offline on CPU in 4–10 ms on Apple M5 Pro (9–13 ms on 2-vCPU Linux) via a 21 MB Rust binary, Python library, or Docker"
+    "Runs offline on CPU in ~6–15 ms on Apple M5 Pro via a 21 MB Rust binary, Python library, or Docker"
    ]
   },
   {
@@ -94,7 +94,7 @@
 
 <main>
   <section class="hero">
-    <h1>Secret scanning, built for AI agents.<span>One tiny trained model checks every turn in about 10&nbsp;ms.</span></h1>
+    <h1>Secret scanning, built for AI agents.<span>One local model checks every turn in about 11&nbsp;ms.</span></h1>
     <p class="big cut" id="line" data-nosnippet><span>The branch is <br>blue-falcon,</span> <span>the password is <br><s><b>blue-falcon</b></s>.</span></p>
     <div class="facts">
       <p class="words" aria-hidden="true"><span lang="en">password</span> <span lang="de">Passwort</span> <span lang="fr">mot de passe</span> <span lang="es">contraseña</span> <span lang="pt">senha</span> <span lang="ja">パスワード</span> <span lang="zh">密码</span> <span lang="ko">비밀번호</span></p>
