@@ -36,9 +36,7 @@ s b { display: block; margin: -1px; padding: 1px calc(.06em + 1px); background: 
 .cut s { box-shadow: 0 0 1.1em #3d56e8b0, 0 0 .25em #6d83ffb0; animation: drift 26s linear infinite; transition: box-shadow 1.6s .5s; }
 .cut s b { transform: translateY(1.3em) rotate(4deg); opacity: 0; transition: transform .7s cubic-bezier(.5, 0, .9, .6), opacity .3s .4s; }
 @keyframes drift { to { background-position: 360px 360px; } }
-.claim { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 32px; }
 .claim strong { color: var(--ink); font-size: clamp(18px, 1.35vw, 22px); font-weight: 500; letter-spacing: -.01em; }
-.claim b { color: var(--ink); font-weight: 700; white-space: nowrap; }
 /* The languages show themselves: one word, eight times. */
 .facts { color: #7f8499; font-size: 16px; }
 .words { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 22px; margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--line); color: #c3c7d6; font-size: clamp(16px, 1.35vw, 22px); }
@@ -97,7 +95,6 @@ footer a { padding-block: 8px; }
   .hero br { display: inline; }
   .words { display: grid; grid-template-columns: repeat(4, auto); font-size: min(3.6vw, 17px); gap: 6px 8px; white-space: nowrap; }
   .claim strong { font-size: min(5.8vw, 24px); line-height: 1.3; }
-  .claim span { font-size: 15px; text-wrap: balance; }
 
   .proof, .install, .pipe, .plug { padding-top: 64px; }
   .proof, .plug { padding-bottom: 64px; }
