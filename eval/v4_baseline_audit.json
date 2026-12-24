@@ -2477,6 +2477,196 @@
         "syntax_fail_ids": [],
         "span_split_ids": []
       }
+    },
+    "x10-pairs": {
+      "description": "Locked X10: Harmonic 1-to-1 Contrastive Minimal-Pair Suite (200 pairs across all 10 secret classes)",
+      "n": 400,
+      "lacuna": {
+        "name": "Lacuna (onnx, onnx-cpu)",
+        "total": 400,
+        "prompt_recall": 1.0,
+        "prompt_precision": 0.905,
+        "prompt_f1": 0.9501,
+        "benign_fpr": 0.105,
+        "hard_negative_fpr": 0.105,
+        "span_recall": 1.0,
+        "span_precision": 0.9039,
+        "span_f1": 0.9495,
+        "p50_ms": 8.09,
+        "p95_ms": 15.37,
+        "bucket_scores": {
+          "pair:AI_API_KEY:neg": 0.85,
+          "pair:AI_API_KEY:pos": 1.0,
+          "pair:AUTH_BEARER_JWT:neg": 0.75,
+          "pair:AUTH_BEARER_JWT:pos": 1.0,
+          "pair:CLOUD_KEY:neg": 0.75,
+          "pair:CLOUD_KEY:pos": 1.0,
+          "pair:DB_CONNECTION_URI:neg": 0.75,
+          "pair:DB_CONNECTION_URI:pos": 1.0,
+          "pair:DEV_CICD_TOKEN:neg": 0.95,
+          "pair:DEV_CICD_TOKEN:pos": 1.0,
+          "pair:GENERIC_PASSWORD_SECRET:neg": 1.0,
+          "pair:GENERIC_PASSWORD_SECRET:pos": 1.0,
+          "pair:PAYMENT_SAAS_KEY:neg": 1.0,
+          "pair:PAYMENT_SAAS_KEY:pos": 1.0,
+          "pair:PRIVATE_KEY_MATERIAL:neg": 1.0,
+          "pair:PRIVATE_KEY_MATERIAL:pos": 1.0,
+          "pair:SIGNING_APP_SECRET:neg": 0.9,
+          "pair:SIGNING_APP_SECRET:pos": 1.0,
+          "pair:WEB_PII_SENSITIVE:neg": 1.0,
+          "pair:WEB_PII_SENSITIVE:pos": 1.0
+        },
+        "language_recall": {
+          "de": 1.0,
+          "en": 1.0,
+          "es": 1.0,
+          "fr": 1.0,
+          "ja": 1.0,
+          "zh": 1.0
+        },
+        "exact_span_f1": 0.9266,
+        "zero_leak_rate": 1.0,
+        "syntax_valid_rate": null,
+        "pair_accuracy": 0.895,
+        "pair_total": 200,
+        "prompt_fp_ids": [
+          "x10_cloud_key_04_neg",
+          "x10_cloud_key_05_neg",
+          "x10_cloud_key_09_neg",
+          "x10_cloud_key_10_neg",
+          "x10_cloud_key_20_neg",
+          "x10_ai_api_key_10_neg",
+          "x10_ai_api_key_15_neg",
+          "x10_ai_api_key_20_neg",
+          "x10_dev_cicd_token_15_neg",
+          "x10_db_connection_uri_01_neg",
+          "x10_db_connection_uri_05_neg",
+          "x10_db_connection_uri_10_neg",
+          "x10_db_connection_uri_15_neg",
+          "x10_db_connection_uri_20_neg",
+          "x10_auth_bearer_jwt_02_neg",
+          "x10_auth_bearer_jwt_07_neg",
+          "x10_auth_bearer_jwt_12_neg",
+          "x10_auth_bearer_jwt_16_neg",
+          "x10_auth_bearer_jwt_17_neg",
+          "x10_signing_app_secret_01_neg",
+          "x10_signing_app_secret_11_neg"
+        ],
+        "prompt_fn_ids": [],
+        "syntax_fail_ids": [],
+        "span_split_ids": [
+          "x10_ai_api_key_18_pos",
+          "x10_payment_saas_key_02_pos",
+          "x10_payment_saas_key_07_pos",
+          "x10_payment_saas_key_12_pos",
+          "x10_payment_saas_key_17_pos"
+        ],
+        "pair_fail_ids": [
+          "x10_ai_api_key_10:FP_ONLY",
+          "x10_ai_api_key_15:FP_ONLY",
+          "x10_ai_api_key_20:FP_ONLY",
+          "x10_auth_bearer_jwt_02:FP_ONLY",
+          "x10_auth_bearer_jwt_07:FP_ONLY",
+          "x10_auth_bearer_jwt_12:FP_ONLY",
+          "x10_auth_bearer_jwt_16:FP_ONLY",
+          "x10_auth_bearer_jwt_17:FP_ONLY",
+          "x10_cloud_key_04:FP_ONLY",
+          "x10_cloud_key_05:FP_ONLY",
+          "x10_cloud_key_09:FP_ONLY",
+          "x10_cloud_key_10:FP_ONLY",
+          "x10_cloud_key_20:FP_ONLY",
+          "x10_db_connection_uri_01:FP_ONLY",
+          "x10_db_connection_uri_05:FP_ONLY",
+          "x10_db_connection_uri_10:FP_ONLY",
+          "x10_db_connection_uri_15:FP_ONLY",
+          "x10_db_connection_uri_20:FP_ONLY",
+          "x10_dev_cicd_token_15:FP_ONLY",
+          "x10_signing_app_secret_01:FP_ONLY",
+          "x10_signing_app_secret_11:FP_ONLY"
+        ],
+        "category_pair_scores": {
+          "AI_API_KEY": {
+            "recall": 1.0,
+            "precision": 0.8696,
+            "f1": 0.9302,
+            "fpr": 0.15,
+            "pair_acc": 0.85,
+            "exact_span_f1": 0.8837
+          },
+          "AUTH_BEARER_JWT": {
+            "recall": 1.0,
+            "precision": 0.8,
+            "f1": 0.8889,
+            "fpr": 0.25,
+            "pair_acc": 0.75,
+            "exact_span_f1": 0.8889
+          },
+          "CLOUD_KEY": {
+            "recall": 1.0,
+            "precision": 0.8,
+            "f1": 0.8889,
+            "fpr": 0.25,
+            "pair_acc": 0.75,
+            "exact_span_f1": 0.8235
+          },
+          "DB_CONNECTION_URI": {
+            "recall": 1.0,
+            "precision": 0.8,
+            "f1": 0.8889,
+            "fpr": 0.25,
+            "pair_acc": 0.75,
+            "exact_span_f1": 0.9756
+          },
+          "DEV_CICD_TOKEN": {
+            "recall": 1.0,
+            "precision": 0.9524,
+            "f1": 0.9756,
+            "fpr": 0.05,
+            "pair_acc": 0.95,
+            "exact_span_f1": 0.9524
+          },
+          "GENERIC_PASSWORD_SECRET": {
+            "recall": 1.0,
+            "precision": 1.0,
+            "f1": 1.0,
+            "fpr": 0.0,
+            "pair_acc": 1.0,
+            "exact_span_f1": 0.9
+          },
+          "PAYMENT_SAAS_KEY": {
+            "recall": 1.0,
+            "precision": 1.0,
+            "f1": 1.0,
+            "fpr": 0.0,
+            "pair_acc": 1.0,
+            "exact_span_f1": 0.9091
+          },
+          "PRIVATE_KEY_MATERIAL": {
+            "recall": 1.0,
+            "precision": 1.0,
+            "f1": 1.0,
+            "fpr": 0.0,
+            "pair_acc": 1.0,
+            "exact_span_f1": 1.0
+          },
+          "SIGNING_APP_SECRET": {
+            "recall": 1.0,
+            "precision": 0.9091,
+            "f1": 0.9524,
+            "fpr": 0.1,
+            "pair_acc": 0.9,
+            "exact_span_f1": 0.96
+          },
+          "WEB_PII_SENSITIVE": {
+            "recall": 1.0,
+            "precision": 1.0,
+            "f1": 1.0,
+            "fpr": 0.0,
+            "pair_acc": 1.0,
+            "exact_span_f1": 1.0
+          }
+        }
+      }
     }
   }
 }

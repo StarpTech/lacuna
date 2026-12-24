@@ -58,6 +58,15 @@ def _load_x9_chat_ids(root: Path) -> list[GoldExample]:
     return load_gold_benchmark(path)
 
 
+def _load_x10_pairs(root: Path) -> list[GoldExample]:
+    path = root / "eval" / "x10_contrastive_pairs.jsonl"
+    if not path.exists():
+        from eval.build_x10_pairs import build_and_save_x10
+
+        build_and_save_x10(root=root, update_manifest=False)
+    return load_gold_benchmark(path)
+
+
 # Declarative registry: add a new suite in 1 line here!
 # Tuple: (description, loader, exclude_pii_spans)
 SUITE_REGISTRY: dict[str, tuple[str, Callable[[Path], list[GoldExample]], bool]] = {
@@ -146,14 +155,20 @@ SUITE_REGISTRY: dict[str, tuple[str, Callable[[Path], list[GoldExample]], bool]]
         _load_x9_chat_ids,
         False,
     ),
+    "x10-pairs": (
+        "Locked X10: Harmonic 1-to-1 Contrastive Minimal-Pair Suite (200 pairs across all 10 secret classes)",
+        _load_x10_pairs,
+        False,
+    ),
 }
 
 PRESETS: dict[str, list[str]] = {
-    "fast": ["creddata", "edges", "agentic", "syntax", "x9-chat-ids"],
-    "core": ["creddata", "edges", "agentic", "public", "gold", "stress", "syntax", "x9-chat-ids"],
+    "fast": ["creddata", "edges", "agentic", "syntax", "x9-chat-ids", "x10-pairs"],
+    "core": ["creddata", "edges", "agentic", "public", "gold", "stress", "syntax", "x9-chat-ids", "x10-pairs"],
     "blind": ["x1-kingfisher", "x2-arthur", "x3-yelp", "x4-umd-pci", "x5-creddetx", "x6-egemma-sec", "x7-lookalikes"],
-    "real": ["creddata", "edges", "agentic", "syntax", "x9-chat-ids", "public", "gold", "stress", "x5-creddetx", "x6-egemma-sec", "x7-lookalikes"],
+    "real": ["creddata", "edges", "agentic", "syntax", "x9-chat-ids", "x10-pairs", "public", "gold", "stress", "x5-creddetx", "x6-egemma-sec", "x7-lookalikes"],
     "x9": ["x9-chat-ids"],
+    "x10": ["x10-pairs"],
     "all": list(SUITE_REGISTRY.keys()),
 }
 
@@ -174,6 +189,7 @@ LOCKED_EVAL_FILES: tuple[str, ...] = (
     "blind_x7_lookalikes.jsonl",
     "syntax_code_eval.jsonl",
     "x9_chat_ids_regression.jsonl",
+    "x10_contrastive_pairs.jsonl",
 )
 
 
@@ -347,7 +363,7 @@ def run_cli(argv: list[str] | None = None) -> dict[str, Any]:
     }
 
     print(f"\n### Lacuna Reproducible Benchmark ({model_tag})\n")
-    print("| Suite (n) | System | Recall | Precision | Prompt F1 | Benign FPR | Span F1 | Exact F1 | Syntax OK | p50 ms |")
+    print("| Suite (n) | System | Recall | Precision | Prompt F1 | Benign FPR | Span F1 | Exact F1 | Syntax / Pair | p50 ms |")
     print("| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
 
     for sname in suite_names:
@@ -370,13 +386,30 @@ def run_cli(argv: list[str] | None = None) -> dict[str, Any]:
         rows.append((f"**{model_tag}**", r_ours))
 
         for label, rep in rows:
-            syn_str = f"{rep.syntax_valid_rate*100:.1f}%" if rep.syntax_valid_rate is not None else "—"
+            if rep.syntax_valid_rate is not None:
+                extra_str = f"Syn {rep.syntax_valid_rate*100:.1f}%"
+            elif rep.pair_accuracy is not None:
+                extra_str = f"Pair {rep.pair_accuracy*100:.1f}%"
+            else:
+                extra_str = "—"
             print(
                 f"| `{sname}` ({len(data)}) | {label} | {rep.prompt_recall*100:.1f}% | "
                 f"{rep.prompt_precision*100:.1f}% | **{rep.prompt_f1*100:.1f}%** | "
                 f"{rep.benign_fpr*100:.1f}% | {rep.span_f1*100:.1f}% | {rep.exact_span_f1*100:.1f}% | "
-                f"{syn_str} | {rep.p50_ms:.2f} |"
+                f"{extra_str} | {rep.p50_ms:.2f} |"
             )
+
+        if r_ours.category_pair_scores:
+            print(f"\n#### `{sname}` Per-Class Harmonic Contrastive Breakdown ({r_ours.pair_total} pairs, Strict Pair Acc = {r_ours.pair_accuracy*100:.1f}%)\n")
+            print("| Secret Class (20 pos / 20 neg) | Recall | Precision | F1 | Benign FPR | Strict Pair Acc | Exact Span F1 |")
+            print("| :--- | :---: | :---: | :---: | :---: | :---: | :---: |")
+            for cat, cs in r_ours.category_pair_scores.items():
+                print(
+                    f"| `{cat}` | {cs['recall']*100:.1f}% | {cs['precision']*100:.1f}% | "
+                    f"**{cs['f1']*100:.1f}%** | {cs['fpr']*100:.1f}% | "
+                    f"**{cs['pair_acc']*100:.1f}%** | {cs['exact_span_f1']*100:.1f}% |"
+                )
+            print()
 
         results["suites"][sname] = suite_res
 

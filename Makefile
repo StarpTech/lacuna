@@ -1,5 +1,5 @@
 export PATH := $(HOME)/.local/bin:/opt/homebrew/bin:$(PATH)
-.PHONY: install install-train export-onnx build-rust build-dist test test-syntax benchmark-fast benchmark-syntax benchmark-blind benchmark-x9 benchmark gate gate-run check-leakage docker-build
+.PHONY: install install-train export-onnx build-rust build-dist test test-syntax benchmark-fast benchmark-syntax benchmark-blind benchmark-x9 benchmark-x10 benchmark gate gate-run check-leakage docker-build
 
 PYTHON := .venv/bin/python
 LACUNA := .venv/bin/lacuna
@@ -43,6 +43,9 @@ benchmark-blind:
 
 benchmark-x9:
 	$(LACUNA) benchmark --suites x9
+
+benchmark-x10:
+	$(LACUNA) benchmark --suites x10 --compare betterleaks,gitleaks
 
 benchmark:
 	$(LACUNA) benchmark --suites all --compare betterleaks,gitleaks --json-out eval/latest_benchmark.json

@@ -249,6 +249,29 @@ def evaluate_gate(
         if c_spl > b_spl:
             failures.append(f"X9 single-span splits increased: {b_spl} -> {c_spl}")
 
+    if "x10-pairs" in base_s and "x10-pairs" in cand_s:
+        bx10, cx10 = base_s["x10-pairs"]["lacuna"], cand_s["x10-pairs"]["lacuna"]
+        d_x10_f1 = (cx10["prompt_f1"] - bx10["prompt_f1"]) * 100.0
+        d_x10_fpr = (cx10["benign_fpr"] - bx10["benign_fpr"]) * 100.0
+        d_x10_ex = (cx10["exact_span_f1"] - bx10["exact_span_f1"]) * 100.0
+        b_pacc = (bx10.get("pair_accuracy") or 0.0) * 100.0
+        c_pacc = (cx10.get("pair_accuracy") or 0.0) * 100.0
+        d_x10_pacc = c_pacc - b_pacc
+        print(
+            f"- **X10 10-Class Contrastive Pairs:** F1 {bx10['prompt_f1']*100:.2f}% -> **{cx10['prompt_f1']*100:.2f}%** ({d_x10_f1:+.2f}%) | "
+            f"FPR {bx10['benign_fpr']*100:.2f}% -> **{cx10['benign_fpr']*100:.2f}%** ({d_x10_fpr:+.2f}%) | "
+            f"Strict Pair Acc {b_pacc:.2f}% -> **{c_pacc:.2f}%** ({d_x10_pacc:+.2f}%) | "
+            f"Exact {bx10['exact_span_f1']*100:.2f}% -> **{cx10['exact_span_f1']*100:.2f}%**"
+        )
+        if d_x10_f1 < -0.25:
+            failures.append(f"X10 F1 regressed {d_x10_f1:+.2f}% (limit: -0.25%)")
+        if d_x10_fpr > 0.50:
+            failures.append(f"X10 FPR regressed {d_x10_fpr:+.2f}% (limit: +0.50%)")
+        if d_x10_pacc < -0.50:
+            failures.append(f"X10 Strict Pair Accuracy regressed {d_x10_pacc:+.2f}% (limit: -0.50%)")
+        if d_x10_ex < -0.50:
+            failures.append(f"X10 Exact Span F1 regressed {d_x10_ex:+.2f}% (limit: -0.50%)")
+
     if b_p50 is not None and c_p50 is not None:
         print(f"- **Core-4 CPU p50 Latency:** {b_p50:.2f} ms -> **{c_p50:.2f} ms**")
         if c_p50 > max(b_p50 * 1.25, b_p50 + 2.0):
