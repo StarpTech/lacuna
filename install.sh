@@ -292,7 +292,7 @@ chmod 755 "${INSTALL_DIR}/lacuna.tmp"
 mv -f "${INSTALL_DIR}/lacuna.tmp" "${INSTALL_DIR}/lacuna"
 log "Installed binary -> ${INSTALL_DIR}/lacuna"
 
-# Install v3 QAT INT8 ONNX model bundle (~150 MB) from Hugging Face Hub unless --no-model was passed
+# Install v4 QAT INT8 ONNX model bundle (~150 MB) from Hugging Face Hub unless --no-model was passed
 if [ "$INSTALL_MODEL" = "1" ]; then
     if [ "$FORCE_MODEL" != "1" ] && [ -f "${MODEL_DIR}/model_int8.onnx" ] && [ -f "${MODEL_DIR}/crf_params.json" ] && [ -f "${MODEL_DIR}/tokenizer.json" ]; then
         log "Model bundle already present at ${MODEL_DIR} (skipping download; pass --force-model to refresh)."
@@ -312,7 +312,7 @@ if [ "$INSTALL_MODEL" = "1" ]; then
                 HF_STAGE="${TMP_DIR}/hf-model"
                 mkdir -p "$HF_STAGE"
                 HF_BASE="https://huggingface.co/${HF_REPO}/resolve/${HF_REV}"
-                log "Downloading v3 ONNX model bundle (~150 MB) from Hugging Face (${HF_REPO}@${HF_REV})..."
+                log "Downloading v4 ONNX model bundle (~150 MB) from Hugging Face (${HF_REPO}@${HF_REV})..."
                 hf_dl_ok="1"
                 for fname in config.json crf_params.json crf_params.npz tokenizer_config.json tokenizer.json model_int8.onnx; do
                     if [ "$fname" = "model_int8.onnx" ] || [ "$fname" = "tokenizer.json" ]; then
@@ -355,7 +355,7 @@ if [ "$INSTALL_MODEL" = "1" ]; then
             if [ "$hf_ok" != "1" ]; then
                 MODEL_URL="${BASE_URL}/${MODEL_ARCHIVE}"
                 MODEL_BASE_URL="https://github.com/${REPO}/releases/download/${MODEL_TAG}"
-                log "Downloading v3 ONNX model bundle (~120 MB) from GitHub Releases..."
+                log "Downloading v4 ONNX model bundle (~120 MB) from GitHub Releases..."
                 use_release_model="0"
                 if [ -f "${TMP_DIR}/checksums.txt" ]; then
                     if awk -v f="$MODEL_ARCHIVE" '$2 == f || $2 == ("*" f) {found=1; exit} END {exit !found}' "${TMP_DIR}/checksums.txt"; then
