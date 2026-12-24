@@ -53,7 +53,9 @@ s b { display: block; margin: -1px; padding: 1px calc(.06em + 1px); background: 
 
 h2 { margin-bottom: clamp(20px, 2vw, 32px); font-size: clamp(34px, 4vw, 64px); line-height: 1.02; letter-spacing: -.04em; }
 .install { padding-bottom: 0; }
-.install p { margin-top: 18px; color: var(--soft); font-size: 16px; }
+.under { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px 32px; margin-top: 14px; color: var(--soft); font-size: 16px; }
+#ask { min-height: 44px; padding: 0 18px; border-radius: 10px; background: #12141d; color: var(--ink); }
+#ask:hover { background: #1c1f2c; }
 .cmd { display: flex; align-items: center; gap: 20px; padding: 10px 10px 10px clamp(18px, 2vw, 32px); border-radius: 16px; background: #12141d; }
 /* One line everywhere. Where it does not fit, it fades out and can be scrolled. */
 .cmd code { flex: 1; padding-block: 14px; font: clamp(14px, calc((90vw - 210px) / 54), 21px)/1.4 var(--mono); white-space: nowrap; overflow-x: auto; scrollbar-width: none; mask: linear-gradient(90deg, #000 calc(100% - 28px), #0000); }
@@ -99,7 +101,7 @@ footer a { padding-block: 8px; }
   .proof, .install, .pipe, .plug { padding-top: 64px; }
   .proof, .plug { padding-bottom: 64px; }
   .plug { padding-top: 0; }
-  .install p, .src { text-wrap: pretty; }
+  .under p, .src { text-wrap: pretty; }
   h2 { font-size: 38px; }
   .score { gap: 20px; }
   .us b { font-size: 45vw; }

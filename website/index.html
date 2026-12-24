@@ -116,7 +116,20 @@
       <code id="cmd" tabindex="0">curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh</code>
       <button id="copy" type="button">Copy</button>
     </div>
-    <p>macOS and Linux. No Python, no GPU, no account.</p>
+    <div class="under">
+      <p>macOS and Linux. No Python, no GPU, no account.</p>
+      <button id="ask" type="button" data-copy="Install Lacuna, a local secret scanner (https://github.com/leverage-computer/lacuna), and show me that it works.
+
+1. Install it:
+curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh
+
+2. If `lacuna` isn't found, add ~/.local/bin to my PATH permanently.
+
+3. Run this example (the password is made up):
+echo 'The branch is blue-falcon, the password is blue-falcon.' | lacuna --redact
+
+4. Show me the output and tell me in one sentence what Lacuna hid and what it kept.">Let your agent install it</button>
+    </div>
   </section>
 
   <section class="pipe">

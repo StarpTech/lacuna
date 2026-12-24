@@ -12,17 +12,20 @@
   setCut(still);
   if (!still) setTimeout(setCut, 1200, true);
 
-  const copy = document.getElementById('copy');
   const command = document.getElementById('cmd');
-  const label = copy.textContent;
-  copy.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(command.textContent);
-      copy.textContent = 'Copied';
-    } catch {
-      getSelection().selectAllChildren(command);
-      copy.textContent = 'Selected';
-    }
-    setTimeout(() => { copy.textContent = label; }, 2000);
-  });
+  for (const button of document.querySelectorAll('#copy, #ask')) {
+    const label = button.textContent;
+    const prompt = button.dataset.copy;
+    button.addEventListener('click', async () => {
+      button.style.minWidth = `${button.offsetWidth}px`;
+      try {
+        await navigator.clipboard.writeText(prompt ?? command.textContent);
+        button.textContent = prompt ? 'Prompt copied' : 'Copied';
+      } catch {
+        if (!prompt) getSelection().selectAllChildren(command);
+        button.textContent = prompt ? 'Copying is blocked' : 'Selected';
+      }
+      setTimeout(() => { button.textContent = label; button.style.minWidth = ''; }, 2500);
+    });
+  }
 }
