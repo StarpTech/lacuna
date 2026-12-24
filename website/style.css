@@ -37,6 +37,7 @@ s b { display: block; margin: -1px; padding: 1px calc(.06em + 1px); background: 
 @keyframes drift { to { background-position: 360px 360px; } }
 .claim { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 32px; }
 .claim strong { color: var(--ink); font-size: clamp(18px, 1.35vw, 22px); font-weight: 500; letter-spacing: -.01em; }
+.claim b { color: var(--ink); font-weight: 700; }
 /* The languages show themselves: one word, eight times. */
 .facts { color: #7f8499; font-size: 16px; }
 .words { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 22px; margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--line); color: #c3c7d6; font-size: clamp(16px, 1.35vw, 22px); }
