@@ -191,6 +191,66 @@ export default plugin.defineWindow((ctx) => {
     titlebarContribution?.Refresh()
   }
 
+  function resolveTargetForReview(req: ReviewRequest, ev?: { serverId?: unknown; directory?: unknown }): RpcTarget {
+    const server =
+      typeof ev?.serverId === "string" && ev.serverId ? ev.serverId : activeTarget().server
+    if (typeof ev?.directory === "string" && ev.directory.trim()) {
+      return { server, directory: ev.directory.trim() }
+    }
+    if (req.sessionID && typeof Sessions?.Get === "function") {
+      const sess = Sessions.Get(req.sessionID, server) ?? Sessions.Get(req.sessionID)
+      if (sess && (sess.directory || sess.serverId)) {
+        return {
+          server: sess.serverId || server,
+          directory: sess.directory || undefined,
+        }
+      }
+    }
+    const active = activeTarget()
+    return {
+      server: server || active.server,
+      directory: active.directory,
+    }
+  }
+
+  async function sendResolveReview(
+    requestId: string,
+    decision: ReviewDecision,
+    primaryTarget: RpcTarget,
+  ): Promise<{ resolved: boolean; target: RpcTarget }> {
+    const candidates: RpcTarget[] = []
+    const seen = new Set<string>()
+    const addCandidate = (t: RpcTarget) => {
+      const k = targetKey(t)
+      if (seen.has(k)) return
+      seen.add(k)
+      candidates.push(t)
+    }
+    addCandidate(primaryTarget)
+    addCandidate(activeTarget())
+    for (const t of registeredTargets.values()) addCandidate(t)
+    addCandidate({})
+
+    for (const cand of candidates) {
+      try {
+        const res = await Server.RpcAsync(
+          "lacuna",
+          "resolveReview",
+          { requestId, decision },
+          rpcOptions(cand),
+        )
+        if (!res.ok) continue
+        const out = asRecord(unwrapRpcOutput(res.json))
+        if (out?.resolved === true) {
+          return { resolved: true, target: cand }
+        }
+      } catch {
+        // Try next workspace target
+      }
+    }
+    return { resolved: false, target: primaryTarget }
+  }
+
   function enqueueReview(req: ReviewRequest, target: RpcTarget) {
     if (handledReviews.has(req.requestId)) return
     handledReviews.add(req.requestId)
@@ -211,7 +271,7 @@ export default plugin.defineWindow((ctx) => {
         }
         options.push({
           value: "block",
-          label: req.kind === "prompt" ? "Cancel" : "Withhold from model",
+          label: req.kind === "prompt" ? "Block prompt" : "Withhold from model",
           description:
             req.kind === "prompt"
               ? "Stop this prompt before it reaches the inference provider."
@@ -233,35 +293,25 @@ export default plugin.defineWindow((ctx) => {
         const decision: ReviewDecision =
           picked === "redact" || picked === "allow" || picked === "block" ? picked : "block"
 
-        await Server.RpcAsync(
-          "lacuna",
-          "resolveReview",
-          {
-            requestId: req.requestId,
-            decision,
-          },
-          rpcOptions(target),
+        const { resolved, target: resolvedTarget } = await sendResolveReview(
+          req.requestId,
+          decision,
+          target,
         )
 
-        if (decision === "redact") {
-          Toast.Success("Lacuna", `Redacted secret in ${req.target} (${req.summary})`)
-        } else if (decision === "allow") {
-          Toast.Info("Lacuna", `Allowed ${req.target} as false positive (${req.summary})`)
-        } else {
-          Toast.Info("Lacuna", `Blocked ${req.target} before inference (${req.summary})`)
+        if (resolved) {
+          if (decision === "redact") {
+            Toast.Success("Lacuna", `Redacted secret in ${req.target} (${req.summary})`)
+          } else if (decision === "allow") {
+            Toast.Info("Lacuna", `Allowed ${req.target} as false positive (${req.summary})`)
+          } else {
+            Toast.Info("Lacuna", `Blocked ${req.target} before inference (${req.summary})`)
+          }
         }
-        refreshStatus(target)
+        refreshStatus(resolvedTarget)
       })
       .catch(async () => {
-        await Server.RpcAsync(
-          "lacuna",
-          "resolveReview",
-          {
-            requestId: req.requestId,
-            decision: "block",
-          },
-          rpcOptions(target),
-        ).catch(() => {})
+        await sendResolveReview(req.requestId, "block", target).catch(() => {})
       })
   }
 
@@ -396,11 +446,7 @@ export default plugin.defineWindow((ctx) => {
   Server.OnEvent("rpc.lacuna.reviewRequested", { allServers: true }).Connect((ev) => {
     const req = normalizeReviewRequest(unwrapEventPayload(ev))
     if (!req) return
-    const target: RpcTarget = {
-      server: typeof ev?.serverId === "string" && ev.serverId ? ev.serverId : undefined,
-      directory: typeof ev?.directory === "string" && ev.directory ? ev.directory : undefined,
-    }
-    enqueueReview(req, target)
+    enqueueReview(req, resolveTargetForReview(req, ev))
   })
 
   ctx.Disposing.Connect(() => {

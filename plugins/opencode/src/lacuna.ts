@@ -813,7 +813,8 @@ export interface LacunaGuardOptions {
   onStatusChanged?: (status: GuardStatusPayload) => void | Promise<void>
 }
 
-export const DEFAULT_REVIEW_TIMEOUT_MS = 120_000
+export const DEFAULT_REVIEW_TIMEOUT_MS = 300_000
+export const MESSAGE_DECISION_TTL_MS = 300_000
 
 /**
  * Stateful, session-scoped Lacuna pre-inference guard controller used by the
@@ -832,8 +833,18 @@ export class LacunaGuardController {
     string,
     {
       payload: ReviewRequestPayload
+      messageKey?: string
       resolve: (decision: ReviewDecision) => void
       timer?: ReturnType<typeof setTimeout>
+    }
+  >()
+  private readonly messageReviews = new Map<
+    string,
+    {
+      requestId: string
+      promise: Promise<ReviewDecision>
+      decision?: ReviewDecision
+      expiresAt: number
     }
   >()
   private nextReviewId = 1
@@ -904,41 +915,92 @@ export class LacunaGuardController {
     return [...this.pendingReviews.values()].map((p) => p.payload)
   }
 
+  private pruneMessageReviews(now = Date.now()): void {
+    for (const [key, rec] of this.messageReviews.entries()) {
+      if (rec.decision !== undefined && rec.expiresAt <= now) {
+        this.messageReviews.delete(key)
+      }
+    }
+  }
+
   resolveReview(requestId: string, decision: ReviewDecision): boolean {
     const entry = this.pendingReviews.get(requestId)
     if (!entry) return false
     if (entry.timer) clearTimeout(entry.timer)
     this.pendingReviews.delete(requestId)
+    if (entry.messageKey) {
+      const msgRec = this.messageReviews.get(entry.messageKey)
+      if (msgRec && msgRec.requestId === requestId) {
+        msgRec.decision = decision
+        msgRec.expiresAt = Date.now() + MESSAGE_DECISION_TTL_MS
+      }
+    }
     entry.resolve(decision)
     return true
   }
 
-  private async askInteractiveUi(payload: ReviewRequestPayload): Promise<ReviewDecision> {
+  private async askInteractiveUi(
+    payload: ReviewRequestPayload,
+    messageKey?: string,
+  ): Promise<ReviewDecision> {
     if (!this.hasInteractiveUi() || !this.onReviewRequested) {
       return this.headlessAction
     }
-    const decisionPromise = new Promise<ReviewDecision>((resolve) => {
-      const entry: {
-        payload: ReviewRequestPayload
-        resolve: (decision: ReviewDecision) => void
-        timer?: ReturnType<typeof setTimeout>
-      } = { payload, resolve }
-      if (this.reviewTimeoutMs > 0) {
-        entry.timer = setTimeout(() => {
-          if (this.pendingReviews.delete(payload.requestId)) {
-            resolve(this.headlessAction)
-          }
-        }, this.reviewTimeoutMs)
-        if (typeof entry.timer.unref === "function") entry.timer.unref()
+
+    if (messageKey) {
+      this.pruneMessageReviews()
+      const existing = this.messageReviews.get(messageKey)
+      if (existing) {
+        if (existing.decision !== undefined) return existing.decision
+        // OpenCode Desktop retries POST /prompt after 15s (HTTP 499) with the same messageID.
+        // Re-attach to the already-open review dialog instead of emitting a duplicate popup.
+        return existing.promise
       }
-      this.pendingReviews.set(payload.requestId, entry)
+    }
+
+    let settle!: (decision: ReviewDecision) => void
+    const decisionPromise = new Promise<ReviewDecision>((resolve) => {
+      settle = resolve
     })
+    const entry: {
+      payload: ReviewRequestPayload
+      messageKey?: string
+      resolve: (decision: ReviewDecision) => void
+      timer?: ReturnType<typeof setTimeout>
+    } = { payload, messageKey, resolve: settle }
+
+    if (this.reviewTimeoutMs > 0) {
+      entry.timer = setTimeout(() => {
+        if (this.pendingReviews.delete(payload.requestId)) {
+          if (messageKey) {
+            const msgRec = this.messageReviews.get(messageKey)
+            if (msgRec && msgRec.requestId === payload.requestId) {
+              msgRec.decision = this.headlessAction
+              msgRec.expiresAt = Date.now() + MESSAGE_DECISION_TTL_MS
+            }
+          }
+          settle(this.headlessAction)
+        }
+      }, this.reviewTimeoutMs)
+      if (typeof entry.timer.unref === "function") entry.timer.unref()
+    }
+    this.pendingReviews.set(payload.requestId, entry)
+    if (messageKey) {
+      this.messageReviews.set(messageKey, {
+        requestId: payload.requestId,
+        promise: decisionPromise,
+        expiresAt: Date.now() + MESSAGE_DECISION_TTL_MS,
+      })
+    }
+
     try {
       await this.onReviewRequested(payload)
     } catch {
-      const entry = this.pendingReviews.get(payload.requestId)
-      if (entry?.timer) clearTimeout(entry.timer)
+      const cur = this.pendingReviews.get(payload.requestId)
+      if (cur?.timer) clearTimeout(cur.timer)
       this.pendingReviews.delete(payload.requestId)
+      if (messageKey) this.messageReviews.delete(messageKey)
+      settle("block")
       return "block"
     }
     return decisionPromise
@@ -1014,10 +1076,13 @@ export class LacunaGuardController {
   async evaluatePrompt(
     sessionID: string,
     text: string,
+    messageID?: string,
   ): Promise<{ action: ReviewDecision; text: string; summary: string; reason?: string }> {
     if (!this.enabled || text.trim().length < MIN_SCAN_LENGTH) {
       return { action: "allow", text, summary: "" }
     }
+    const messageKey = messageID ? `${sessionID}:${messageID}` : undefined
+    const isRetry = Boolean(messageKey && this.messageReviews.has(messageKey))
     const scanMode: "block" | "redact" =
       this.mode === "block" ||
       (this.mode === "ask" && !this.hasInteractiveUi() && this.headlessAction === "block")
@@ -1033,7 +1098,7 @@ export class LacunaGuardController {
     if (!scan) {
       return { action: "allow", text, summary: "" }
     }
-    this.stats.promptsScanned += 1
+    if (!isRetry) this.stats.promptsScanned += 1
     const allowlist = this.sessionAllowlist(sessionID)
     let { activeFindings, shouldAct } = filterSessionAllowed(scan, allowlist)
     if (!shouldAct && scanMode === "block" && scan.action !== "allow" && text.length > 1500) {
@@ -1048,22 +1113,25 @@ export class LacunaGuardController {
       return { action: "allow", text, summary: "" }
     }
 
-    this.stats.secretsDetected += Math.max(1, activeFindings.length)
+    if (!isRetry) this.stats.secretsDetected += Math.max(1, activeFindings.length)
     const summary = summarizeFindings(activeFindings)
     const hasSpans = scan.sanitizedText !== text
 
     let decision: ReviewDecision = this.mode === "ask" ? this.headlessAction : this.mode
     if (this.mode === "ask" && this.hasInteractiveUi()) {
       const requestId = `lacuna-req-${this.nextReviewId++}`
-      decision = await this.askInteractiveUi({
-        requestId,
-        sessionID,
-        kind: "prompt",
-        target: "your prompt",
-        summary,
-        message: buildReviewMessage("your prompt", activeFindings, text, scan.findings),
-        hasSpans,
-      })
+      decision = await this.askInteractiveUi(
+        {
+          requestId,
+          sessionID,
+          kind: "prompt",
+          target: "your prompt",
+          summary,
+          message: buildReviewMessage("your prompt", activeFindings, text, scan.findings),
+          hasSpans,
+        },
+        messageKey,
+      )
     }
 
     if (decision === "allow") {
@@ -1213,6 +1281,7 @@ export class LacunaGuardController {
       entry.resolve("block")
     }
     this.pendingReviews.clear()
+    this.messageReviews.clear()
     this.client.close()
   }
 }

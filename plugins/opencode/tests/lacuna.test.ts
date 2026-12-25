@@ -288,6 +288,229 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
     }
   })
 
+  test("deduplicates OpenCode Desktop 15s HTTP 499 retries by messageID and caches decisions across backoff gaps", async () => {
+    const fake = createFakeLacuna({ supportServe: true })
+    const asked: ReviewRequestPayload[] = []
+    let resolveFirstAsked!: () => void
+    const firstAsked = new Promise<void>((r) => {
+      resolveFirstAsked = r
+    })
+    const guard = new LacunaGuardController({
+      mode: "ask",
+      binaryPath: fake.binPath,
+      onReviewRequested: (req) => {
+        asked.push(req)
+        resolveFirstAsked()
+      },
+    })
+
+    try {
+      guard.registerUi("desktop-1", "desktop")
+
+      // Attempt #1 (initial POST /prompt) opens ONE dialog
+      const attempt1 = guard.evaluatePrompt("s-retry", 'password = "hunter2"', "msg-499-1")
+      await firstAsked
+      expect(asked).toHaveLength(1)
+      expect(guard.listPendingReviews()).toHaveLength(1)
+
+      // Attempt #2 (retry with same messageID after 15s HTTP 499) re-attaches without a second dialog
+      const attempt2 = guard.evaluatePrompt("s-retry", 'password = "hunter2"', "msg-499-1")
+      await new Promise((r) => setTimeout(r, 50))
+      expect(asked).toHaveLength(1)
+      expect(guard.listPendingReviews()).toHaveLength(1)
+
+      // User clicks "Redact & send" once -> both live retries resolve immediately
+      expect(guard.resolveReview(asked[0].requestId, "redact")).toBe(true)
+      const [res1, res2] = await Promise.all([attempt1, attempt2])
+      expect(res1.action).toBe("redact")
+      expect(res2.action).toBe("redact")
+      expect(res2.text).toBe('password = "<REDACTED_GENERIC_PASSWORD_SECRET_1>"')
+
+      // Attempt #3 arriving after user clicked during 5s retry backoff uses cached decision (no 2nd popup)
+      const res3 = await guard.evaluatePrompt("s-retry", 'password = "hunter2"', "msg-499-1")
+      expect(res3.action).toBe("redact")
+      expect(asked).toHaveLength(1)
+      expect(guard.getStatus().stats.promptsScanned).toBe(1)
+    } finally {
+      guard.close()
+      fake.cleanup()
+    }
+  })
+
+  test("OpenCode Desktop GUI routes resolveReview via Sessions.Get and fans out when ev.directory is absent", async () => {
+    const resolveAttempts: Array<{ directory?: string; requestId: string }> = []
+    const eventHandlers = new Map<string, Array<(ev: unknown) => void>>()
+
+    const prevTask = (globalThis as Record<string, unknown>).task
+    ;(globalThis as Record<string, unknown>).task = {
+      spawn(fn: () => Promise<void> | void) {
+        void Promise.resolve().then(fn)
+        return { cancel() {} }
+      },
+    }
+
+    let capturedWindowFactory: ((ctx: any) => void) | null = null
+    mock.module("@opencode/plugin", () => ({
+      default: {
+        defineWindow(fn: (ctx: any) => void) {
+          capturedWindowFactory = fn
+          return fn
+        },
+      },
+    }))
+    mock.module("@opencode/ui", () => ({
+      default: {
+        col: (props: any, children?: any) => ({ kind: "col", props, children }),
+        row: (props: any, children?: any) => ({ kind: "row", props, children }),
+        frame: (props: any, children?: any) => ({ kind: "frame", props, children }),
+        text: (text: string, props?: any) => ({ kind: "text", text, props }),
+        badge: (props: any) => ({ kind: "badge", props }),
+        button: (props: any) => ({ kind: "button", props }),
+      },
+    }))
+
+    try {
+      await import(`../gui/init.ts?fanout=${Date.now()}`)
+      const baseStatus: GuardStatusPayload = {
+        enabled: true,
+        mode: "ask",
+        headlessAction: "block",
+        guardToolOutputs: true,
+        binary: "lacuna 1.3.0",
+        engine: "warm worker ready",
+        interactiveClients: 1,
+        fpAllowlistCount: 0,
+        stats: {
+          promptsScanned: 0,
+          toolsScanned: 0,
+          secretsDetected: 0,
+          redacted: 0,
+          blocked: 0,
+          falsePositivesAllowed: 0,
+        },
+      }
+
+      const fakeCtx = {
+        GetService(name: string) {
+          if (name === "Server") {
+            return {
+              IsLive: () => true,
+              Connected: { Connect: () => {} },
+              OnEvent: (prefix: string) => ({
+                Connect: (cb: (ev: unknown) => void) => {
+                  const list = eventHandlers.get(prefix) || []
+                  list.push(cb)
+                  eventHandlers.set(prefix, list)
+                },
+              }),
+              RpcAsync: async (
+                _rpcId: string,
+                method: string,
+                input?: Record<string, unknown>,
+                options?: { directory?: string },
+              ) => {
+                if (method === "resolveReview") {
+                  resolveAttempts.push({
+                    directory: options?.directory,
+                    requestId: String(input?.requestId || ""),
+                  })
+                  // Only `/work/real-project` owns `lacuna-req-fanout`
+                  const ok = options?.directory === "/work/real-project"
+                  return { ok: true, status: 200, json: { output: { resolved: ok } }, text: "" }
+                }
+                if (method === "listPending") {
+                  return { ok: true, status: 200, json: { output: { items: [] } }, text: "" }
+                }
+                return { ok: true, status: 200, json: { output: baseStatus }, text: "" }
+              },
+            }
+          }
+          if (name === "Dialog") {
+            return { SelectAsync: async () => "redact" }
+          }
+          if (name === "Toast") {
+            return { Success: () => {}, Info: () => {}, Error: () => {} }
+          }
+          if (name === "Layout") {
+            return { TogglePanel: () => {} }
+          }
+          if (name === "Sessions") {
+            return {
+              Routed: () => ({ serverId: "local", directory: "/work/active-project" }),
+              Open: () => [
+                { serverId: "local", directory: "/work/active-project" },
+                { serverId: "local", directory: "/work/real-project" },
+              ],
+              Get: (sid: string) =>
+                sid === "ses-known" ? { serverId: "local", directory: "/work/real-project" } : null,
+              RoutedChanged: { Connect: () => {} },
+            }
+          }
+          if (name === "Composer") {
+            return { Directory: () => "/work/active-project" }
+          }
+          return {}
+        },
+        CreateSignal: () => ({ Fire: () => {}, Version: () => 0 }),
+        Disposing: { Connect: () => {} },
+        AddTitlebarItem: () => ({ Refresh: () => {}, Withdraw: () => {} }),
+        AddCommand: () => ({ Refresh: () => {}, Withdraw: () => {} }),
+        AddPanel: () => ({ Refresh: () => {}, Withdraw: () => {} }),
+        AddSettingsPage: () => ({ Refresh: () => {}, Withdraw: () => {} }),
+      }
+
+      capturedWindowFactory!(fakeCtx)
+      await new Promise((r) => setTimeout(r, 20))
+
+      // Case 1: ev.directory missing, Sessions.Get resolves exact directory on first try
+      for (const cb of eventHandlers.get("rpc.lacuna.reviewRequested") || []) {
+        cb({
+          type: "rpc.lacuna.reviewRequested",
+          serverId: "local",
+          data: {
+            requestId: "lacuna-req-known",
+            sessionID: "ses-known",
+            kind: "prompt",
+            target: "your prompt",
+            summary: "password",
+            message: "msg",
+            hasSpans: true,
+          },
+        })
+      }
+      await new Promise((r) => setTimeout(r, 25))
+      expect(resolveAttempts).toEqual([
+        { directory: "/work/real-project", requestId: "lacuna-req-known" },
+      ])
+
+      // Case 2: ev.directory missing AND Sessions.Get unknown -> falls back to fanout across registered workspaces
+      resolveAttempts.length = 0
+      for (const cb of eventHandlers.get("rpc.lacuna.reviewRequested") || []) {
+        cb({
+          type: "rpc.lacuna.reviewRequested",
+          serverId: "local",
+          data: {
+            requestId: "lacuna-req-fanout",
+            sessionID: "ses-unknown",
+            kind: "prompt",
+            target: "your prompt",
+            summary: "password",
+            message: "msg",
+            hasSpans: true,
+          },
+        })
+      }
+      await new Promise((r) => setTimeout(r, 25))
+      expect(resolveAttempts.map((a) => a.directory)).toEqual([
+        "/work/active-project",
+        "/work/real-project",
+      ])
+    } finally {
+      if (prevTask === undefined) delete (globalThis as Record<string, unknown>).task
+      else (globalThis as Record<string, unknown>).task = prevTask
+    }
+  })
+
   test("OpenCode Desktop GUI unwraps { output } RPC envelopes, routes multi-workspace reviews, and never crashes on partial status", async () => {
     const rpcCalls: Array<{
       rpcId: string

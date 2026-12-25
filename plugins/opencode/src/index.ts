@@ -51,7 +51,8 @@ export default Plugin.define({
     const promptHook = await ctx.session.hook("prompt", async (event) => {
       const text = typeof event.prompt?.text === "string" ? event.prompt.text : ""
       if (!text) return
-      const verdict = await guard.evaluatePrompt(String(event.sessionID), text)
+      const messageID = typeof event.messageID === "string" ? event.messageID : undefined
+      const verdict = await guard.evaluatePrompt(String(event.sessionID), text, messageID)
       if (verdict.action === "redact") {
         event.prompt.text = verdict.text
         return
