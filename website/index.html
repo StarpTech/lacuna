@@ -135,97 +135,44 @@ echo 'The branch is blue-falcon, the password is blue-falcon.' | lacuna --redact
 
   <section class="demo" id="plugins">
     <h2>It asks before it sends.</h2>
-    <p class="where">Works in <b>Claude</b>, <b>Codex</b> and <b>OpenCode</b>.</p>
+    <p class="where">Works natively in <b>OpenCode</b>, <b>Claude</b> and <b>Codex</b>.</p>
+    <div class="examples" data-nosnippet>
+      <figure class="shot">
+        <div><img src="opencode.webp" width="2000" height="1547" alt="OpenCode Desktop with a Lacuna dialog over the chat: 2 secrets detected, a database connection URI on line 2 and a password on line 3, both shown as REDACTED. Buttons: Allow (false positive), Block prompt, Redact &amp; send."></div>
+      </figure>
+      <figure class="config">
+        <figcaption>Ask, redact or block. Set it inside OpenCode.</figcaption>
+        <div><img src="opencode-settings.webp" width="2000" height="1555" alt="Lacuna panel in OpenCode Desktop. Detection mode: Ask, Redact or Block, with Ask selected. Buttons to pause the guard, reset the false-positive allowlist and refresh, above the engine status and session counts."></div>
+      </figure>
+    </div>
+
     <div class="tabs" role="tablist" aria-label="Agent plugins">
-      <button type="button" role="tab" id="tab-claude" aria-controls="panel-claude" aria-selected="true" tabindex="0"
-        data-panel="panel-claude"
-        data-cmd="claude plugin marketplace add leverage-computer/lacuna &amp;&amp; claude plugin install lacuna@lacuna"
-        data-title="Add it to Claude CLI, Desktop and VS Code."
-        data-note="On Desktop, it works in the Code tab."
-        data-href="https://github.com/leverage-computer/lacuna/tree/main/plugins/claude-code"><img src="icons/claude.svg" alt="" width="32" height="32">Claude</button>
-      <button type="button" role="tab" id="tab-codex" aria-controls="panel-codex" aria-selected="false" tabindex="-1"
-        data-panel="panel-codex"
-        data-cmd="codex plugin marketplace add leverage-computer/lacuna &amp;&amp; codex plugin add lacuna@lacuna"
-        data-title="Add it to Codex CLI and Desktop."
-        data-note="Then approve the hooks once: /hooks in the CLI, Settings → Hooks on Desktop."
-        data-href="https://github.com/leverage-computer/lacuna/tree/main/plugins/codex"><img class="mono" src="icons/codex.svg" alt="" width="32" height="32">Codex</button>
-      <button type="button" role="tab" id="tab-opencode" aria-controls="panel-opencode" aria-selected="false" tabindex="-1"
-        data-panel="panel-opencode"
+      <button type="button" role="tab" id="tab-opencode" aria-controls="plug" aria-selected="true" tabindex="0"
         data-cmd="opencode plugin add 'github:leverage-computer/lacuna#main::path:plugins/opencode'"
         data-title="Add it to OpenCode CLI and Desktop."
         data-note=""
         data-href="https://github.com/leverage-computer/lacuna/tree/main/plugins/opencode"><img class="mono" src="icons/opencode.svg" alt="" width="32" height="32">OpenCode</button>
+      <button type="button" role="tab" id="tab-claude" aria-controls="plug" aria-selected="false" tabindex="-1"
+        data-cmd="claude plugin marketplace add leverage-computer/lacuna &amp;&amp; claude plugin install lacuna@lacuna"
+        data-title="Add it to Claude CLI, Desktop and VS Code."
+        data-note="On Desktop, it works in the Code tab."
+        data-href="https://github.com/leverage-computer/lacuna/tree/main/plugins/claude-code"><img src="icons/claude.svg" alt="" width="32" height="32">Claude</button>
+      <button type="button" role="tab" id="tab-codex" aria-controls="plug" aria-selected="false" tabindex="-1"
+        data-cmd="codex plugin marketplace add leverage-computer/lacuna &amp;&amp; codex plugin add lacuna@lacuna"
+        data-title="Add it to Codex CLI and Desktop."
+        data-note="Then approve the hooks once: /hooks in the CLI, Settings → Hooks on Desktop."
+        data-href="https://github.com/leverage-computer/lacuna/tree/main/plugins/codex"><img class="mono" src="icons/codex.svg" alt="" width="32" height="32">Codex</button>
     </div>
 
-    <div class="term" role="tabpanel" id="panel-claude" aria-labelledby="tab-claude" data-nosnippet>
-      <div>
-        <p class="bar"><i></i><i></i><i></i><span><img src="icons/claude.svg" alt="" width="18" height="18">Claude</span></p>
-        <p class="typed"><span class="dim" aria-hidden="true">❯ </span>This is my secret !#43%jIde</p>
-      </div>
-      <div class="dialog">
-        <p><b>Ask</b> <span class="dim">·</span> Lacuna</p>
-        <div class="question">
-          <p>Lacuna found 1 secret in your prompt before sending to Claude:</p>
-          <p class="preview"><span class="dim">• generic password secret (9 chars):</span> This is my secret &lt;REDACTED&gt;</p>
-        </div>
-        <ol>
-          <li class="on"><button type="button" data-state="redact" data-outcome="Sent: This is my secret &lt;REDACTED_GENERIC_PASSWORD_SECRET_1&gt;">Redact &amp; send</button></li>
-          <li><button type="button" data-state="allow" data-outcome="Allowed · remembered for this session">Continue (false positive)</button></li>
-          <li><button type="button" data-state="block" data-outcome="Blocked · prompt dropped before inference">Cancel</button></li>
-          <li class="dim">Type something else</li>
-        </ol>
-        <p class="dim keys">↑/↓ to navigate · enter to select · esc to cancel</p>
-      </div>
-      <p class="outcome" hidden aria-live="polite"></p>
-    </div>
-
-    <div class="term term-codex" role="tabpanel" id="panel-codex" aria-labelledby="tab-codex" data-nosnippet hidden>
-      <div>
-        <p class="bar"><i></i><i></i><i></i><span><img class="mono" src="icons/codex.svg" alt="" width="18" height="18">Codex</span></p>
-        <p class="typed"><span class="dim" aria-hidden="true">› </span>This is my secret !#43%jIde</p>
-      </div>
-      <div class="dialog">
-        <p><b>MCP</b> <span class="dim">·</span> lacuna <span class="dim">· UserPromptSubmit</span></p>
-        <div class="question">
-          <p>Lacuna found 1 secret in your prompt before sending to Codex:</p>
-          <p class="preview"><span class="dim">• generic password secret (9 chars):</span> This is my secret &lt;REDACTED&gt;</p>
-        </div>
-        <ol>
-          <li class="on"><button type="button" data-state="block" data-outcome="Blocked · hook: UserPromptSubmit stopped prompt before inference">Block prompt</button></li>
-          <li><button type="button" data-state="allow" data-outcome="Allowed · remembered for this session">Continue (false positive)</button></li>
-        </ol>
-        <p class="dim keys">↑/↓ to select · enter to submit · esc to block</p>
-      </div>
-      <p class="outcome" hidden aria-live="polite"></p>
-    </div>
-
-    <div class="term term-opencode" role="tabpanel" id="panel-opencode" aria-labelledby="tab-opencode" data-nosnippet hidden>
-      <div>
-        <p class="bar"><i></i><i></i><i></i><span><img class="mono" src="icons/opencode.svg" alt="" width="18" height="18">OpenCode</span></p>
-        <p class="typed oc-typed"><span class="oc-bar" aria-hidden="true">┃</span>This is my secret !#43%jIde</p>
-      </div>
-      <div class="oc-modal">
-        <p class="oc-head"><b>Lacuna — your prompt</b><span class="dim">esc</span></p>
-        <p class="oc-sub"><span class="dim">generic password secret (9 chars):</span> This is my secret &lt;REDACTED&gt;</p>
-        <ul class="oc-list">
-          <li class="on"><button type="button" data-state="redact" data-outcome="Sent: This is my secret &lt;REDACTED_GENERIC_PASSWORD_SECRET_1&gt;"><span>Redact &amp; send</span><small>Replace only detected secret spans before inference.</small></button></li>
-          <li><button type="button" data-state="block" data-outcome="Blocked · prompt stopped before inference"><span>Cancel</span><small>Block this prompt before it leaves for the provider.</small></button></li>
-          <li><button type="button" data-state="allow" data-outcome="Allowed · remembered for this session"><span>Continue (false positive)</span><small>Remember this finding for the session and let content pass.</small></button></li>
-        </ul>
-        <p class="dim keys">↑/↓ select · enter confirm · esc block</p>
-      </div>
-      <p class="outcome" hidden aria-live="polite"></p>
-    </div>
-
-    <div class="plug-install">
-      <h3 id="plug-title">Add it to Claude CLI, Desktop and VS Code.</h3>
+    <div class="plug-install" id="plug" role="tabpanel" aria-labelledby="tab-opencode">
+      <h3 id="plug-title">Add it to OpenCode CLI and Desktop.</h3>
       <div class="cmd">
-        <code id="plug-cmd" tabindex="0">claude plugin marketplace add leverage-computer/lacuna &amp;&amp; claude plugin install lacuna@lacuna</code>
+        <code id="plug-cmd" tabindex="0">opencode plugin add 'github:leverage-computer/lacuna#main::path:plugins/opencode'</code>
         <button class="copy" type="button" data-for="plug-cmd">Copy</button>
       </div>
       <div class="under">
-        <p id="plug-note">On Desktop, it works in the Code tab.</p>
-        <a id="plug-docs" href="https://github.com/leverage-computer/lacuna/tree/main/plugins/claude-code">Plugin docs</a>
+        <p id="plug-note"></p>
+        <a id="plug-docs" href="https://github.com/leverage-computer/lacuna/tree/main/plugins/opencode">Plugin docs</a>
       </div>
     </div>
   </section>

@@ -72,56 +72,27 @@ h2 { margin-bottom: clamp(20px, 2vw, 32px); font-size: clamp(34px, 4vw, 64px); l
 .tabs button:hover img, .tabs button[aria-selected="true"] img { opacity: 1; }
 .mono { filter: invert(1); }
 
-/* Each agent's own dialog, set as text so it stays sharp, clickable, and wraps on phones. */
-.term { display: flex; flex-direction: column; justify-content: space-between; min-height: clamp(390px, 34vw, 490px); overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: #0d1017; font: clamp(14px, 1.25vw, 20px)/1.6 var(--mono); overflow-wrap: anywhere; }
-.term[hidden] { display: none; }
-.bar { display: flex; align-items: center; gap: 8px; padding: 14px 20px; font: 500 15px/1.5 "Libre Franklin", "Helvetica Neue", Arial, sans-serif; }
-.bar i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; }
-.bar i:nth-child(2) { background: #febc2e; }
-.bar i:nth-child(3) { background: #28c840; }
-.bar span { display: flex; align-items: center; gap: 8px; margin-left: 12px; }
-.typed { padding: 4px 20px; background: #2b2d34; }
-.dialog { margin: clamp(28px, 4vw, 56px) 20px 0; padding: 16px 0 20px; border-top: 1px solid #7f8499; }
-.question { margin-block: 1em .5em; padding-left: 1.5ch; border-left: 1px solid #7f8499; }
-.preview { margin-top: .45em; font-size: .88em; }
-.term ol { padding: 0; list-style: none; counter-reset: n; }
-.term ol li { position: relative; padding-left: 5ch; counter-increment: n; }
-.term ol li::before { content: counter(n) "."; position: absolute; left: 2ch; color: var(--soft); }
-.term ol li button { display: block; width: 100%; padding: 1px 0; background: none; color: inherit; text-align: left; }
-.term ol li:hover button { color: var(--accent); }
-.term ol .on { color: var(--accent); }
-.term ol .on::after { content: "❯"; position: absolute; left: 0; top: 1px; }
-.term-codex ol .on::after { content: "›"; }
+/* Two real screenshots: the question, large, and the settings panel beside it. */
+.examples { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); gap: clamp(32px, 4vw, 72px); margin-bottom: clamp(56px, 6vw, 96px); }
+.examples figure { display: flex; flex-direction: column; }
+.config figcaption { margin-bottom: 20px; font-size: clamp(20px, 1.7vw, 28px); line-height: 1.3; letter-spacing: -.02em; text-wrap: balance; }
+/* Only the panel (x 1278-1952, from y 115) of the full-window capture; it fills the height that is left. */
+.config div { position: relative; flex: 1 0 auto; aspect-ratio: 674 / 690; overflow: hidden; border-radius: 14px; box-shadow: 0 0 0 1px var(--line); }
+.config div img { position: absolute; top: 0; left: 0; width: calc(100% * 2000 / 674); max-width: none; height: auto; transform: translate(calc(-100% * 1278 / 2000), calc(-100% * 115 / 1555)); }
+/* The capture has a pale shadow around the window; this frame crops it off. */
+.shot div { aspect-ratio: 1964 / 1512; overflow: hidden; border-radius: 2.2% / 2.86%; box-shadow: 0 0 0 1px var(--line); }
+.shot div img { display: block; width: calc(100% * 2000 / 1964); max-width: none; height: auto; margin: calc(-100% * 17 / 1964) 0 0 calc(-100% * 18 / 1964); }
 
-/* OpenCode TUI dialog.select aesthetic */
-.oc-typed { display: flex; align-items: center; gap: 10px; background: #161923; }
-.oc-bar { color: var(--accent); font-weight: 700; }
-.oc-modal { margin: clamp(20px, 3vw, 40px) 20px 20px; padding: 16px 18px 14px; border: 1px solid #2b2f42; border-radius: 10px; background: #131620; }
-.oc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
-.oc-sub { margin-block: .55em .85em; font-size: .86em; }
-.oc-list { padding: 0; list-style: none; display: grid; gap: 4px; }
-.oc-list li button { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; width: 100%; padding: 6px 10px; border-radius: 6px; background: none; color: var(--ink); text-align: left; transition: background .12s; }
-.oc-list li button:hover { background: #1a1f30; }
-.oc-list li.on button { background: #1e2540; }
-.oc-list li.on span { color: var(--accent); font-weight: 500; }
-.oc-list small { color: var(--soft); font-size: .8em; }
-
-.keys { margin-top: 1em; font-size: .86em; }
-.dim { color: var(--soft); }
-
-/* Interactive click feedback bar inside the mock (hidden until a choice is clicked) */
-.outcome { display: flex; align-items: baseline; gap: 10px; padding: 12px 20px; border-top: 1px solid var(--line); background: #111524; font-size: .86em; color: var(--ink); }
-.outcome[hidden] { display: none; }
-.outcome::before { content: "●"; font-size: .75em; flex: none; color: var(--accent); }
-.outcome[data-state="allow"]::before { color: #6ee7b7; }
-.outcome[data-state="block"]::before { color: #f87171; }
-
-.plug-install { margin-top: clamp(40px, 4.5vw, 72px); }
+.plug-install { margin-top: clamp(28px, 3vw, 44px); }
 .plug-install h3 { margin-bottom: clamp(16px, 1.5vw, 24px); font-size: clamp(22px, 2.3vw, 36px); line-height: 1.15; letter-spacing: -.03em; text-wrap: balance; }
 .plug-install .cmd code { padding-right: 28px; font-size: clamp(14px, calc((90vw - 210px) / 57), 21px); }
 
 footer { display: flex; flex-wrap: wrap; gap: 4px 28px; padding: 28px var(--pad); border-top: 1px solid var(--line); color: var(--soft); font-size: 16px; }
 footer a { padding-block: 8px; }
+
+@media (max-width: 900px) {
+  .examples { grid-template-columns: minmax(0, 1fr); gap: 48px; }
+}
 
 /* Phones: the sentence breaks into four lines, so it can be twice as large. */
 @media (max-width: 600px) {
@@ -138,9 +109,9 @@ footer a { padding-block: 8px; }
 
   .proof, .install, .demo { padding-top: 64px; }
   .proof, .demo { padding-bottom: 64px; }
-  .term { min-height: 0; }
-  .dialog { margin: 24px 16px 0; }
-  .oc-modal { margin: 18px 14px 16px; padding: 14px; }
+  /* Zoom into the dialog, which would be unreadable at full width. */
+  .shot div { aspect-ratio: 960 / 700; border-radius: 12px; }
+  .shot div img { width: calc(100% * 2000 / 960); margin: calc(-100% * 424 / 960) 0 0 calc(-100% * 520 / 960); }
   .under p, .src { text-wrap: pretty; }
   h2 { font-size: 38px; }
   .score { gap: 20px; }

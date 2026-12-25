@@ -29,25 +29,20 @@
     });
   }
 
-  // Unified agent switcher: swaps both the live dialog mock and the one-line install command.
+  // Unified agent switcher: swaps the one-line install command.
   const tabs = [...document.querySelectorAll('.tabs [role="tab"]')];
-  const panels = [...document.querySelectorAll('.demo [role="tabpanel"]')];
+  const panel = document.getElementById('plug');
   const plugCmd = document.getElementById('plug-cmd');
   const plugTitle = document.getElementById('plug-title');
   const plugNote = document.getElementById('plug-note');
   const plugDocs = document.getElementById('plug-docs');
   const selectTab = (tab) => {
-    const panelId = tab.dataset.panel;
     for (const t of tabs) {
       const on = t === tab;
       t.setAttribute('aria-selected', String(on));
       t.tabIndex = on ? 0 : -1;
     }
-    for (const p of panels) {
-      p.hidden = p.id !== panelId;
-      const out = p.querySelector('.outcome');
-      if (out) out.hidden = true;
-    }
+    panel.setAttribute('aria-labelledby', tab.id);
     if (plugCmd) {
       plugCmd.textContent = tab.dataset.cmd || '';
       plugCmd.scrollLeft = 0;
@@ -66,21 +61,4 @@
       next.focus();
     });
   });
-
-  // Make each dialog's choices clickable to preview what Lacuna sends or blocks.
-  for (const panel of panels) {
-    const items = [...panel.querySelectorAll('li:has(> button)')];
-    const outcome = panel.querySelector('.outcome');
-    for (const item of items) {
-      const btn = item.firstElementChild;
-      btn.addEventListener('click', () => {
-        for (const li of items) li.classList.toggle('on', li === item);
-        if (outcome) {
-          outcome.dataset.state = btn.dataset.state || '';
-          outcome.textContent = btn.dataset.outcome || '';
-          outcome.hidden = false;
-        }
-      });
-    }
-  }
 }
