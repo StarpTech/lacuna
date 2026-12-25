@@ -36,7 +36,10 @@ def _save_jsonl(examples: list[GoldExample], path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as f:
         for ex in examples:
-            f.write(json.dumps(asdict(ex), ensure_ascii=False) + "\n")
+            row = asdict(ex)
+            if row.get("context") is None:
+                row.pop("context", None)
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
 _CDX_LABEL_MAP: dict[str, str] = {
