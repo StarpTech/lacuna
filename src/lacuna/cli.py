@@ -88,6 +88,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional custom model/checkpoint directory (overrides LACUNA_MODEL_DIR / cache).",
     )
+    parser.add_argument(
+        "--serve",
+        action="store_true",
+        help="Persistent warm NDJSON worker mode over stdin/stdout (loads model once, serves ~6-15ms scans).",
+    )
     return parser
 
 
@@ -126,6 +131,65 @@ def _iter_inputs(args: argparse.Namespace) -> list[tuple[str, str]]:
     raise SystemExit(2)
 
 
+def _run_serve_loop(shield: Lacuna) -> int:
+    sys.stdout.write(json.dumps({"ready": True, "version": __version__}, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+    redact_policy = PolicyConfig(mode=ActionMode.REDACT)
+    block_policy = PolicyConfig(mode=ActionMode.BLOCK)
+
+    for line in sys.stdin:
+        trimmed = line.strip()
+        if not trimmed:
+            continue
+        try:
+            req = json.loads(trimmed)
+        except Exception as exc:
+            sys.stdout.write(json.dumps({"id": None, "error": f"invalid JSON request: {exc}"}) + "\n")
+            sys.stdout.flush()
+            continue
+
+        if not isinstance(req, dict) or not isinstance(req.get("text"), str):
+            req_id = req.get("id") if isinstance(req, dict) else None
+            sys.stdout.write(json.dumps({"id": req_id, "error": "request must be an object with string field 'text'"}) + "\n")
+            sys.stdout.flush()
+            continue
+
+        req_id = req.get("id")
+        text = req["text"]
+        is_block = req.get("mode") == "block"
+        policy = block_policy if is_block else redact_policy
+
+        try:
+            dec = shield.scan(text, policy)
+            findings = [asdict(f) for f in dec.audit_findings]
+            if is_block and dec.action == "block":
+                payload: dict[str, object] = {
+                    "id": req_id,
+                    "action": "block",
+                    "blocked_reason": dec.blocked_reason,
+                    "sanitized_text": "",
+                    "latency_ms": dec.latency_ms,
+                    "findings": findings,
+                    "redaction_count": len(dec.spans),
+                }
+            else:
+                payload = {
+                    "id": req_id,
+                    "action": dec.action,
+                    "sanitized_text": dec.sanitized_text,
+                    "latency_ms": dec.latency_ms,
+                    "findings": findings,
+                    "redaction_count": len(dec.spans),
+                }
+            sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+        except Exception as exc:
+            sys.stdout.write(json.dumps({"id": req_id, "error": str(exc)}, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
 
@@ -142,6 +206,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     args = _build_parser().parse_args(raw_argv)
+    if args.serve:
+        shield = Lacuna(
+            checkpoint_dir=args.checkpoint,
+            backend=args.backend,
+            device=args.device,
+            onnx_file=args.onnx_file,
+        )
+        return _run_serve_loop(shield)
+
     inputs = _iter_inputs(args)
 
     shield = Lacuna(

@@ -24,3 +24,5 @@ eval/*.jsonl
 .vscode/
 .idea/
 .claude/
+plugins/*/.claude-plugin/types/
+plugins/*/tsconfig.json

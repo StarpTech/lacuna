@@ -4,9 +4,10 @@ use clap::Parser;
 use fast_bpe::{
     file_fingerprint16, mmap_file_static, prune_cache_dir, runtime_cache_dir, LacunaTokenizer,
 };
-use ort::environment::{Environment, GlobalThreadPoolOptions};
+use ort::environment::Environment;
 use ort::session::{builder::GraphOptimizationLevel, Session};
 use ort::value::Tensor;
+use ort::AsPointer;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
@@ -89,6 +90,10 @@ struct Cli {
     /// Optional custom ONNX model directory (overrides LACUNA_MODEL_DIR / default search).
     #[arg(long = "checkpoint")]
     checkpoint: Option<PathBuf>,
+
+    /// Persistent warm NDJSON worker mode over stdin/stdout (loads model once, serves ~6-15ms scans).
+    #[arg(long = "serve")]
+    serve: bool,
 }
 
 #[derive(Deserialize)]
@@ -157,6 +162,39 @@ struct ResultJson {
     latency_ms: f64,
     findings: Vec<AuditFinding>,
     redaction_count: usize,
+}
+
+#[derive(Deserialize)]
+struct ServeRequest {
+    #[serde(default)]
+    id: serde_json::Value,
+    text: String,
+    #[serde(default)]
+    mode: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ServeReady<'a> {
+    ready: bool,
+    version: &'a str,
+}
+
+#[derive(Serialize)]
+struct ServeResponse {
+    id: serde_json::Value,
+    action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    blocked_reason: Option<String>,
+    sanitized_text: String,
+    latency_ms: f64,
+    findings: Vec<AuditFinding>,
+    redaction_count: usize,
+}
+
+#[derive(Serialize)]
+struct ServeError {
+    id: serde_json::Value,
+    error: String,
 }
 
 fn severity_str(label: &str) -> &'static str {
@@ -302,11 +340,9 @@ fn default_intra_threads() -> usize {
 }
 
 struct RustOnnxCrfEngine {
-    ort_env: Environment,
-    ort_bytes: Option<&'static [u8]>,
+    _ort_env: Environment,
     threads: usize,
     session: Session,
-    extra_sessions: Vec<Session>,
     tokenizer: LacunaTokenizer,
     transitions_t: Vec<f32>, // transposed [to_tag * C + from_tag] for contiguous Viterbi inner loop
     start_transitions: Vec<f32>,
@@ -318,17 +354,45 @@ struct RustOnnxCrfEngine {
     max_token_chars: usize,
 }
 
-fn build_ort_base(ort_env: &Environment) -> Result<ort::session::builder::SessionBuilder, String> {
+fn default_chunk_workers(n_windows: usize, min_threads: usize) -> usize {
+    if n_windows <= 1 {
+        return 1;
+    }
+    if let Ok(v) = env::var("LACUNA_CHUNK_WORKERS") {
+        if let Ok(n) = v.trim().parse::<usize>() {
+            if n >= 1 {
+                return n.min(n_windows);
+            }
+        }
+    }
+    let total_cpus = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(min_threads);
+    n_windows.min(total_cpus.max(min_threads).min(16))
+}
+
+fn build_ort_base(
+    ort_env: &Environment,
+    intra_threads: usize,
+) -> Result<ort::session::builder::SessionBuilder, String> {
     Session::builder(ort_env)
         .map_err(|e| format!("ORT session builder error: {e}"))?
         .with_optimization_level(GraphOptimizationLevel::Level3)
         .map_err(|e| format!("ORT opt level error: {e}"))?
         .with_parallel_execution(false)
-        .map_err(|e| format!("ORT exec mode error: {e}"))
+        .map_err(|e| format!("ORT exec mode error: {e}"))?
+        .with_intra_threads(intra_threads.max(1))
+        .map_err(|e| format!("ORT intra threads error: {e}"))?
+        .with_inter_threads(1)
+        .map_err(|e| format!("ORT inter threads error: {e}"))
 }
 
-fn commit_ort_mmap(ort_env: &Environment, bytes: &'static [u8]) -> Result<Session, String> {
-    build_ort_base(ort_env)?
+fn commit_ort_mmap(
+    ort_env: &Environment,
+    bytes: &'static [u8],
+    intra_threads: usize,
+) -> Result<Session, String> {
+    build_ort_base(ort_env, intra_threads)?
         .with_config_entry("session.load_model_format", "ORT")
         .map_err(|e| format!("ORT load format config error: {e}"))?
         .with_config_entry("session.use_ort_model_bytes_directly", "1")
@@ -337,6 +401,132 @@ fn commit_ort_mmap(ort_env: &Environment, bytes: &'static [u8]) -> Result<Sessio
         .map_err(|e| format!("ORT bytes_for_init config error: {e}"))?
         .commit_from_memory(bytes)
         .map_err(|e| format!("ORT commit_from_memory failed: {e}"))
+}
+
+fn ort_status_to_result(st: ort::sys::OrtStatusPtr, ctx: &str) -> Result<(), String> {
+    if st.0.is_null() {
+        return Ok(());
+    }
+    let api = ort::api();
+    let msg = unsafe {
+        let c = (api.GetErrorMessage)(st.0);
+        let s = std::ffi::CStr::from_ptr(c).to_string_lossy().into_owned();
+        (api.ReleaseStatus)(st.0);
+        s
+    };
+    Err(format!("{ctx}: {msg}"))
+}
+
+/// RAII guard for raw `OrtValue*` outputs returned by concurrent `OrtApi::Run`.
+struct OwnedOrtOutputs {
+    ptrs: [*mut ort::sys::OrtValue; 3],
+    len: usize,
+}
+
+impl OwnedOrtOutputs {
+    fn extract_f32_slice(&self, idx: usize, min_len: usize, name: &str) -> Result<&[f32], String> {
+        if idx >= self.len || self.ptrs[idx].is_null() {
+            return Err(format!("Missing ORT output tensor '{name}'"));
+        }
+        let api = ort::api();
+        let val_ptr = self.ptrs[idx];
+        let mut info_ptr: *mut ort::sys::OrtTensorTypeAndShapeInfo = std::ptr::null_mut();
+        ort_status_to_result(
+            unsafe { (api.GetTensorTypeAndShape)(val_ptr, &mut info_ptr) },
+            &format!("GetTensorTypeAndShape('{name}')"),
+        )?;
+        let mut elem_type =
+            ort::sys::ONNXTensorElementDataType::ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
+        let st_ty = unsafe { (api.GetTensorElementType)(info_ptr, &mut elem_type) };
+        let mut count: usize = 0;
+        let st_cnt = if st_ty.0.is_null() {
+            unsafe { (api.GetTensorShapeElementCount)(info_ptr, &mut count) }
+        } else {
+            st_ty
+        };
+        unsafe { (api.ReleaseTensorTypeAndShapeInfo)(info_ptr) };
+        ort_status_to_result(st_cnt, &format!("Tensor metadata error for '{name}'"))?;
+        if elem_type != ort::sys::ONNXTensorElementDataType::ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT {
+            return Err(format!("Expected float32 output for '{name}', got {elem_type:?}"));
+        }
+        if count < min_len {
+            return Err(format!("Output '{name}' too small: {count} < {min_len}"));
+        }
+        let mut data_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+        ort_status_to_result(
+            unsafe { (api.GetTensorMutableData)(val_ptr, &mut data_ptr) },
+            &format!("GetTensorMutableData('{name}')"),
+        )?;
+        if data_ptr.is_null() {
+            return Err(format!("Null tensor buffer for '{name}'"));
+        }
+        Ok(unsafe { std::slice::from_raw_parts(data_ptr as *const f32, count) })
+    }
+}
+
+impl Drop for OwnedOrtOutputs {
+    fn drop(&mut self) {
+        let api = ort::api();
+        for i in 0..self.len {
+            if !self.ptrs[i].is_null() {
+                unsafe { (api.ReleaseValue)(self.ptrs[i]) };
+                self.ptrs[i] = std::ptr::null_mut();
+            }
+        }
+    }
+}
+
+/// Run an immutable CPUExecutionProvider ORT session concurrently via `OrtApi::Run`.
+///
+/// Mirrors Python `onnxruntime.InferenceSession.run()` (which releases the GIL and calls
+/// `InferenceSession::Run` concurrently across worker threads on CPUExecutionProvider with
+/// profiling disabled — safe per microsoft/onnxruntime#114) while avoiding multi-session
+/// weight-prepacking latency and RAM duplication.
+fn run_cpu_session_shared(
+    session: &Session,
+    t_ids: &Tensor<i64>,
+    t_mask: &Tensor<i64>,
+    t_chars: Option<&Tensor<i64>>,
+    want_char_logits: bool,
+) -> Result<OwnedOrtOutputs, String> {
+    let api = ort::api();
+    let in_names_3 = [
+        c"input_ids".as_ptr(),
+        c"attention_mask".as_ptr(),
+        c"char_ids".as_ptr(),
+    ];
+    let in_ptrs_3 = [
+        t_ids.ptr(),
+        t_mask.ptr(),
+        t_chars.map_or(std::ptr::null(), |t| t.ptr()),
+    ];
+    let in_len = if t_chars.is_some() { 3 } else { 2 };
+
+    let out_names_3 = [
+        c"emissions".as_ptr(),
+        c"rubric_logits".as_ptr(),
+        c"char_logits".as_ptr(),
+    ];
+    let out_len = if want_char_logits { 3 } else { 2 };
+    let mut out = OwnedOrtOutputs {
+        ptrs: [std::ptr::null_mut(); 3],
+        len: out_len,
+    };
+
+    let status = unsafe {
+        (api.Run)(
+            session.ptr().cast_mut(),
+            std::ptr::null(),
+            in_names_3.as_ptr(),
+            in_ptrs_3.as_ptr(),
+            in_len,
+            out_names_3.as_ptr(),
+            out_len,
+            out.ptrs.as_mut_ptr(),
+        )
+    };
+    ort_status_to_result(status, "ORT run error")?;
+    Ok(out)
 }
 
 impl RustOnnxCrfEngine {
@@ -400,16 +590,10 @@ impl RustOnnxCrfEngine {
                     .map_err(|e| format!("Invalid crf_params.json: {e}"))
             });
 
-            let sess_out: Result<(Environment, Option<&'static [u8]>, Session), String> = (|| {
+            let sess_out: Result<(Environment, Session), String> = (|| {
                 let t0 = Instant::now();
-                let tp = GlobalThreadPoolOptions::default()
-                    .with_intra_threads(threads)
-                    .map_err(|e| format!("ORT global intra threads error: {e}"))?
-                    .with_inter_threads(1)
-                    .map_err(|e| format!("ORT global inter threads error: {e}"))?;
                 let ort_env = ort::init()
                     .with_name("lacuna")
-                    .with_global_thread_pool(tp)
                     .build()
                     .map_err(|e| format!("ORT env init error: {e}"))?;
                 let t_env = t0.elapsed().as_secs_f64() * 1000.0;
@@ -430,14 +614,14 @@ impl RustOnnxCrfEngine {
                             && fs::metadata(&ort_cache).map(|m| m.len() > 0).unwrap_or(false)
                         {
                             if let Ok(mapped) = mmap_file_static(&ort_cache) {
-                                if let Ok(sess) = commit_ort_mmap(&ort_env, mapped) {
+                                if let Ok(sess) = commit_ort_mmap(&ort_env, mapped, threads) {
                                     if timing {
                                         eprintln!(
                                             "[lacuna timing] ort (mmap .ort, env={t_env:.1}ms, {threads}t): {:.1}ms",
                                             t0.elapsed().as_secs_f64() * 1000.0
                                         );
                                     }
-                                    return Ok((ort_env, Some(mapped), sess));
+                                    return Ok((ort_env, sess));
                                 }
                             }
                             let _ = fs::remove_file(&ort_cache);
@@ -451,18 +635,16 @@ impl RustOnnxCrfEngine {
                                 .unwrap_or("model.ort"),
                             process::id()
                         ));
-                        let saved = build_ort_base(&ort_env)?
+                        let saved = build_ort_base(&ort_env, threads)?
                             .with_optimized_model_path(&tmp_ort)
                             .map_err(|e| format!("ORT opt path error: {e}"))?
                             .with_config_entry("session.save_model_format", "ORT")
                             .map_err(|e| format!("ORT save format config error: {e}"))?
                             .commit_from_file(&onnx_path);
                         if let Ok(sess) = saved {
-                            let mut mapped_opt = None;
                             if fs::metadata(&tmp_ort).map(|m| m.len() > 0).unwrap_or(false) {
                                 if fs::rename(&tmp_ort, &ort_cache).is_ok() {
                                     prune_cache_dir(&cache_dir, "model_", ".ort", 4);
-                                    mapped_opt = mmap_file_static(&ort_cache).ok();
                                 } else {
                                     let _ = fs::remove_file(&tmp_ort);
                                 }
@@ -475,13 +657,13 @@ impl RustOnnxCrfEngine {
                                     t0.elapsed().as_secs_f64() * 1000.0
                                 );
                             }
-                            return Ok((ort_env, mapped_opt, sess));
+                            return Ok((ort_env, sess));
                         }
                         let _ = fs::remove_file(&tmp_ort);
                     }
                 }
 
-                let sess = build_ort_base(&ort_env)?
+                let sess = build_ort_base(&ort_env, threads)?
                     .commit_from_file(&onnx_path)
                     .map_err(|e| format!("ORT load {} failed: {e}", onnx_path.display()))?;
                 if timing {
@@ -490,7 +672,7 @@ impl RustOnnxCrfEngine {
                         t0.elapsed().as_secs_f64() * 1000.0
                     );
                 }
-                Ok((ort_env, None, sess))
+                Ok((ort_env, sess))
             })();
 
             (
@@ -503,7 +685,7 @@ impl RustOnnxCrfEngine {
             eprintln!("[lacuna timing] load total: {:.1}ms", t_load0.elapsed().as_secs_f64() * 1000.0);
         }
         let tokenizer = tok_res??;
-        let (ort_env, ort_bytes, session) = sess_res?;
+        let (_ort_env, session) = sess_res?;
         let crf = crf_res??;
 
         let num_tags = crf.start_transitions.len();
@@ -518,11 +700,9 @@ impl RustOnnxCrfEngine {
         let use_char_boundary = session.outputs().iter().any(|out| out.name() == "char_logits");
 
         Ok(Self {
-            ort_env,
-            ort_bytes,
+            _ort_env,
             threads,
             session,
-            extra_sessions: Vec::new(),
             tokenizer,
             transitions_t,
             start_transitions: crf.start_transitions,
@@ -870,7 +1050,7 @@ impl RustOnnxCrfEngine {
     }
 
     fn scan_window_with_session(
-        session: &mut Session,
+        session: &Session,
         transitions_t: &[f32],
         start_transitions: &[f32],
         end_transitions: &[f32],
@@ -894,7 +1074,7 @@ impl RustOnnxCrfEngine {
         let t_mask = Tensor::from_array(([1usize, seq_len], mask_i64))
             .map_err(|e| format!("Tensor attention_mask error: {e}"))?;
 
-        let outputs = if use_char_cnn {
+        let t_chars = if use_char_cnn {
             let max_c = max_token_chars;
             let half = max_c / 2;
             let mut char_buf = vec![CHAR_PAD_ID; seq_len * max_c];
@@ -920,35 +1100,20 @@ impl RustOnnxCrfEngine {
                     }
                 }
             }
-            let t_chars = Tensor::from_array(([1usize, seq_len, max_c], char_buf))
-                .map_err(|e| format!("Tensor char_ids error: {e}"))?;
-            session
-                .run(ort::inputs![
-                    "input_ids" => t_ids,
-                    "attention_mask" => t_mask,
-                    "char_ids" => t_chars
-                ])
-                .map_err(|e| format!("ORT run error: {e}"))?
+            Some(
+                Tensor::from_array(([1usize, seq_len, max_c], char_buf))
+                    .map_err(|e| format!("Tensor char_ids error: {e}"))?,
+            )
         } else {
-            session
-                .run(ort::inputs![
-                    "input_ids" => t_ids,
-                    "attention_mask" => t_mask
-                ])
-                .map_err(|e| format!("ORT run error: {e}"))?
+            None
         };
 
-        let (_, em_slice) = outputs["emissions"]
-            .try_extract_tensor::<f32>()
-            .map_err(|e| format!("Extract emissions error: {e}"))?;
-        let (_, rl_slice) = outputs["rubric_logits"]
-            .try_extract_tensor::<f32>()
-            .map_err(|e| format!("Extract rubric_logits error: {e}"))?;
-        let cl_opt: Option<&[f32]> = if use_char_cnn && use_char_boundary {
-            let (_, cl_slice) = outputs["char_logits"]
-                .try_extract_tensor::<f32>()
-                .map_err(|e| format!("Extract char_logits error: {e}"))?;
-            Some(cl_slice)
+        let want_cl = use_char_cnn && use_char_boundary;
+        let outputs = run_cpu_session_shared(session, &t_ids, &t_mask, t_chars.as_ref(), want_cl)?;
+        let em_slice = outputs.extract_f32_slice(0, seq_len * num_tags, "emissions")?;
+        let rl_slice = outputs.extract_f32_slice(1, 4, "rubric_logits")?;
+        let cl_opt: Option<&[f32]> = if want_cl {
+            Some(outputs.extract_f32_slice(2, seq_len * max_token_chars, "char_logits")?)
         } else {
             None
         };
@@ -989,14 +1154,14 @@ impl RustOnnxCrfEngine {
     }
 
     fn scan_single_window(
-        &mut self,
+        &self,
         text: &str,
         ids_slice: &[u32],
         mask_slice: &[u32],
         offsets_slice: &[(usize, usize)],
     ) -> Result<(Vec<DetectedSpan>, [f32; 4]), String> {
         Self::scan_window_with_session(
-            &mut self.session,
+            &self.session,
             &self.transitions_t,
             &self.start_transitions,
             &self.end_transitions,
@@ -1052,7 +1217,12 @@ impl RustOnnxCrfEngine {
         windows
     }
 
-    fn scan(&mut self, text: &str) -> Result<(Vec<DetectedSpan>, [f32; 4], f64), String> {
+    fn is_chunk_hit(spans: &[DetectedSpan], rubric: &[f32; 4]) -> bool {
+        rubric[0] >= MIN_REAL_SECRET_PROB
+            || spans.iter().any(|s| s.confidence >= MIN_SPAN_CONFIDENCE)
+    }
+
+    fn scan(&self, text: &str, fail_fast: bool) -> Result<(Vec<DetectedSpan>, [f32; 4], f64), String> {
         let t0 = Instant::now();
         let trigger = CHUNK_TRIGGER_TOKENS.min(self.max_length);
         let max_single_bytes = self.tokenizer.max_token_bytes().saturating_mul(trigger);
@@ -1071,22 +1241,17 @@ impl RustOnnxCrfEngine {
             self.scan_single_window(text, &enc.ids, &enc.attention_mask, &enc.offsets)?
         } else {
             let windows = Self::iter_sliding_windows(text);
-            let mut chunk_encs = Vec::with_capacity(windows.len());
-            for &(_, chunk) in &windows {
-                chunk_encs.push(self.tokenizer.encode(chunk)?);
-            }
+            let n_chunks = windows.len();
+            let workers = default_chunk_workers(n_chunks, self.threads);
+            let earliest_hit = AtomicUsize::new(n_chunks);
 
-            let chunk_results: Vec<(Vec<DetectedSpan>, [f32; 4])> = if windows.len() >= 6
+            let chunk_results: Vec<Option<(Vec<DetectedSpan>, [f32; 4])>> = if n_chunks >= 2
+                && workers >= 2
                 && self.threads >= 2
-                && self.ort_bytes.is_some()
             {
-                let ort_bytes = self.ort_bytes.unwrap();
-                let workers = ((self.threads + 1) / 2).max(2).min(windows.len());
-                let needed_extra = workers - 1;
-                let n_chunks = windows.len();
                 let next_idx = AtomicUsize::new(0);
-
-                let ort_env = &self.ort_env;
+                let session = &self.session;
+                let tokenizer = &self.tokenizer;
                 let transitions_t = &self.transitions_t;
                 let start_transitions = &self.start_transitions;
                 let end_transitions = &self.end_transitions;
@@ -1095,43 +1260,23 @@ impl RustOnnxCrfEngine {
                 let use_char_cnn = self.use_char_cnn;
                 let use_char_boundary = self.use_char_boundary;
                 let max_token_chars = self.max_token_chars;
-                let main_sess = &mut self.session;
-                let existing_extra = std::mem::take(&mut self.extra_sessions);
 
-                let (worker_results, retained_extra): (
-                    Result<Vec<Vec<(usize, Vec<DetectedSpan>, [f32; 4])>>, String>,
-                    Vec<Session>,
-                ) = std::thread::scope(|s| {
-                    let mut handles = Vec::with_capacity(needed_extra);
-                    let mut existing_iter = existing_extra.into_iter();
-                    // Reuse any previously created sibling sessions and lazily spawn missing ones
-                    // in parallel while worker 0 immediately begins scanning chunk 0.
-                    for _ in 0..needed_extra {
-                        let pre_sess = existing_iter.next();
-                        let win_ref = &windows;
-                        let enc_ref = &chunk_encs;
-                        let next_ref = &next_idx;
-                        handles.push(s.spawn(move || -> (
-                            Result<Vec<(usize, Vec<DetectedSpan>, [f32; 4])>, String>,
-                            Option<Session>,
-                        ) {
-                            let mut sess = match pre_sess {
-                                Some(s) => s,
-                                None => match commit_ort_mmap(ort_env, ort_bytes) {
-                                    Ok(s) => s,
-                                    Err(_) => return (Ok(Vec::new()), None),
-                                },
-                            };
+                let worker_results: Result<Vec<Vec<(usize, Vec<DetectedSpan>, [f32; 4])>>, String> =
+                    std::thread::scope(|s| {
+                        let run_loop = || -> Result<Vec<(usize, Vec<DetectedSpan>, [f32; 4])>, String> {
                             let mut local = Vec::new();
                             loop {
-                                let idx = next_ref.fetch_add(1, Ordering::Relaxed);
+                                let idx = next_idx.fetch_add(1, Ordering::AcqRel);
                                 if idx >= n_chunks {
                                     break;
                                 }
-                                let (_, chunk) = win_ref[idx];
-                                let c_enc = &enc_ref[idx];
-                                match Self::scan_window_with_session(
-                                    &mut sess,
+                                if fail_fast && idx > earliest_hit.load(Ordering::Acquire).saturating_add(1) {
+                                    break;
+                                }
+                                let (_, chunk) = windows[idx];
+                                let c_enc = tokenizer.encode(chunk)?;
+                                let (c_spans, c_rub) = Self::scan_window_with_session(
+                                    session,
                                     transitions_t,
                                     start_transitions,
                                     end_transitions,
@@ -1144,81 +1289,47 @@ impl RustOnnxCrfEngine {
                                     &c_enc.ids,
                                     &c_enc.attention_mask,
                                     &c_enc.offsets,
-                                ) {
-                                    Ok((c_spans, c_rub)) => local.push((idx, c_spans, c_rub)),
-                                    Err(e) => return (Err(e), Some(sess)),
+                                )?;
+                                if fail_fast && Self::is_chunk_hit(&c_spans, &c_rub) {
+                                    earliest_hit.fetch_min(idx, Ordering::AcqRel);
                                 }
+                                local.push((idx, c_spans, c_rub));
                             }
-                            (Ok(local), Some(sess))
-                        }));
-                    }
+                            Ok(local)
+                        };
 
-                    // Worker 0 runs on the main thread using `self.session`
-                    let mut main_local = Vec::new();
-                    let mut main_err: Option<String> = None;
-                    loop {
-                        let idx = next_idx.fetch_add(1, Ordering::Relaxed);
-                        if idx >= n_chunks {
-                            break;
+                        let mut handles = Vec::with_capacity(workers - 1);
+                        for _ in 0..(workers - 1) {
+                            handles.push(s.spawn(run_loop));
                         }
-                        let (_, chunk) = windows[idx];
-                        let c_enc = &chunk_encs[idx];
-                        match Self::scan_window_with_session(
-                            main_sess,
-                            transitions_t,
-                            start_transitions,
-                            end_transitions,
-                            num_tags,
-                            max_length,
-                            use_char_cnn,
-                            use_char_boundary,
-                            max_token_chars,
-                            chunk,
-                            &c_enc.ids,
-                            &c_enc.attention_mask,
-                            &c_enc.offsets,
-                        ) {
-                            Ok((c_spans, c_rub)) => main_local.push((idx, c_spans, c_rub)),
-                            Err(e) => {
-                                main_err = Some(e);
-                                break;
-                            }
-                        }
-                    }
+                        let main_res = run_loop();
 
-                    let mut all_parts = Vec::with_capacity(handles.len() + 1);
-                    all_parts.push(main_local);
-                    let mut kept: Vec<Session> = existing_iter.collect();
-                    let mut first_err = main_err;
-                    for h in handles {
-                        match h.join() {
-                            Ok((res, sess_opt)) => {
-                                if let Some(sess) = sess_opt {
-                                    kept.push(sess);
+                        let mut all_parts = Vec::with_capacity(workers);
+                        let mut first_err: Option<String> = None;
+                        match main_res {
+                            Ok(part) => all_parts.push(part),
+                            Err(e) => first_err = Some(e),
+                        }
+                        for h in handles {
+                            match h.join() {
+                                Ok(Ok(part)) => all_parts.push(part),
+                                Ok(Err(e)) => {
+                                    if first_err.is_none() {
+                                        first_err = Some(e);
+                                    }
                                 }
-                                match res {
-                                    Ok(part) => all_parts.push(part),
-                                    Err(e) => {
-                                        if first_err.is_none() {
-                                            first_err = Some(e);
-                                        }
+                                Err(_) => {
+                                    if first_err.is_none() {
+                                        first_err = Some("Chunk worker thread panicked".to_string());
                                     }
                                 }
                             }
-                            Err(_) => {
-                                if first_err.is_none() {
-                                    first_err = Some("Chunk worker thread panicked".to_string());
-                                }
-                            }
                         }
-                    }
-                    let res = match first_err {
-                        Some(e) => Err(e),
-                        None => Ok(all_parts),
-                    };
-                    (res, kept)
-                });
-                self.extra_sessions = retained_extra;
+                        match first_err {
+                            Some(e) => Err(e),
+                            None => Ok(all_parts),
+                        }
+                    });
 
                 let mut ordered: Vec<Option<(Vec<DetectedSpan>, [f32; 4])>> =
                     (0..n_chunks).map(|_| None).collect();
@@ -1227,30 +1338,50 @@ impl RustOnnxCrfEngine {
                         ordered[idx] = Some((sp, rub));
                     }
                 }
-                ordered.into_iter().map(|o| o.unwrap()).collect()
+                ordered
             } else {
-                let mut res = Vec::with_capacity(windows.len());
-                for ((_, chunk), c_enc) in windows.iter().zip(chunk_encs.iter()) {
-                    res.push(self.scan_single_window(
+                let mut res: Vec<Option<(Vec<DetectedSpan>, [f32; 4])>> =
+                    (0..n_chunks).map(|_| None).collect();
+                for (idx, &(_, chunk)) in windows.iter().enumerate() {
+                    if fail_fast && idx > earliest_hit.load(Ordering::Acquire).saturating_add(1) {
+                        break;
+                    }
+                    let c_enc = self.tokenizer.encode(chunk)?;
+                    let (c_spans, c_rub) = self.scan_single_window(
                         chunk,
                         &c_enc.ids,
                         &c_enc.attention_mask,
                         &c_enc.offsets,
-                    )?);
+                    )?;
+                    if fail_fast && Self::is_chunk_hit(&c_spans, &c_rub) {
+                        earliest_hit.fetch_min(idx, Ordering::AcqRel);
+                    }
+                    res[idx] = Some((c_spans, c_rub));
                 }
                 res
             };
 
+            let final_hit = earliest_hit.load(Ordering::Acquire);
+            let keep_limit = if fail_fast && final_hit < n_chunks {
+                (final_hit + 2).min(n_chunks)
+            } else {
+                n_chunks
+            };
+
             let mut all_spans = Vec::new();
             let mut agg = [0.0f32, 1.0f32, 0.0f32, 0.0f32];
-            for (&(offset, _), (c_spans, c_rub)) in windows.iter().zip(chunk_results.into_iter()) {
+            for idx in 0..keep_limit {
+                let offset = windows[idx].0;
+                let (c_spans, c_rub) = chunk_results[idx]
+                    .as_ref()
+                    .ok_or_else(|| format!("Missing chunk result at index {idx}"))?;
                 for sp in c_spans {
                     let s = sp.start + offset;
                     let e = sp.end + offset;
                     all_spans.push(DetectedSpan {
                         start: s,
                         end: e,
-                        label: sp.label,
+                        label: sp.label.clone(),
                         text: text[s..e].to_string(),
                         confidence: sp.confidence,
                     });
@@ -1400,8 +1531,132 @@ fn collect_inputs(cli: &Cli) -> Result<Vec<(String, String)>, i32> {
     Err(2)
 }
 
+fn run_serve_loop(engine: &RustOnnxCrfEngine) -> i32 {
+    use std::io::BufRead;
+
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+
+    let ready = ServeReady {
+        ready: true,
+        version: env!("CARGO_PKG_VERSION"),
+    };
+    if writeln!(out, "{}", serde_json::to_string(&ready).unwrap_or_default()).is_err()
+        || out.flush().is_err()
+    {
+        return 0;
+    }
+
+    for line_res in stdin.lock().lines() {
+        let line = match line_res {
+            Ok(l) => l,
+            Err(_) => break,
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let req: ServeRequest = match serde_json::from_str(trimmed) {
+            Ok(r) => r,
+            Err(e) => {
+                let err_resp = ServeError {
+                    id: serde_json::Value::Null,
+                    error: format!("invalid JSON request: {e}"),
+                };
+                let _ = writeln!(out, "{}", serde_json::to_string(&err_resp).unwrap_or_default());
+                let _ = out.flush();
+                continue;
+            }
+        };
+
+        let is_block = matches!(req.mode.as_deref(), Some("block"));
+        let resp_json = match engine.scan(&req.text, is_block) {
+            Ok((spans, rubric, latency_ms)) => {
+                let has_secret = !spans.is_empty() || rubric[0] >= MIN_REAL_SECRET_PROB;
+                let findings = build_findings(&req.text, &spans);
+                let redaction_count = spans.len();
+                let resp = if is_block && has_secret {
+                    let mut labels: BTreeSet<String> =
+                        findings.iter().map(|f| f.label.clone()).collect();
+                    if labels.is_empty() {
+                        labels.insert("CONTEXTUAL_SECRET".to_string());
+                    }
+                    let labels_vec: Vec<String> = labels.into_iter().collect();
+                    ServeResponse {
+                        id: req.id,
+                        action: "block".to_string(),
+                        blocked_reason: Some(format!(
+                            "Blocked sensitive content: {}",
+                            labels_vec.join(", ")
+                        )),
+                        sanitized_text: String::new(),
+                        latency_ms,
+                        findings,
+                        redaction_count,
+                    }
+                } else if has_secret {
+                    ServeResponse {
+                        id: req.id,
+                        action: "redact".to_string(),
+                        blocked_reason: None,
+                        sanitized_text: apply_redaction(&req.text, &spans),
+                        latency_ms,
+                        findings,
+                        redaction_count,
+                    }
+                } else {
+                    ServeResponse {
+                        id: req.id,
+                        action: "allow".to_string(),
+                        blocked_reason: None,
+                        sanitized_text: req.text,
+                        latency_ms,
+                        findings,
+                        redaction_count,
+                    }
+                };
+                serde_json::to_string(&resp).unwrap_or_default()
+            }
+            Err(msg) => {
+                let err_resp = ServeError {
+                    id: req.id,
+                    error: msg,
+                };
+                serde_json::to_string(&err_resp).unwrap_or_default()
+            }
+        };
+
+        if writeln!(out, "{resp_json}").is_err() || out.flush().is_err() {
+            break;
+        }
+    }
+    0
+}
+
 fn main() {
     let cli = Cli::parse();
+
+    if cli.serve {
+        let model_dir = match resolve_model_dir(cli.checkpoint.as_deref()) {
+            Ok(d) => d,
+            Err(msg) => {
+                eprintln!("[lacuna] {msg}");
+                process::exit(2);
+            }
+        };
+        let engine = match RustOnnxCrfEngine::load(&model_dir, cli.onnx_file.as_deref()) {
+            Ok(e) => e,
+            Err(msg) => {
+                eprintln!("[lacuna] {msg}");
+                process::exit(2);
+            }
+        };
+        let code = run_serve_loop(&engine);
+        std::mem::forget(engine);
+        process::exit(code);
+    }
+
     let inputs = match collect_inputs(&cli) {
         Ok(v) => v,
         Err(code) => process::exit(code),
@@ -1415,7 +1670,7 @@ fn main() {
         }
     };
 
-    let mut engine = match RustOnnxCrfEngine::load(&model_dir, cli.onnx_file.as_deref()) {
+    let engine = match RustOnnxCrfEngine::load(&model_dir, cli.onnx_file.as_deref()) {
         Ok(e) => e,
         Err(msg) => {
             eprintln!("[lacuna] {msg}");
@@ -1427,7 +1682,7 @@ fn main() {
     let mut stdout = io::stdout().lock();
 
     for (source_name, content) in inputs {
-        let (spans, rubric, latency_ms) = match engine.scan(&content) {
+        let (spans, rubric, latency_ms) = match engine.scan(&content, !cli.redact) {
             Ok(v) => v,
             Err(msg) => {
                 eprintln!("[lacuna] {msg}");

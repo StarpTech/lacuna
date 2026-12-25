@@ -1,0 +1,16 @@
+{
+  "name": "lacuna",
+  "description": "Pre-inference secret guard for Claude Code powered by Lacuna's local pure-neural model",
+  "owner": {
+    "name": "Leverage",
+    "url": "https://leverage.computer/"
+  },
+  "plugins": [
+    {
+      "name": "lacuna",
+      "source": "./plugins/claude-code",
+      "description": "Detect, ask, redact, or block secrets in prompts and tool outputs before they reach your inference provider.",
+      "version": "1.1.2"
+    }
+  ]
+}

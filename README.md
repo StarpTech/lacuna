@@ -75,13 +75,18 @@ git diff | lacuna --redact | claude -p "Review my changes"
 cat debug.log | lacuna --redact | llm "Explain why auth failed"
 ```
 
-Native plugins for **Claude Code**, **Codex**, and **OpenCode** are coming soon. Today you can guard prompts immediately with a Claude Code `UserPromptSubmit` hook (Claude Code blocks on exit code `2`, so add `|| exit 2`; needs `jq`):
+### Native Claude Code Plugin
+
+Install Lacuna's native Claude Code plugin (`claude >= 2.1.287`, works in CLI terminal, Claude Desktop, and VS Code):
 
 ```bash
-jq -r .prompt | lacuna -q || exit 2
+claude plugin marketplace add leverage-computer/lacuna
+claude plugin install lacuna@lacuna
 ```
 
-> Integrating into a custom **agent harness** (warm in-process Python SDK + reversible redaction vault), **Docker**, or **Homebrew**? See **[docs/USAGE.md](docs/USAGE.md)**.
+When Lacuna detects a secret in a prompt or tool output (`Read`, `Bash`, `Grep`, `WebFetch`, or MCP) before inference, Claude Code asks right in the editor whether to **Redact & send / continue**, mark it **Continue (false positive)** for the session, or **Cancel / Withhold from Claude**. It keeps a single persistent `lacuna --serve` worker warm per session (`~6-15 ms` per scan, no cold-start penalty on every tool call) and lets you switch modes live with `/lacuna` (`status`, `mode ask|redact|block`, `on`, `off`, `reset`). See **[plugins/claude-code/README.md](plugins/claude-code/README.md)**. Native plugins for **Codex** and **OpenCode** are coming soon.
+
+> Integrating into a custom **agent harness** (warm in-process Python SDK + reversible redaction vault), older Claude Code `UserPromptSubmit` hooks, **Docker**, or **Homebrew**? See **[docs/USAGE.md](docs/USAGE.md)**.
 
 ---
 
@@ -114,11 +119,12 @@ Read the full breakdown in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
 | Guide | What's inside |
 | :--- | :--- |
+| **[Claude Code Plugin](plugins/claude-code/README.md)** | Native pre-inference plugin with interactive editor prompts (`ask` / `redact` / `block`) and `/lacuna` |
 | **[Usage & Integrations](docs/USAGE.md)** | Pre-inference pipes & hooks, warm Python harness SDK + reversible vault, CLI flags, Docker, Homebrew |
 | **[Full 18-Suite Benchmarks](BENCHMARKS.md)** | All 18 suites, X9 chat/IDs & X10 contrastive pairs, syntax checks, ablations, and `make gate` |
 | **[Architecture & Training](docs/ARCHITECTURE.md)** | `mmBERT-base` design, UTF-8 byte-boundary head, 7-bit INT8 QAT, and 17-round training history |
 | **[Security](SECURITY.md)** | Zero-egress guarantees, fail-fast defaults, and vulnerability reporting |
-| **[Contributing](CONTRIBUTING.md)** | Dev setup, 147-test zero-xfail suite, pure-neural rules, and running local training rounds |
+| **[Contributing](CONTRIBUTING.md)** | Dev setup, 149-test zero-xfail suite, pure-neural rules, and running local training rounds |
 
 ---
 

@@ -111,7 +111,7 @@ make gate-run      # Run all 18 suites fresh and gate against eval/v8_baseline_a
 # Verify SHA-256 suite_manifest.json integrity & 0 train overlap across all locked suites
 make check-leakage
 
-# Run all 147 zero-xfail unit, syntax-preservation, hard-negative, invariance, contrastive-pair, FP32/INT8 + per-tensor cross-CPU parity, clean-codebase, adversarial, gate, installer & Rust parity tests
+# Run all 149 zero-xfail unit, syntax-preservation, hard-negative, invariance, contrastive-pair, FP32/INT8 + per-tensor cross-CPU parity, fail-fast block, SDPA graph cleanup, clean-codebase, adversarial, gate, installer & Rust parity tests
 make test
 ```
 

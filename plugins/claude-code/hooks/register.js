@@ -1,0 +1,324 @@
+import {
+  INSTALL_CMD,
+  MIN_SCAN_LENGTH,
+  buildAskQuestion,
+  closeWarmWorker,
+  createWorkerState,
+  describeToolTarget,
+  extractToolOutputText,
+  filterSessionAllowed,
+  formatEngineStatus,
+  openWarmWorker,
+  redactToolOutput,
+  rememberAllowedFindings,
+  resolveLacunaBinary,
+  scanWithLacuna,
+  summarizeFindings,
+} from './lacuna.js'
+
+const OPT_REDACT_SEND = 'Redact & send'
+const OPT_REDACT_CONTINUE = 'Redact & continue'
+const OPT_FALSE_POSITIVE = 'Continue (false positive)'
+const OPT_CANCEL = 'Cancel'
+const OPT_WITHHOLD = 'Withhold from Claude'
+
+const VALID_MODES = new Set(['ask', 'redact', 'block'])
+
+async function ensureBinary($, state) {
+  if (state.resolvedBin) return state.resolvedBin
+  const found = await resolveLacunaBinary($, state.configuredBinary)
+  if (found) {
+    state.resolvedBin = found.bin
+    state.resolvedVersion = found.version
+    return state.resolvedBin
+  }
+  if (!state.warnedMissing) {
+    state.warnedMissing = true
+    $.ui.status('lacuna CLI not found — install with: ' + INSTALL_CMD)
+  }
+  return null
+}
+
+export function register(on, options = {}) {
+  const state = {
+    enabled: true,
+    mode: VALID_MODES.has(options.mode) ? options.mode : 'ask',
+    headlessAction: options.headless_action === 'redact' ? 'redact' : 'block',
+    guardToolOutputs: options.guard_tool_outputs !== false,
+    configuredBinary: typeof options.binary_path === 'string' ? options.binary_path : '',
+    isInteractive: true,
+    resolvedBin: null,
+    resolvedVersion: '',
+    warnedMissing: false,
+    worker: createWorkerState(),
+  }
+
+  // Per-session false-positive allowlist storing ONLY 16-char SHA-256 prefixes (never raw secrets)
+  const allowedHashes = new Set()
+
+  const stats = {
+    promptsScanned: 0,
+    toolsScanned: 0,
+    secretsDetected: 0,
+    redacted: 0,
+    blocked: 0,
+    falsePositivesAllowed: 0,
+  }
+
+  // 1. Session startup: detect local `lacuna` binary, pre-warm `--serve` in interactive sessions, register `/lacuna`
+  on('session.start', async ($, e, next) => {
+    state.isInteractive = e.isInteractive !== false
+    const bin = await ensureBinary($, state)
+    // Pre-warm the persistent ONNX worker in interactive sessions so even prompt #1 runs in ~6-15 ms.
+    // Returns immediately (~2 ms) while ONNX loads in the background.
+    if (bin && state.isInteractive) {
+      await openWarmWorker($, bin, state.worker)
+    }
+    try {
+      await $.command.register({
+        name: 'lacuna',
+        description: 'Inspect or configure Lacuna pre-inference secret guard',
+        argumentHint: '[status | mode ask|redact|block | on | off | reset]',
+      })
+    } catch {
+      // Ignore if already registered
+    }
+    return next(e)
+  })
+
+  // Cleanly stop the persistent warm worker when the session ends
+  on('session.end', async ($, e, next) => {
+    await closeWarmWorker($, state.worker)
+    return next(e)
+  })
+
+  // 2. Guard user prompts BEFORE they leave for the inference provider
+  on('prompt.submit', async ($, e, next) => {
+    if (!state.enabled) return next(e)
+    if (e.command && e.command.name === 'lacuna') return next(e)
+
+    const text = typeof e.text === 'string' ? e.text : ''
+    if (text.trim().length < MIN_SCAN_LENGTH) return next(e)
+
+    const bin = await ensureBinary($, state)
+    if (!bin) return next(e)
+
+    stats.promptsScanned += 1
+    const scan = await scanWithLacuna($, bin, text, state.worker)
+    const { activeFindings, shouldAct } = filterSessionAllowed(scan, allowedHashes)
+    if (!shouldAct) return next(e)
+
+    stats.secretsDetected += Math.max(1, activeFindings.length)
+    const summary = summarizeFindings(activeFindings)
+    const canRewrite = !e.command && scan.sanitizedText !== text
+
+    let decision = state.mode
+    if (state.mode === 'ask') {
+      if (!state.isInteractive) {
+        decision = state.headlessAction
+      } else {
+        const choices = canRewrite
+          ? [OPT_REDACT_SEND, OPT_FALSE_POSITIVE, OPT_CANCEL]
+          : [OPT_CANCEL, OPT_FALSE_POSITIVE]
+        let answer = OPT_CANCEL
+        try {
+          answer = await $.ui.ask(buildAskQuestion('your prompt', activeFindings), {
+            header: 'Lacuna',
+            options: choices,
+          })
+        } catch {
+          // Dismissed (Esc) or non-interactive host -> fail safe
+          answer = OPT_CANCEL
+        }
+
+        if (answer === OPT_REDACT_SEND && canRewrite) {
+          decision = 'redact'
+        } else if (answer === OPT_FALSE_POSITIVE) {
+          decision = 'allow'
+        } else {
+          decision = 'block'
+        }
+      }
+    }
+
+    if (decision === 'allow') {
+      rememberAllowedFindings(activeFindings, allowedHashes)
+      stats.falsePositivesAllowed += 1
+      $.ui.log(`Allowed prompt as false positive (${summary})`)
+      return next(e)
+    }
+
+    if (decision === 'redact' && canRewrite) {
+      stats.redacted += 1
+      $.ui.toast(`Redacted secret in prompt before inference (${summary})`)
+      return next({ ...e, text: scan.sanitizedText })
+    }
+
+    stats.blocked += 1
+    return {
+      drop: `Lacuna blocked your prompt before inference (${summary}). Edit the prompt or run /lacuna mode ask to review interactively.`,
+    }
+  }).catch(async ($, e, next) => {
+    if (next.called) return next(e)
+    return {
+      drop: `Lacuna prompt guard failed closed (${next.error.kind}), so your prompt was not sent.`,
+    }
+  })
+
+  // 3. Guard tool outputs (Read, Bash, Grep, WebFetch, MCP tools) BEFORE they reach Claude
+  on('tool.call', async ($, e, next) => {
+    // Never intercept AskUserQuestion (used by $.ui.ask itself)
+    if (!state.enabled || !state.guardToolOutputs || e.tool === 'AskUserQuestion') {
+      return next(e)
+    }
+
+    const out = await next(e)
+    if (!out || out.deny) return out
+
+    const outputText = extractToolOutputText(out)
+    if (outputText.trim().length < MIN_SCAN_LENGTH) return out
+
+    const bin = await ensureBinary($, state)
+    if (!bin) return out
+
+    stats.toolsScanned += 1
+    const scan = await scanWithLacuna($, bin, outputText, state.worker)
+    const { activeFindings, shouldAct } = filterSessionAllowed(scan, allowedHashes)
+    if (!shouldAct) return out
+
+    stats.secretsDetected += Math.max(1, activeFindings.length)
+    const summary = summarizeFindings(activeFindings)
+    const targetDesc = describeToolTarget(e)
+    const hasSpansToRedact = scan.sanitizedText !== outputText
+
+    let decision = state.mode
+    if (state.mode === 'ask') {
+      if (!state.isInteractive) {
+        decision = state.headlessAction
+      } else {
+        const choices = hasSpansToRedact
+          ? [OPT_REDACT_CONTINUE, OPT_WITHHOLD, OPT_FALSE_POSITIVE]
+          : [OPT_WITHHOLD, OPT_FALSE_POSITIVE]
+        let answer = OPT_WITHHOLD
+        try {
+          answer = await $.ui.ask(buildAskQuestion(targetDesc, activeFindings), {
+            header: 'Lacuna',
+            options: choices,
+          })
+        } catch {
+          answer = OPT_WITHHOLD
+        }
+
+        if (answer === OPT_REDACT_CONTINUE && hasSpansToRedact) {
+          decision = 'redact'
+        } else if (answer === OPT_FALSE_POSITIVE) {
+          decision = 'allow'
+        } else {
+          decision = 'block'
+        }
+      }
+    }
+
+    if (decision === 'allow') {
+      rememberAllowedFindings(activeFindings, allowedHashes)
+      stats.falsePositivesAllowed += 1
+      $.ui.log(`Allowed ${targetDesc} as false positive (${summary})`)
+      return out
+    }
+
+    if (decision === 'redact' && hasSpansToRedact) {
+      if (out.isError) {
+        stats.redacted += 1
+        $.ui.toast(`Redacted secret in ${targetDesc} before inference (${summary})`)
+        return {
+          deny: `Redacted error from ${targetDesc}:\n${scan.sanitizedText}`,
+        }
+      }
+      const redacted = await redactToolOutput(
+        $,
+        bin,
+        out,
+        scan,
+        outputText,
+        allowedHashes,
+        state.worker,
+      )
+      if (redacted.changed) {
+        stats.redacted += 1
+        $.ui.toast(`Redacted secret in ${targetDesc} before inference (${summary})`)
+        const updated = { result: redacted.result }
+        if (redacted.content) updated.content = redacted.content
+        return updated
+      }
+      // Could not safely rewrite structured output -> fail closed rather than leaking
+      stats.blocked += 1
+      return {
+        deny: `Lacuna detected a secret in ${targetDesc} (${summary}) and withheld the output because it could not be safely redacted in place.`,
+      }
+    }
+
+    stats.blocked += 1
+    return {
+      deny: `Lacuna withheld ${targetDesc} before inference because it contained a detected secret (${summary}).`,
+    }
+  }).catch(async ($, e, next) => {
+    if (next.called) {
+      return {
+        deny: `Lacuna tool-output guard failed closed (${next.error.kind}), so the output was withheld before inference.`,
+      }
+    }
+    return {
+      deny: `Lacuna tool guard failed closed (${next.error.kind}).`,
+    }
+  })
+
+  // 4. `/lacuna` slash command (display-only: never sent to the inference provider)
+  on('command.run', { command: 'lacuna' }, async ($, e) => {
+    const rawArgs = (e.args || '').trim()
+    const parts = rawArgs ? rawArgs.split(/\s+/) : ['status']
+    const cmd = parts[0].toLowerCase()
+
+    if (cmd === 'on' || cmd === 'enable') {
+      state.enabled = true
+      return { text: `Lacuna guard enabled (mode: ${state.mode}).`, isTextDisplayOnly: true }
+    }
+    if (cmd === 'off' || cmd === 'disable') {
+      state.enabled = false
+      return { text: 'Lacuna guard paused for this session. Run /lacuna on to resume.', isTextDisplayOnly: true }
+    }
+    if (cmd === 'mode') {
+      const nextMode = (parts[1] || '').toLowerCase()
+      if (!VALID_MODES.has(nextMode)) {
+        return { text: 'Usage: /lacuna mode <ask|redact|block>', isTextDisplayOnly: true }
+      }
+      state.mode = nextMode
+      return { text: `Lacuna mode set to "${state.mode}" for this session.`, isTextDisplayOnly: true }
+    }
+    if (cmd === 'reset') {
+      const n = allowedHashes.size
+      allowedHashes.clear()
+      return { text: `Cleared ${n} session false-positive allowance(s).`, isTextDisplayOnly: true }
+    }
+    if (cmd === 'status' || cmd === '') {
+      const bin = await ensureBinary($, state)
+      const binLine = bin ? `${state.resolvedVersion} (${bin})` : `NOT FOUND — install via: ${INSTALL_CMD}`
+      return {
+        text: [
+          `Lacuna pre-inference guard: ${state.enabled ? 'enabled' : 'paused'}`,
+          `  Mode: ${state.mode} (headless fallback: ${state.headlessAction})`,
+          `  Tool outputs guarded: ${state.guardToolOutputs ? 'yes' : 'no'}`,
+          `  Binary: ${binLine}`,
+          `  Engine: ${formatEngineStatus(state.worker)}`,
+          `  Session stats: ${stats.promptsScanned} prompts, ${stats.toolsScanned} tools scanned · ${stats.secretsDetected} detected (${stats.redacted} redacted, ${stats.blocked} withheld, ${stats.falsePositivesAllowed} FP allowed)`,
+          `  Session FP allowlist: ${allowedHashes.size} sha256 hash(es)`,
+        ].join('\n'),
+        isTextDisplayOnly: true,
+      }
+    }
+
+    return {
+      text: 'Usage: /lacuna [status | mode ask|redact|block | on | off | reset]',
+      isTextDisplayOnly: true,
+    }
+  })
+}

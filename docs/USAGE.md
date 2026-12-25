@@ -80,9 +80,25 @@ make install-train
 
 ## Guarding Agent Sessions Before Inference
 
-Native plugins for **Claude Code**, **Codex**, and **OpenCode** are coming soon. Today you can guard everything entering a session with CLI pipes, shell hooks, or the warm in-process Python SDK:
+Lacuna's native **Claude Code** plugin is available now (native plugins for **Codex** and **OpenCode** are coming soon), and you can also guard any harness with CLI pipes, shell hooks, or the warm in-process Python SDK:
 
-### 1. Pipe Context Directly Into an Agent
+### 1. Native Claude Code Plugin (Interactive Editor Guard — Warm ~6–15 ms)
+Requires Claude Code `v2.1.287+` (`v2.1.336+` for the persistent warm `lacuna --serve` worker) and the local `lacuna` binary installed above. Works across the **CLI terminal**, **Claude Desktop app**, and **VS Code extension**:
+```bash
+claude plugin marketplace add leverage-computer/lacuna
+claude plugin install lacuna@lacuna
+
+# Or test directly from a local checkout:
+claude --plugin-dir ./plugins/claude-code
+```
+When Lacuna detects a secret in a prompt (`prompt.submit`) or tool output (`Read`, `Bash`, `PowerShell`, `Grep`, `WebFetch`, or MCP via `tool.call`) before inference, Claude Code opens a native interactive confirmation dialog letting you choose:
+- **Redact & send / Redact & continue** — replaces only the secret spans in-place (`<REDACTED_LABEL_N>`) before sending to Claude
+- **Continue (false positive)** — remembers only the 16-char SHA-256 prefix for the rest of the session (zero raw secrets stored) and lets the content pass
+- **Cancel / Withhold from Claude** — stops the prompt or withholds the tool output before it reaches the inference provider
+
+Switch modes live with `/lacuna status`, `/lacuna mode ask|redact|block`, `/lacuna on|off`, or `/lacuna reset` (display-only, never sent to Claude). See [plugins/claude-code/README.md](../plugins/claude-code/README.md) for all options including headless (`claude -p`) fallback.
+
+### 2. Pipe Context Directly Into an Agent
 ```bash
 # Block before sending if any secret is present
 cat prompt.txt | lacuna && claude -p "$(cat prompt.txt)"
@@ -92,8 +108,8 @@ git diff | lacuna --redact | claude -p "Review my changes"
 cat debug.log | lacuna --redact | llm "Explain why auth failed"
 ```
 
-### 2. Claude Code Hooks (`UserPromptSubmit` & Tool Outputs)
-Claude Code blocks a hook on exit code `2`. Add `|| exit 2` so secrets are stopped before entering the model context (requires `jq`):
+### 3. Shell Settings Hooks (Older Claude Code `<2.1.287` / Custom Runners)
+Claude Code blocks a settings hook on exit code `2`. Add `|| exit 2` so secrets are stopped before entering the model context (requires `jq`):
 ```bash
 # Guard every submitted prompt before it reaches the inference provider
 jq -r .prompt | lacuna -q || exit 2
@@ -102,7 +118,7 @@ jq -r .prompt | lacuna -q || exit 2
 jq -r '.tool_response | tostring' | lacuna -q || exit 2
 ```
 
-### 3. Custom Agent Harness Middleware (In-Process ~6–15 ms + Reversible Vault)
+### 4. Custom Agent Harness Middleware (In-Process ~6–15 ms + Reversible Vault)
 For custom agent harnesses, MCP wrappers, or tight multi-turn loops, keep one `Lacuna` instance warm in memory so every prompt and tool result is checked in `~6–15 ms` before calling the inference provider—and optionally restore placeholders locally with `RedactionVault`:
 
 ```python
@@ -146,6 +162,7 @@ Both `lacuna` (Python) and `lacuna` (native Rust) support the same Unix-pipeable
 | `cat huge.log \| lacuna --redact` | **Pipeable redaction (`-r`):** automatically uses overlapping sliding windows on large files (`>512` tokens) and prints surgically redacted text (`<REDACTED_LABEL_N>`) to `stdout`. | `0` |
 | `echo '...' \| lacuna -r --json` | **Structured JSON output:** returns `action`, `sanitized_text`, `latency_ms`, and SHA-256 `findings` (never raw secrets). | `0` (or `1` if blocked without `-r`) |
 | `lacuna -t "inline text" -r` | Scan an inline string directly instead of stdin/files. | `0` |
+| `lacuna --serve` | **Persistent warm NDJSON worker:** loads ONNX Runtime once, emits `{"ready":true,"version":"..."}`, and serves `{"id":1,"text":"...","mode":"redact"\|"block"}` requests over stdin/stdout in `~6–15 ms` until EOF (used by the native Claude Code plugin and non-Python harnesses). | `0` |
 | `lacuna --onnx-file model.onnx` | Use exact FP32 ONNX weights (`1,179 MB`) instead of default `308.4 MB` QAT INT8. | `0` / `1` |
 | `lacuna --backend torch --device mps` | Use optional PyTorch GPU/MPS backend (requires `lacuna-scanner[torch]`). | `0` / `1` |
 | `lacuna download` | Pre-download SHA-256-verified ONNX + CRF bundle from Hugging Face (`leverage-computer/lacuna`, pinned `v8` revision; pass `--variant fp32` for exact FP32 weights) into `~/.cache/lacuna/v8_onnx`. | `0` |
@@ -167,4 +184,5 @@ On first load, Lacuna automatically writes a pre-optimized FlatBuffers `.ort` gr
 | `LACUNA_MODEL_DIR` | Override the model bundle directory (`v8_onnx`). |
 | `LACUNA_CACHE_DIR` | Override the derived runtime cache directory (default: `${XDG_CACHE_HOME:-~/.cache}/lacuna/runtime_cache`). |
 | `LACUNA_NO_CACHE=1` | Disable derived `.ort` / `LTOK` runtime caching and load `model_int8.onnx` + `tokenizer.json` directly. |
+| `LACUNA_CHUNK_WORKERS` | Override parallel worker thread count for multi-chunk scans (`>512` tokens; default scales up to `min(16, cpu_count)`). |
 | `LACUNA_TIMING=1` | Print cold-load phase timings to `stderr` (native Rust CLI). |

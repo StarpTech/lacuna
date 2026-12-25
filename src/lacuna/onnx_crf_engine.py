@@ -23,7 +23,28 @@ import onnxruntime as ort
 
 from lacuna.fast_bpe import file_fingerprint16, load_fast_tokenizer, prune_cache_dir, runtime_cache_dir
 from lacuna.redactor import LacunaDecision, apply_policy, merge_overlapping_spans
-from lacuna.taxonomy import BIO_LABELS, DetectedSpan, PolicyConfig, RUBRIC_FLAGS
+from lacuna.taxonomy import ActionMode, BIO_LABELS, DetectedSpan, PolicyConfig, RUBRIC_FLAGS
+
+
+def _default_chunk_workers(intra_threads: int, n_windows: int) -> int:
+    """Select chunk-level parallel worker count for multi-window scans.
+
+    Single-window ORT intra-op scaling plateaus quickly on CPU (LayerNorm/Where/Slice overhead),
+    so fanning out independent chunks across available CPU cores achieves ~2x higher throughput
+    on multi-KB documents without extra ONNX sessions or memory overhead.
+    """
+    if n_windows <= 1:
+        return 1
+    env_override = os.environ.get("LACUNA_CHUNK_WORKERS", "").strip()
+    if env_override:
+        try:
+            return max(1, min(n_windows, int(env_override)))
+        except ValueError:
+            pass
+    if intra_threads <= 1:
+        return 1
+    total_cpus = os.cpu_count() or intra_threads
+    return min(n_windows, min(16, max(intra_threads, total_cpus)))
 
 
 def _default_intra_threads() -> int:
@@ -609,6 +630,8 @@ class OnnxCRFEngine:
         self.chunk_chars = 650
         self.chunk_overlap_chars = 150
         self._max_vocab_token_chars = int(getattr(self.tokenizer, "max_token_chars", 0))
+        self._tok_lock = threading.Lock()
+        self._last_chunks_scanned = 0
 
         self.transitions, self.start_transitions, self.end_transitions = tok_box[2]
         self._input_names = {inp.name for inp in self.session.get_inputs()}
@@ -704,31 +727,88 @@ class OnnxCRFEngine:
             is_single = len(enc.ids) <= self.chunk_trigger_tokens
 
         if is_single:
+            self._last_chunks_scanned = 1
             spans, rubric = self._scan_single_window(text, cfg, enc=enc)
         else:
             windows = self._iter_sliding_windows(text)
-            chunk_encs = [self.tokenizer.encode(chunk) for _, chunk in windows]
-            if len(windows) > 1 and self._intra_threads >= 2:
+            n_windows = len(windows)
+            fail_fast = cfg.mode == ActionMode.BLOCK
+            workers = _default_chunk_workers(self._intra_threads, n_windows)
+
+            def _is_chunk_hit(c_spans: list[DetectedSpan], c_rubric: dict[str, float]) -> bool:
+                return (
+                    c_rubric["HAS_REAL_SECRET"] >= cfg.min_real_secret_prob
+                    or any(sp.confidence >= cfg.min_span_confidence for sp in c_spans)
+                )
+
+            def _scan_idx(idx: int) -> tuple[list[DetectedSpan], dict[str, float]]:
+                chunk = windows[idx][1]
+                with self._tok_lock:
+                    c_enc = self.tokenizer.encode(chunk)
+                return self._scan_single_window(chunk, cfg, enc=c_enc)
+
+            chunk_results: list[tuple[list[DetectedSpan], dict[str, float]] | None] = [None] * n_windows
+            earliest_hit = n_windows
+            scanned_count = 0
+
+            if workers > 1:
                 from concurrent.futures import ThreadPoolExecutor
 
-                workers = min(len(windows), max(2, (self._intra_threads + 1) // 2))
+                state_lock = threading.Lock()
+                next_idx = 0
+                first_exc: BaseException | None = None
+
+                def _worker() -> None:
+                    nonlocal next_idx, earliest_hit, first_exc, scanned_count
+                    while True:
+                        with state_lock:
+                            if first_exc is not None:
+                                return
+                            idx = next_idx
+                            if idx >= n_windows or (fail_fast and idx > earliest_hit + 1):
+                                return
+                            next_idx = idx + 1
+                        try:
+                            c_spans, c_rubric = _scan_idx(idx)
+                        except BaseException as exc:
+                            with state_lock:
+                                if first_exc is None:
+                                    first_exc = exc
+                            return
+                        hit = fail_fast and _is_chunk_hit(c_spans, c_rubric)
+                        with state_lock:
+                            chunk_results[idx] = (c_spans, c_rubric)
+                            scanned_count += 1
+                            if hit and idx < earliest_hit:
+                                earliest_hit = idx
+
                 with ThreadPoolExecutor(max_workers=workers) as pool:
-                    chunk_results = list(
-                        pool.map(
-                            lambda item: self._scan_single_window(item[0][1], cfg, enc=item[1]),
-                            zip(windows, chunk_encs),
-                        )
-                    )
+                    futs = [pool.submit(_worker) for _ in range(workers)]
+                    for f in futs:
+                        f.result()
+                if first_exc is not None:
+                    raise first_exc
             else:
-                chunk_results = [
-                    self._scan_single_window(chunk, cfg, enc=c_enc)
-                    for (_, chunk), c_enc in zip(windows, chunk_encs)
-                ]
+                for idx in range(n_windows):
+                    if fail_fast and idx > earliest_hit + 1:
+                        break
+                    c_spans, c_rubric = _scan_idx(idx)
+                    chunk_results[idx] = (c_spans, c_rubric)
+                    scanned_count += 1
+                    if fail_fast and _is_chunk_hit(c_spans, c_rubric) and idx < earliest_hit:
+                        earliest_hit = idx
+
+            self._last_chunks_scanned = scanned_count
+            keep_limit = min(n_windows, earliest_hit + 2) if (fail_fast and earliest_hit < n_windows) else n_windows
 
             all_spans: list[DetectedSpan] = []
             agg_rubric = {flag: 0.0 for flag in RUBRIC_FLAGS}
             agg_rubric["PLACEHOLDER_OR_BENIGN_DECOY"] = 1.0
-            for (offset, _chunk), (c_spans, c_rubric) in zip(windows, chunk_results):
+            for idx in range(keep_limit):
+                offset = windows[idx][0]
+                res = chunk_results[idx]
+                assert res is not None
+                c_spans, c_rubric = res
                 for sp in c_spans:
                     all_spans.append(
                         DetectedSpan(

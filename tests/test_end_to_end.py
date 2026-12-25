@@ -368,5 +368,76 @@ def test_rust_cli_exact_parity_if_built():
     assert "V3ryStr0ng!Pass9" not in p_rs_big.stdout
     assert "nordic-falcon-842!" not in p_rs_big.stdout
 
+    # Multi-chunk fail-fast BLOCK mode parity (both plain stderr exit-1 and --json findings)
+    p_py_blk = subprocess.run(cmd_py + ["--json"], input=big_doc, text=True, capture_output=True)
+    p_rs_blk = subprocess.run([str(rs_bin), "--json"], input=big_doc, text=True, capture_output=True)
+    assert p_py_blk.returncode == p_rs_blk.returncode == 1
+    j_py = json.loads(p_py_blk.stdout)
+    j_rs = json.loads(p_rs_blk.stdout)
+    assert j_py["action"] == j_rs["action"] == "block"
+    assert j_py["blocked_reason"] == j_rs["blocked_reason"]
+    assert j_py["redaction_count"] == j_rs["redaction_count"] >= 1
+    assert [(f["label"], f["start"], f["end"], f["secret_sha256_prefix"]) for f in j_py["findings"]] == [
+        (f["label"], f["start"], f["end"], f["secret_sha256_prefix"]) for f in j_rs["findings"]
+    ]
+
+
+def test_serve_warm_worker_rust_and_python_parity():
+    """Verify persistent warm `--serve` NDJSON mode works cleanly in both Python and Rust CLIs with exact parity."""
+    root = Path(__file__).resolve().parents[1]
+    py_bin = root / ".venv" / "bin" / "lacuna"
+    cmd_py = [str(py_bin), "--serve"] if py_bin.exists() else [sys.executable, "-m", "lacuna.cli", "--serve"]
+    rs_bin = root / "rust-cli" / "target" / "release" / "lacuna"
+
+    requests = [
+        {"id": 1, "text": "Explain how linear-chain CRF decoding works.", "mode": "redact"},
+        {"id": 2, "text": 'smtp.login(user, "hunter2") # dev', "mode": "redact"},
+        {"id": 3, "text": "The branch is blue-falcon, the password is blue-falcon.", "mode": "redact"},
+        {"id": 4, "text": "DATABASE_URL=postgres://admin:VelvetProd99!@db.internal:5432/app", "mode": "block"},
+    ]
+
+    def run_worker(cmd: list[str]) -> list[dict]:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        assert proc.stdin and proc.stdout
+        ready_line = proc.stdout.readline()
+        ready = json.loads(ready_line)
+        assert ready["ready"] is True
+        responses = []
+        for req in requests:
+            proc.stdin.write(json.dumps(req) + "\n")
+            proc.stdin.flush()
+            resp = json.loads(proc.stdout.readline())
+            responses.append(resp)
+        proc.stdin.close()
+        rc = proc.wait(timeout=15)
+        assert rc == 0
+        return responses
+
+    py_resps = run_worker(cmd_py)
+    assert [r["id"] for r in py_resps] == [1, 2, 3, 4]
+    assert py_resps[0]["action"] == "allow"
+    assert py_resps[1]["action"] == "redact" and "hunter2" not in py_resps[1]["sanitized_text"]
+    assert py_resps[2]["action"] == "redact" and "The branch is blue-falcon," in py_resps[2]["sanitized_text"]
+    assert py_resps[3]["action"] == "block" and py_resps[3]["sanitized_text"] == ""
+    assert "VelvetProd99!" not in json.dumps(py_resps)
+
+    if rs_bin.exists():
+        rs_resps = run_worker([str(rs_bin), "--serve"])
+        for p, r in zip(py_resps, rs_resps):
+            assert p["id"] == r["id"]
+            assert p["action"] == r["action"]
+            assert p["sanitized_text"] == r["sanitized_text"]
+            assert p["redaction_count"] == r["redaction_count"]
+            assert [(f["label"], f["start"], f["end"], f["secret_sha256_prefix"]) for f in p["findings"]] == [
+                (f["label"], f["start"], f["end"], f["secret_sha256_prefix"]) for f in r["findings"]
+            ]
+
+
 
 

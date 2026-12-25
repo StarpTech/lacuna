@@ -1,0 +1,6 @@
+{
+  "description": "Lacuna pre-inference secret guard hooks module",
+  "modules": [
+    "./register.js"
+  ]
+}

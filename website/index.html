@@ -63,6 +63,7 @@
    },
    "featureList": [
     "Blocks or redacts secrets in prompts, file reads, shell outputs, and tool responses before they enter an agent session or reach an inference provider",
+    "Native Claude Code plugin asks interactively in the editor whether to redact, continue (false positive), or withhold before inference",
     "Redacts secrets while keeping JSON, YAML, TOML, Python, XML, and SQL syntax valid for downstream model turns",
     "Reads eight languages: English, German, French, Spanish, Portuguese, Japanese, Chinese and Korean",
     "Runs offline on CPU in ~6–15 ms on Apple M5 Pro via a 21 MB Rust binary, warm Python SDK with reversible vault, or Docker"
@@ -132,25 +133,31 @@ echo 'The branch is blue-falcon, the password is blue-falcon.' | lacuna --redact
     </div>
   </section>
 
-  <section class="pipe">
-    <h2>Pipe it.</h2>
-    <div>
-      <pre tabindex="0"><code>git diff <span class="dim">|</span> <span class="key">lacuna --redact</span> <span class="dim">|</span>
-  claude -p <span class="add">"Review my changes"</span>
-
-<span class="dim">+++ b/.env
- DB_USER=app</span>
-<span class="add">+DB_PASS=<mark>&lt;REDACTED_PASSWORD_SECRET_1&gt;</mark></span></code></pre>
-      <p class="reply"><span><img src="icons/claude.svg" alt="" width="20" height="20">Claude answers:</span>You’re about to leak your database password. Luckily it was redacted, so I never saw it. Take .env out of git.</p>
+  <section class="demo">
+    <h2>It asks before it sends.</h2>
+    <div class="term" data-nosnippet>
+      <p class="bar"><i></i><i></i><i></i><span><img src="icons/claude.svg" alt="" width="18" height="18">Claude Code</span></p>
+      <p class="typed"><span class="dim" aria-hidden="true">❯ </span>This is my secret !#43%jIde</p>
+      <div class="dialog">
+        <p><b>Ask</b> <span class="dim">·</span> Lacuna</p>
+        <p class="question">Lacuna detected 1 secret in your prompt (<wbr>GENERIC_PASSWORD_SECRET · sha256:1c257db2) before sending to Claude. How would you like to proceed?</p>
+        <ol>
+          <li class="on">Redact &amp; send</li>
+          <li>Continue (false positive)</li>
+          <li>Cancel</li>
+          <li class="dim">Type something else</li>
+        </ol>
+        <p class="dim keys">↑/↓ to navigate · enter to select · esc to cancel</p>
+      </div>
     </div>
   </section>
 
   <section class="plug" id="plugins">
-    <h2>Plug it in. <span>Soon.</span></h2>
+    <h2>Plug it in.</h2>
     <ul>
-      <li><img src="icons/claude.svg" alt="" width="32" height="32">Claude Code</li>
-      <li><img class="mono" src="icons/codex.svg" alt="" width="32" height="32">Codex</li>
-      <li><img class="mono" src="icons/opencode.svg" alt="" width="32" height="32">OpenCode</li>
+      <li><a href="https://github.com/leverage-computer/lacuna/tree/main/plugins/claude-code"><img src="icons/claude.svg" alt="" width="32" height="32">Claude Code</a></li>
+      <li class="soon"><img class="mono" src="icons/codex.svg" alt="" width="32" height="32">Codex <span>Soon</span></li>
+      <li class="soon"><img class="mono" src="icons/opencode.svg" alt="" width="32" height="32">OpenCode <span>Soon</span></li>
     </ul>
   </section>
 </main>

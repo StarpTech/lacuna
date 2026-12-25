@@ -1,0 +1,60 @@
+{
+  "name": "lacuna",
+  "displayName": "Lacuna",
+  "version": "1.1.2",
+  "description": "Pre-inference secret guard for Claude Code: interactively asks whether to redact, continue (false positive), or block whenever a secret is detected in prompts or tool outputs before inference.",
+  "author": {
+    "name": "Leverage",
+    "url": "https://leverage.computer/"
+  },
+  "homepage": "https://getlacuna.dev/",
+  "repository": "https://github.com/leverage-computer/lacuna",
+  "license": "Apache-2.0",
+  "icon": "./.claude-plugin/icon.png",
+  "network": {
+    "hosts": []
+  },
+  "keywords": [
+    "security",
+    "secrets",
+    "dlp",
+    "redaction",
+    "pre-inference",
+    "privacy"
+  ],
+  "userConfig": {
+    "mode": {
+      "type": "string",
+      "title": "Detection mode",
+      "description": "What Lacuna should do when a secret is detected before inference: ask interactively in the editor, redact automatically, or block.",
+      "options": [
+        "ask",
+        "redact",
+        "block"
+      ],
+      "default": "ask"
+    },
+    "headless_action": {
+      "type": "string",
+      "title": "Non-interactive fallback",
+      "description": "Action to take in headless runs (claude -p / SDK) where interactive questions cannot be shown.",
+      "options": [
+        "block",
+        "redact"
+      ],
+      "default": "block"
+    },
+    "guard_tool_outputs": {
+      "type": "boolean",
+      "title": "Guard tool outputs",
+      "description": "Also scan Read, Bash, Grep, WebFetch, and MCP tool outputs before they enter the session sent to the inference provider.",
+      "default": true
+    },
+    "binary_path": {
+      "type": "string",
+      "title": "Lacuna binary path (optional)",
+      "description": "Custom path to the local lacuna CLI binary. Leave empty to auto-detect on PATH or ~/.local/bin/lacuna.",
+      "default": ""
+    }
+  }
+}

@@ -702,3 +702,104 @@ def test_int8_pertensor_cross_cpu_parity(shield: Lacuna):
             f"(p_def={p_def:.3f}, p_pt={p_pt:.3f}, spans={[(s.label, s.text) for s in d_pt.spans]})"
         )
         assert abs(p_def - p_pt) < 0.15, f"[{pname}] excessive per-tensor probability drift: default={p_def:.3f} vs pertensor={p_pt:.3f}"
+
+
+def test_fail_fast_block_mode_short_circuits_deterministically(shield: Lacuna):
+    """Multi-chunk BLOCK mode must short-circuit early with deterministic findings while REDACT scans all chunks."""
+    from lacuna.taxonomy import ActionMode, PolicyConfig
+
+    filler = "2026-12-25T12:00:00Z INFO api.gateway req_id=req_88412 status=200 latency_ms=5 region=eu-west-1\n"
+    s_early = "postgresql://svc_pay:V3ryStr0ng!Pass9@pg.prod.internal:5432/billing"
+    s_late = "nordic-falcon-842!prod"
+    doc = (
+        filler * 8
+        + f'2026-12-25T12:00:01Z WARN db DATABASE_URL="{s_early}"\n'
+        + filler * 220
+        + f'2026-12-25T12:00:02Z ERROR mail smtp.login(user, "{s_late}")\n'
+        + filler * 10
+    )
+    n_windows = len(shield._engine._iter_sliding_windows(doc))
+    assert n_windows >= 35
+
+    blk_cfg = PolicyConfig(mode=ActionMode.BLOCK)
+    d1 = shield.scan(doc, blk_cfg)
+    scanned_1 = shield._engine._last_chunks_scanned
+    d2 = shield.scan(doc, blk_cfg)
+    scanned_2 = shield._engine._last_chunks_scanned
+
+    assert d1.action == "block" and d2.action == "block"
+    assert d1.blocked_reason == d2.blocked_reason
+    assert d1.audit_findings == d2.audit_findings
+    assert any(s.text == s_early for s in d1.spans)
+    assert scanned_1 < n_windows, f"BLOCK mode failed to short-circuit: scanned {scanned_1}/{n_windows}"
+    assert scanned_2 < n_windows, f"BLOCK mode failed to short-circuit on repeat: scanned {scanned_2}/{n_windows}"
+
+    # REDACT mode must scan ALL chunks and redact BOTH early and late secrets with lossless vault restore.
+    d_red = shield.redact(doc)
+    assert d_red.action == "redact"
+    assert shield._engine._last_chunks_scanned == n_windows
+    assert s_early not in d_red.sanitized_text
+    assert s_late not in d_red.sanitized_text
+    assert d_red.vault.restore(d_red.sanitized_text) == doc
+
+    # Clean multi-chunk doc in BLOCK mode must scan all chunks and allow cleanly.
+    clean_doc = filler * 60
+    d_clean = shield.scan(clean_doc, blk_cfg)
+    assert d_clean.action == "allow"
+    assert shield._engine._last_chunks_scanned == len(shield._engine._iter_sliding_windows(clean_doc))
+
+
+def test_optimize_sdpa_attention_graph_bit_exact_and_cleans_nodes(tmp_path: Path):
+    """Bit-exact SDPA graph cleanup must remove dead IsNaN+Where guards and duplicate mask casts with 0.0 drift."""
+    onnx = pytest.importorskip("onnx")
+    import numpy as np
+    import onnxruntime as ort
+    from lacuna.export_crf_onnx import optimize_sdpa_attention_graph
+    from lacuna.onnx_crf_engine import resolve_onnx_model_dir
+
+    model_dir = resolve_onnx_model_dir(auto_download=False)
+    orig_path = model_dir / "model_int8.onnx"
+    if not orig_path.exists():
+        pytest.skip("model_int8.onnx not present")
+
+    proto = onnx.load(str(orig_path))
+    orig_isnan = sum(1 for n in proto.graph.node if n.op_type == "IsNaN")
+    cleaned_proto, stats = optimize_sdpa_attention_graph(proto)
+
+    assert sum(1 for n in cleaned_proto.graph.node if n.op_type == "IsNaN") == 0
+    if orig_isnan > 0:
+        assert stats["nan_guards_removed"] == orig_isnan
+        assert stats["mask_casts_deduped"] >= 1
+        assert stats["dead_constants_pruned"] >= 1
+
+    clean_path = tmp_path / "model_int8_clean.onnx"
+    onnx.save(cleaned_proto, str(clean_path))
+
+    for opt_level in (
+        ort.GraphOptimizationLevel.ORT_ENABLE_ALL,
+        ort.GraphOptimizationLevel.ORT_DISABLE_ALL,
+    ):
+        so1 = ort.SessionOptions()
+        so1.graph_optimization_level = opt_level
+        so1.intra_op_num_threads = 2
+        so1.inter_op_num_threads = 1
+        so1.log_severity_level = 3
+        s_orig = ort.InferenceSession(str(orig_path), sess_options=so1, providers=["CPUExecutionProvider"])
+
+        so2 = ort.SessionOptions()
+        so2.graph_optimization_level = opt_level
+        so2.intra_op_num_threads = 2
+        so2.inter_op_num_threads = 1
+        so2.log_severity_level = 3
+        s_clean = ort.InferenceSession(str(clean_path), sess_options=so2, providers=["CPUExecutionProvider"])
+
+        for seq_len in (64, 304):
+            inp = {
+                "input_ids": np.ones((1, seq_len), dtype=np.int64) * 100,
+                "attention_mask": np.ones((1, seq_len), dtype=np.int64),
+                "char_ids": np.full((1, seq_len, 16), 65, dtype=np.int64),
+            }
+            o1 = s_orig.run(None, inp)
+            o2 = s_clean.run(None, inp)
+            max_diff = max(float(np.max(np.abs(a - b))) for a, b in zip(o1, o2))
+            assert max_diff == 0.0, f"Non-zero diff ({max_diff}) at opt={opt_level}, L={seq_len}"
