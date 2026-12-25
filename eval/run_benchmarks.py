@@ -305,13 +305,23 @@ def _has_gitleaks() -> bool:
 
 def _resolve_suites(spec: str) -> list[str]:
     if spec in PRESETS:
-        return PRESETS[spec]
-    names = [s.strip() for s in spec.split(",") if s.strip()]
-    unknown = [n for n in names if n not in SUITE_REGISTRY]
+        return list(PRESETS[spec])
+    out: list[str] = []
+    unknown: list[str] = []
+    for token in (s.strip() for s in spec.split(",") if s.strip()):
+        if token in PRESETS:
+            for name in PRESETS[token]:
+                if name not in out:
+                    out.append(name)
+        elif token in SUITE_REGISTRY:
+            if token not in out:
+                out.append(token)
+        else:
+            unknown.append(token)
     if unknown:
         valid = ", ".join(list(PRESETS.keys()) + list(SUITE_REGISTRY.keys()))
         raise SystemExit(f"Unknown suite(s): {unknown}. Valid choices: {valid}")
-    return names
+    return out
 
 
 def run_cli(argv: list[str] | None = None) -> dict[str, Any]:

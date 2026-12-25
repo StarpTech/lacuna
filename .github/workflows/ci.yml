@@ -47,7 +47,7 @@ jobs:
 
       - name: Run locked X9 chat/IDs/IBAN/single-span & X10 10-class contrastive suites (x86_64 INT8 parity)
         run: |
-          .venv/bin/lacuna benchmark --suites x9,x10 --json-out /tmp/ci_x9_x10.json
+          .venv/bin/lacuna benchmark --suites x9-chat-ids,x10-pairs --json-out /tmp/ci_x9_x10.json
           .venv/bin/lacuna benchmark --check-leakage
           PYTHONPATH=src:. .venv/bin/python - <<'PY'
           import json

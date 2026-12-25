@@ -315,6 +315,10 @@ def test_clean_repo_production_files_produce_zero_false_positives(shield: Lacuna
 def test_x9_suite_builder_deterministic_and_aligned():
     """Locked X9 regression suite builder must be deterministic with valid exact span alignments."""
     from eval.build_x9_suite import build_x9_examples
+    from eval.run_benchmarks import _resolve_suites
+
+    assert _resolve_suites("x9,x10") == ["x9-chat-ids", "x10-pairs"]
+    assert _resolve_suites("x9-chat-ids,x10-pairs") == ["x9-chat-ids", "x10-pairs"]
 
     exs1 = build_x9_examples()
     exs2 = build_x9_examples()
