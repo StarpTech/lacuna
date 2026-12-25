@@ -33,6 +33,7 @@ class EvalReport:
     pair_total: int = 0
     prompt_fp_ids: list[str] = field(default_factory=list)
     prompt_fn_ids: list[str] = field(default_factory=list)
+    rubric_only_fp_ids: list[str] = field(default_factory=list)
     syntax_fail_ids: list[str] = field(default_factory=list)
     span_split_ids: list[str] = field(default_factory=list)
     pair_fail_ids: list[str] = field(default_factory=list)
@@ -63,6 +64,7 @@ def evaluate_predictions(
     syntax_ok = syntax_total = 0
     prompt_fp_ids: list[str] = []
     prompt_fn_ids: list[str] = []
+    rubric_only_fp_ids: list[str] = []
     syntax_fail_ids: list[str] = []
     span_split_ids: list[str] = []
 
@@ -122,6 +124,8 @@ def evaluate_predictions(
             if pred_flag:
                 fp += 1
                 prompt_fp_ids.append(ex.id)
+                if len(pred_spans) == 0:
+                    rubric_only_fp_ids.append(ex.id)
                 if is_hn:
                     hn_fp += 1
                 if pair_cat:
@@ -286,6 +290,7 @@ def evaluate_predictions(
         pair_total=pair_total,
         prompt_fp_ids=prompt_fp_ids,
         prompt_fn_ids=prompt_fn_ids,
+        rubric_only_fp_ids=rubric_only_fp_ids,
         syntax_fail_ids=syntax_fail_ids,
         span_split_ids=span_split_ids,
         pair_fail_ids=pair_fail_ids,

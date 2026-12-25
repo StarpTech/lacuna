@@ -459,7 +459,7 @@ def test_codex_mcp_uses_fail_fast_block_mode_when_blocking(tmp_path):
 def test_codex_mcp_live_warm_rust_binary_if_built():
     """End-to-end live verification against the real compiled Rust `lacuna --serve` binary."""
     rs_bin = ROOT / "rust-cli" / "target" / "release" / "lacuna"
-    model_dir = ROOT / "checkpoints" / "v9_onnx"
+    model_dir = ROOT / "checkpoints" / "v10_onnx"
     if not rs_bin.exists() or not model_dir.exists():
         return
 
@@ -509,9 +509,33 @@ def test_codex_mcp_live_warm_rust_binary_if_built():
         assert "The branch is blue-falcon," in r3["stopReason"]
         assert "<REDACTED_" in r3["stopReason"]
 
+        # Bash benign command with `$ <cmd>` context -> allow cleanly (zero false alarm!)
+        r4 = client.call_tool(
+            "guard_tool_output",
+            {
+                "tool_name": "Bash",
+                "tool_input": {"command": "git rev-parse HEAD"},
+                "tool_response": {"stdout": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b\n"},
+                "session_id": "live",
+            },
+        )
+        assert r4 == {}
+
+        # Bash header-bleed protection: secret in command, clean stdout -> allow!
+        r5 = client.call_tool(
+            "guard_tool_output",
+            {
+                "tool_name": "Bash",
+                "tool_input": {"command": "curl -u admin:VelvetProd99! https://api.example.com/health"},
+                "tool_response": {"stdout": '{"status": "ok", "uptime": 412}\n'},
+                "session_id": "live",
+            },
+        )
+        assert r5 == {}
+
         status = client.call_tool("lacuna_status", {})["text"]
         assert "warm worker ready" in status
-        assert "3 scan(s)" in status
+        assert "5 scan(s)" in status
     finally:
         assert client.close() == 0
 
@@ -519,7 +543,7 @@ def test_codex_mcp_live_warm_rust_binary_if_built():
 def test_codex_mcp_identifies_line_and_safe_context_without_leaking_sibling_secrets():
     """Verify live Rust `lacuna --serve` identifies exact line & redacted context on BOTH prompt & tool call."""
     rs_bin = ROOT / "rust-cli" / "target" / "release" / "lacuna"
-    model_dir = ROOT / "checkpoints" / "v9_onnx"
+    model_dir = ROOT / "checkpoints" / "v10_onnx"
     if not rs_bin.exists() or not model_dir.exists():
         return
 

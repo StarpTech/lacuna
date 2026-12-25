@@ -1,7 +1,7 @@
 {
   "name": "lacuna",
   "displayName": "Lacuna",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Pre-inference secret guard for Claude Code: interactively asks whether to redact, continue (false positive), or block whenever a secret is detected in prompts or tool outputs before inference.",
   "author": {
     "name": "Leverage",

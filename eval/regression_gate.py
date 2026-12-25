@@ -1,7 +1,7 @@
 """Automated Retain/Drop Regression Gate for Lacuna Model Generations.
 
 Compares a candidate model's JSON benchmark audit against the promoted baseline audit
-(`eval/v9_baseline_audit.json` by default), checking:
+(`eval/v10_baseline_audit.json` by default), checking:
   1. Zero-leakage & `eval/suite_manifest.json` integrity (when `--train-file` is passed or locally present)
   2. Aggregate quality thresholds across Core-4, Blind-7, All-16, X8 Syntax, X9 Chat/IDs, and X10 Contrastive Pairs
   3. Per-suite emergency circuit breakers (no suite may drop > 1.5% F1 or spike > 2.5% FPR)
@@ -12,12 +12,12 @@ Compares a candidate model's JSON benchmark audit against the promoted baseline 
 Usage:
   # Compare an existing candidate audit JSON against the promoted baseline:
   PYTHONPATH=src:. .venv/bin/python -m eval.regression_gate \
-    --baseline eval/v9_baseline_audit.json \
+    --baseline eval/v10_baseline_audit.json \
     --candidate eval/latest_benchmark.json
 
   # Run full 18-suite benchmark on a new checkpoint and gate it in one command:
   PYTHONPATH=src:. .venv/bin/python -m eval.regression_gate \
-    --checkpoint checkpoints/v9_onnx \
+    --checkpoint checkpoints/v10_onnx \
     --train-file data/gen18_context_train.jsonl
 """
 
@@ -62,6 +62,19 @@ ALL16_SUITES = (
     "x5-creddetx",
     "x6-egemma-sec",
     "x7-lookalikes",
+)
+AGENT_CORE_SUITES = (
+    "creddata",
+    "edges",
+    "agentic",
+    "syntax",
+    "x2-arthur",
+    "x5-creddetx",
+    "x6-egemma-sec",
+    "x7-lookalikes",
+    "x9-chat-ids",
+    "x10-pairs",
+    "x11-agent-runtime",
 )
 
 # Clean production source files in this repo (contain zero example secrets; must produce 0 FPs!)
@@ -193,9 +206,21 @@ def evaluate_gate(
     b_b7_f1, c_b7_f1 = _mean_metric(base_s, BLIND7_SUITES, "prompt_f1"), _mean_metric(cand_s, BLIND7_SUITES, "prompt_f1")
     b_a16_f1, c_a16_f1 = _mean_metric(base_s, ALL16_SUITES, "prompt_f1"), _mean_metric(cand_s, ALL16_SUITES, "prompt_f1")
     b_a16_ex, c_a16_ex = _mean_metric(base_s, ALL16_SUITES, "exact_span_f1"), _mean_metric(cand_s, ALL16_SUITES, "exact_span_f1")
+    agent_common = tuple(k for k in AGENT_CORE_SUITES if k in base_s and k in cand_s)
+    b_ag_f1, c_ag_f1 = _mean_metric(base_s, agent_common, "prompt_f1"), _mean_metric(cand_s, agent_common, "prompt_f1")
+    b_ag_fpr, c_ag_fpr = _mean_metric(base_s, agent_common, "benign_fpr"), _mean_metric(cand_s, agent_common, "benign_fpr")
     b_p50, c_p50 = _mean_metric(base_s, CORE4_SUITES, "p50_ms", pct=False), _mean_metric(cand_s, CORE4_SUITES, "p50_ms", pct=False)
 
     print("\n### Aggregate Gates\n")
+    if b_ag_f1 is not None and c_ag_f1 is not None and b_ag_fpr is not None and c_ag_fpr is not None:
+        print(
+            f"- **Agent-Core ({len(agent_common)} suites) Macro F1:** {b_ag_f1:.2f}% -> **{c_ag_f1:.2f}%** ({c_ag_f1 - b_ag_f1:+.2f}%) | "
+            f"Avg FPR: {b_ag_fpr:.2f}% -> **{c_ag_fpr:.2f}%** ({c_ag_fpr - b_ag_fpr:+.2f}%)"
+        )
+        if (c_ag_f1 - b_ag_f1) < -0.10:
+            failures.append(f"Agent-Core Macro F1 regressed {c_ag_f1 - b_ag_f1:+.2f}% (limit: -0.10%)")
+        if (c_ag_fpr - b_ag_fpr) > 0.15:
+            failures.append(f"Agent-Core Avg FPR regressed {c_ag_fpr - b_ag_fpr:+.2f}% (limit: +0.15%)")
     if b_c4_f1 is not None and c_c4_f1 is not None and b_c4_fpr is not None and c_c4_fpr is not None:
         print(f"- **Core-4 Macro F1:** {b_c4_f1:.2f}% -> **{c_c4_f1:.2f}%** ({c_c4_f1 - b_c4_f1:+.2f}%) | Avg FPR: {b_c4_fpr:.2f}% -> **{c_c4_fpr:.2f}%** ({c_c4_fpr - b_c4_fpr:+.2f}%)")
         if (c_c4_f1 - b_c4_f1) < -0.15:
@@ -272,6 +297,43 @@ def evaluate_gate(
         if d_x10_ex < -0.50:
             failures.append(f"X10 Exact Span F1 regressed {d_x10_ex:+.2f}% (limit: -0.50%)")
 
+    if "x11-agent-runtime" in cand_s:
+        cx11 = cand_s["x11-agent-runtime"]["lacuna"]
+        c_x11_pacc = (cx11.get("pair_accuracy") or 0.0) * 100.0
+        c_x11_ro = len(cx11.get("rubric_only_fp_ids", []))
+        if "x11-agent-runtime" in base_s:
+            bx11 = base_s["x11-agent-runtime"]["lacuna"]
+            d_x11_f1 = (cx11["prompt_f1"] - bx11["prompt_f1"]) * 100.0
+            d_x11_fpr = (cx11["benign_fpr"] - bx11["benign_fpr"]) * 100.0
+            d_x11_ex = (cx11["exact_span_f1"] - bx11["exact_span_f1"]) * 100.0
+            b_x11_pacc = (bx11.get("pair_accuracy") or 0.0) * 100.0
+            d_x11_pacc = c_x11_pacc - b_x11_pacc
+            print(
+                f"- **X11 AI Agent Runtime:** F1 {bx11['prompt_f1']*100:.2f}% -> **{cx11['prompt_f1']*100:.2f}%** ({d_x11_f1:+.2f}%) | "
+                f"FPR {bx11['benign_fpr']*100:.2f}% -> **{cx11['benign_fpr']*100:.2f}%** ({d_x11_fpr:+.2f}%) | "
+                f"Strict Pair Acc {b_x11_pacc:.2f}% -> **{c_x11_pacc:.2f}%** ({d_x11_pacc:+.2f}%) | "
+                f"Exact {bx11['exact_span_f1']*100:.2f}% -> **{cx11['exact_span_f1']*100:.2f}%** | 0-Span FPs: {c_x11_ro}"
+            )
+            if d_x11_f1 < -0.25:
+                failures.append(f"X11 F1 regressed {d_x11_f1:+.2f}% (limit: -0.25%)")
+            if d_x11_fpr > 0.50:
+                failures.append(f"X11 FPR regressed {d_x11_fpr:+.2f}% (limit: +0.50%)")
+            if d_x11_pacc < -0.50:
+                failures.append(f"X11 Strict Pair Accuracy regressed {d_x11_pacc:+.2f}% (limit: -0.50%)")
+            if d_x11_ex < -0.50:
+                failures.append(f"X11 Exact Span F1 regressed {d_x11_ex:+.2f}% (limit: -0.50%)")
+        else:
+            print(
+                f"- **X11 AI Agent Runtime (new):** F1 **{cx11['prompt_f1']*100:.2f}%** | "
+                f"Rec **{cx11['prompt_recall']*100:.2f}%** | FPR **{cx11['benign_fpr']*100:.2f}%** | "
+                f"Strict Pair Acc **{c_x11_pacc:.2f}%** | Exact **{cx11['exact_span_f1']*100:.2f}%** | 0-Span FPs: {c_x11_ro}"
+            )
+
+    cand_ro_fps = sum(len(cand_s[k]["lacuna"].get("rubric_only_fp_ids", [])) for k in cand_s)
+    base_ro_fps = sum(len(base_s[k]["lacuna"].get("rubric_only_fp_ids", [])) for k in base_s)
+    if cand_ro_fps > 0 or base_ro_fps > 0:
+        print(f"- **0-Span Rubric-Only FPs (All Suites):** {base_ro_fps} -> **{cand_ro_fps}**")
+
     if b_p50 is not None and c_p50 is not None:
         print(f"- **Core-4 CPU p50 Latency:** {b_p50:.2f} ms -> **{c_p50:.2f} ms**")
         if c_p50 > max(b_p50 * 1.25, b_p50 + 2.0):
@@ -310,8 +372,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--baseline",
         type=Path,
-        default=root / "eval" / "v9_baseline_audit.json",
-        help="Promoted baseline benchmark JSON (default: eval/v9_baseline_audit.json).",
+        default=root / "eval" / "v10_baseline_audit.json",
+        help="Promoted baseline benchmark JSON (default: eval/v10_baseline_audit.json).",
     )
     parser.add_argument(
         "--candidate",

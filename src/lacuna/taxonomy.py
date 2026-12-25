@@ -91,6 +91,7 @@ class PolicyConfig:
     block_on_critical: bool = False
     min_span_confidence: float = 0.50
     min_real_secret_prob: float = 0.45
+    min_rubric_only_prob: float = 0.75
     placeholder_suppress_prob: float = 0.72
     block_labels: set[str] = field(
         default_factory=lambda: {"PRIVATE_KEY_MATERIAL", "CLOUD_KEY", "DB_CONNECTION_URI"}

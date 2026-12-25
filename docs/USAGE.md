@@ -5,7 +5,7 @@ Lacuna is built to run **before** anything enters an AI agent session or leaves 
 ## Installation
 
 ### 1. Prebuilt Standalone Binary Installer (macOS & Linux — Zero Python)
-Installs the native `lacuna` binary (`~21 MB`) into `~/.local/bin` and downloads the `308.3 MB` v9 `mmBERT-base` outlier-safe QAT INT8 ONNX model bundle from Hugging Face ([`leverage-computer/lacuna`](https://huggingface.co/leverage-computer/lacuna), pinned `v9` revision) into `~/.cache/lacuna/v9_onnx` with SHA-256 verification:
+Installs the native `lacuna` binary (`~21 MB`) into `~/.local/bin` and downloads the `308.3 MB` v10 `mmBERT-base` outlier-safe QAT INT8 ONNX model bundle from Hugging Face ([`leverage-computer/lacuna`](https://huggingface.co/leverage-computer/lacuna), pinned `v10` revision) into `~/.cache/lacuna/v10_onnx` with SHA-256 verification:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh
 ```
@@ -181,7 +181,7 @@ Both `lacuna` (Python) and `lacuna` (native Rust) support the same Unix-pipeable
 | `lacuna --serve` | **Persistent warm NDJSON worker:** loads ONNX Runtime once, emits `{"ready":true,"version":"..."}`, and serves `{"id":1,"text":"...","mode":"redact"\|"block","context":"$ ..."}` requests over stdin/stdout in `~6–15 ms` until EOF (used by the native Claude Code, Codex, and OpenCode plugins and custom harnesses). | `0` |
 | `lacuna --onnx-file model.onnx` | Use exact FP32 ONNX weights (`1,179 MB`) instead of default `308.3 MB` QAT INT8. | `0` / `1` |
 | `lacuna --backend torch --device mps` | Use optional PyTorch GPU/MPS backend (requires `lacuna-scanner[torch]`). | `0` / `1` |
-| `lacuna download` | Pre-download SHA-256-verified ONNX + CRF bundle from Hugging Face (`leverage-computer/lacuna`, pinned `v9` revision; pass `--variant fp32` for exact FP32 weights) into `~/.cache/lacuna/v9_onnx`. | `0` |
+| `lacuna download` | Pre-download SHA-256-verified ONNX + CRF bundle from Hugging Face (`leverage-computer/lacuna`, pinned `v10` revision; pass `--variant fp32` for exact FP32 weights) into `~/.cache/lacuna/v10_onnx`. | `0` |
 | `lacuna benchmark --suites fast --compare betterleaks,gitleaks` | Run reproducible benchmarks against static scanners. | `0` |
 
 ---
@@ -192,7 +192,7 @@ On first load, Lacuna automatically writes a pre-optimized FlatBuffers `.ort` gr
 
 | Variable | Effect |
 | :--- | :--- |
-| `LACUNA_MODEL_DIR` | Override the model bundle directory (default: `~/.cache/lacuna/v9_onnx`). |
+| `LACUNA_MODEL_DIR` | Override the model bundle directory (default: `~/.cache/lacuna/v10_onnx`). |
 | `LACUNA_ONNX_FILE` | Override the ONNX filename (`model_int8.onnx` or `model.onnx`). |
 | `LACUNA_HF_REPO` / `LACUNA_HF_REVISION` | Override the Hugging Face Hub repo or pinned revision SHA for auto-download. |
 | `LACUNA_CACHE_DIR` | Override the derived runtime cache directory (default: `${XDG_CACHE_HOME:-~/.cache}/lacuna/runtime_cache`). |

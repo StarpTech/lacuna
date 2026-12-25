@@ -35,6 +35,7 @@ class GoldExample:
     is_placeholder_decoy: bool
     is_obfuscated: bool
     is_critical: bool
+    context: str | None = None
 
 
 def _rand_alnum(rng: random.Random, n: int, lower_only: bool = False, hex_only: bool = False) -> str:
@@ -60,6 +61,7 @@ def _make_example(
     is_placeholder_decoy: bool = False,
     is_obfuscated: bool = False,
     is_critical: bool = False,
+    context: str | None = None,
 ) -> GoldExample:
     """Build exact character offsets from (segment_text, optional_label) parts."""
     buf: list[str] = []
@@ -82,6 +84,7 @@ def _make_example(
         is_placeholder_decoy=is_placeholder_decoy,
         is_obfuscated=is_obfuscated,
         is_critical=is_critical,
+        context=context,
     )
 
 
@@ -609,7 +612,10 @@ def save_gold_benchmark(path: Path) -> list[GoldExample]:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as f:
         for ex in examples:
-            f.write(json.dumps(asdict(ex), ensure_ascii=False) + "\n")
+            row = asdict(ex)
+            if row.get("context") is None:
+                row.pop("context", None)
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
     return examples
 
 

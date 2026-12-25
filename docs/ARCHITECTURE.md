@@ -2,11 +2,11 @@
 
 Lacuna replaces static regex rules and entropy thresholds with a single pure-neural model (`jhu-clsp/mmBERT-base`, `112.2M` active non-embedding parameters + `~0.14M` byte `Char-CNN` & byte-boundary heads) trained end-to-end across **10 secret/PII classes** and **8+ languages** (`EN, DE, FR, ES, PT, JA, ZH, KO`).
 
-For full 18-suite benchmark numbers and quantitative ablations, see [BENCHMARKS.md](../BENCHMARKS.md).
+For full 19-suite benchmark numbers and quantitative ablations, see [BENCHMARKS.md](../BENCHMARKS.md).
 
 ---
 
-## 1. Model Design (`v1.3.0` / Model `v9`)
+## 1. Model Design (`v1.4.0` / Model `v10`)
 
 1. **Bidirectional Multilingual Encoder (`jhu-clsp/mmBERT-base`):**
    22-layer, 768-hidden, 12-head encoder (`112.2M` active non-embedding params; `2.63×` the active capacity of `mmBERT-small`) reading full left-and-right context across 1,800+ languages in a single pass. Inputs longer than 512 tokens automatically switch to overlapping newline-aligned sliding windows (`chunk_chars=650`, `overlap=150`) so multi-KB files and logs are scanned without truncation or overhead on short prompts.
@@ -15,7 +15,7 @@ For full 18-suite benchmark numbers and quantitative ablations, see [BENCHMARKS.
 3. **Three Learned Heads (Exact FP32):**
    * **Span Emission Head + Learned Linear-Chain CRF (`21 × 21` transition matrix):** Scores full BIO tag sequences via exact **Viterbi decoding in pure NumPy or pure Rust (`<0.2 ms`)**, producing tight sequence boundaries with zero heuristic snapping.
    * **Contextual Sub-Token UTF-8 Byte-Boundary Head (`~54K` params):** Fuses each token's contextual state with its per-byte `Char-CNN` features to emit `char_logits: (B, L, 16)` and decode the exact contiguous maximum-likelihood byte window. When BPE merges a secret's edge with adjacent syntax (`!",`, `";`, `"""`, `</`), this head trims to the exact byte without a single regex or character list.
-   * **Attention + Max-Pooled Sequence Rubric Head:** Jointly predicts `HAS_REAL_SECRET`, `PLACEHOLDER_OR_BENIGN_DECOY`, `OBFUSCATED_SECRET`, and `CRITICAL_BLOCK_TRIGGER` to suppress false positives on placeholders, lockfile digests, password hashes (`bcrypt`/`argon2`/PBKDF2/LDAP), test cards, Git SHAs, resource UUIDs, boolean/shell expressions, and template URIs.
+   * **Attention + Max-Pooled Sequence Rubric Head:** Jointly predicts `HAS_REAL_SECRET`, `PLACEHOLDER_OR_BENIGN_DECOY`, `OBFUSCATED_SECRET`, and `CRITICAL_BLOCK_TRIGGER` to suppress false positives on placeholders, lockfile digests, password hashes (`bcrypt`/`argon2`/PBKDF2/LDAP), test cards, Git SHAs, resource UUIDs, boolean/shell expressions, and template URIs. Whenever the CRF localizes spans (`>= 1` span), detection fires cleanly; when `0` spans are localized, 0-span rubric-only fallback requires `HAS_REAL_SECRET >= 0.75` (`min_rubric_only_prob = 0.75`, mirrored in Rust and Python), eliminating noisy multi-KB document false alarms without losing recall.
 4. **7-Bit Cross-CPU Outlier-Safe INT8 Export (`308.4 MB`):**
    Encoder `Linear` layers train with straight-through 7-bit (`[-64, 63]`) per-channel weight + dynamic activation fake quantization (`FakeInt8Linear(..., reduce_range=True)`), while keeping `char_cnn`, `span_head`, `char_boundary_head`, `attn_pool`, `rubric_head`, and `crf` in exact FP32. Dynamic ONNX quantization uses `QuantType.QInt8`, `per_channel=True`, `reduce_range=True`, and `op_types_to_quantize=["MatMul", "Gather"]` (keeping all `Gemm` heads in FP32) plus automatic calibration-based FP32 preservation of extreme activation-outlier `mlp/Wo` `MatMul` layers (`max|x| > 50`, specifically `layers.{12,18,20,21}/mlp/Wo` where `layers.12` reaches `4,312×`). This prevents both non-VNNI 16-bit `VPMADDUBSW` overflow and x86_64 AVX2 per-tensor `DynamicQuantizeLinear` collapse (`max_rubric_diff_vs_torch = 0.027`), maintaining tight ARM64 and x86_64 AVX2/VNNI parity.
 5. **Runtime & Startup Engineering (Python == Rust Parity):**
@@ -25,9 +25,9 @@ For full 18-suite benchmark numbers and quantitative ablations, see [BENCHMARKS.
 
 ---
 
-## 2. Iterative Training Pipeline (`Rounds 0–18`)
+## 2. Iterative Training Pipeline (`Rounds 0–19`)
 
-Rather than patching failures with regexes, Lacuna was trained across **18 iterative rounds** on a single Apple M5 Pro (64 GB), enforcing a strict **0 SHA-256 overlap** lock against all 18 evaluation suites (`eval/suite_manifest.json`) at every step:
+Rather than patching failures with regexes, Lacuna was trained across **19 iterative rounds** on a single Apple M5 Pro (64 GB), enforcing a strict **0 SHA-256 overlap** lock against all 19 evaluation suites (`eval/suite_manifest.json`) at every step:
 
 1. **Multi-Family Local MoE Red-Teaming (`Rounds 1–4`):** Offline Apple MLX sparring models (`Qwen3-Coder-30B-A3B` + `Gemma-4-26B-A4B`) generated obfuscated secrets, multilingual prompts, and decoys targeting the active model's failures.
 2. **Live Failure Mining (`Rounds 5–10`):** Each round scored unseen disjoint code, developer threads, financial PII, and contrastive edge cases to harvest and upweight false negatives and false positives.
@@ -41,6 +41,11 @@ Rather than patching failures with regexes, Lacuna was trained across **18 itera
 6. **Shell Tool-Context 4-Way LwF-QAT + 50% Context Dropout (`Round 18 / v1.3.0` / Model `v9`):**
    * Trained a 2-epoch 7-bit `reduce_range=True` LwF-QAT + decoupled L2-SP (`wd_sp=1.5`) polish (`src/training/run_gen18_context.py`) on `19,400` zero-leakage rows (`8,000` bare replay + `8,000` prefixed replay with 50% context dropout across neutral, adversarial `tests/fixtures/*`, and `deploy/prod/*` paths + `3,400` 1:1 bare-shell command contrastives) and merged a `50/50` same-basin soup with `v8`.
    * Cut bare `Bash` stdout false alarms by `3×` (`21/22` clean vs `7/22` bare `v8`) while holding `14/14` secret recall, tightening per-tensor x86_64 AVX2 parity `4.9×` (`0.264 → 0.054`), and setting new records on `X10` (`98.5%` F1 / `97.0%` Pair Acc / `3.0%` FPR), `X6` (`99.3%` F1), and All-16 Exact Span F1 (`73.30%`).
+
+7. **AI-Agent Runtime Hardening + 0-Span Rubric Gating (`Round 19 / v1.4.0` / Model `v10`):**
+   * Built the locked 440-row `X11` AI Agent Runtime suite (`eval/build_x11_agent_runtime.py`) spanning 8 real agent surfaces (`Bash` commands & header bleed, `Read` line-number gutters, `Grep`/`git diff`, JSON-escaped `MCP`/`WebFetch`, noisy multi-KB docs, prompt traps, and PFX/shell-fallback/URL recall edges) plus `Agent-Core` aggregate gating.
+   * Trained a 2-epoch 7-bit `reduce_range=True` LwF-QAT + decoupled L2-SP (`wd_sp=1.5`) model (`src/training/run_gen19_agent.py`) on `21,409` zero-leakage rows (`13,416` `v9` teacher-anchored replay + `7,993` strictly balanced 1:1 agent contrastives across minified JS, TLS/lockfiles, 8-language public vendor IDs `OAUTH_CLIENT_ID`/`pi_3`/`prj_`/`chatcmpl-`/`WALLET_ADDRESS`/doc JWTs, prompt reset traps, Bash edge commands, Read/Grep/MCP tool wrappers, headerless Base64 PFX bundles, `${VAR:-fallback}` defaults, and Azure `AccountKey` spans), paired with `min_rubric_only_prob = 0.75` across Python and Rust.
+   * Cut `Agent-Core` average FPR by `34%` (`2.67% → 1.76%`), lifted `X10` to **100.0% F1 / 0.0% FPR / 100.0% Pair Acc**, lifted `X11` from `87.5%` / `22.3%` FPR to **98.9% F1 / 2.3% FPR**, lifted blind `X2` Arthur-AI from `91.6%` (`12.6%` FPR) to **93.5% F1 (`8.5%` FPR)**, and lifted blind `X5` CredDetX from `94.4%` (`6.7%` FPR) to **96.5% F1 (`4.7%` FPR, `97.7%` Rec)**.
 
 | Round / Release | Architectural & Training Milestone |
 | :--- | :--- |
@@ -57,6 +62,7 @@ Rather than patching failures with regexes, Lacuna was trained across **18 itera
 | **Round 17 (`v1.1.0–1.1.1`)** | Clean `mmBERT-base` retrain, 1,512-row corpus de-poisoning, online invariance aug, outlier-safe FP32 `mlp/Wo` export (`308.4 MB`) |
 | **Round 17+ (`v1.1.2–1.2.0` / `v8`)** | Cross-CPU LwF-QAT micro-polish soup (`0.62 × v7 + 0.38 × v8_raw`) across ARM64 & x86_64 AVX2 |
 | **Round 18 (`v1.3.0` / `v9`)** | Tool-context 4-way LwF-QAT (50% context dropout + bare shell contrastives + 50/50 L2-SP soup) & `--serve` Bash context |
+| **Round 19 (`v1.4.0` / `v10`)** | AI-agent runtime 4-way LwF-QAT (public vendor IDs, minified JS, prompt traps, PFX/fallback/Azure recall) + `0.75` 0-span rubric gate + `X11` suite |
 
 ---
 
@@ -83,14 +89,14 @@ Rather than patching failures with regexes, Lacuna was trained across **18 itera
 │   └── opencode/                 # OpenCode v2 Server + CLI TUI + Desktop GUI + RPC plugin
 ├── .claude-plugin/               # Claude Code plugin marketplace catalog
 ├── .agents/plugins/              # OpenAI Codex plugin marketplace catalog
-├── eval/                         # 18 locked zero-leakage suites, suite_manifest.json & regression_gate.py
-├── tests/                        # 159 zero-xfail Python tests (unit, syntax, Bash context, cross-CPU parity, Rust parity, Codex plugin)
+├── eval/                         # 19 locked zero-leakage suites, suite_manifest.json & regression_gate.py
+├── tests/                        # 165 zero-xfail Python tests (unit, syntax, agent runtime, Bash context, cross-CPU parity, Rust parity, Codex plugin)
 ├── website/                      # Static landing page (https://getlacuna.dev/)
 ├── docs/                         # Usage & architecture guides
-├── checkpoints/v9_onnx/          # Exported v9 ONNX bundle (308.3 MB, gitignored)
+├── checkpoints/v10_onnx/         # Exported v10 ONNX bundle (308.3 MB, gitignored)
 ├── Formula/lacuna.rb             # Homebrew Tap formula
 ├── Dockerfile                    # Slim zero-PyTorch CPU container
 ├── Makefile                      # Install, build, export, test, benchmark & gate targets
 ├── AGENTS.md                     # Architectural invariants, LwF-QAT discipline & release rules
-└── BENCHMARKS.md                 # Full 18-suite results, ablations & reproduction commands
+└── BENCHMARKS.md                 # Full 19-suite results, ablations & reproduction commands
 ```

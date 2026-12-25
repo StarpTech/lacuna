@@ -90,11 +90,12 @@ Evaluated head-to-head against `gitleaks 8.30` and `betterleaks v2` on locked su
 | **Real GitHub Code** (`CredData`, `n=500`) | 57.9% | 67.9% | **99.0%** | **0.4%** *(vs 3.6%)* |
 | **Betterleaks' Edge Cases** (`n=76`) | 23.8% | 88.0% | **97.1%** | **0.0%** *(vs 17.1%)* |
 | **8-Language AI Prompts** (`n=516`) | 50.0% | 58.3% | **100.0%** | **0.0%** *(vs 22.8%)* |
-| **10-Class Contrastive Pairs** (`X10`, `n=400`) | 77.4% | 87.9% | **98.5%** *(97.0% Pair)* | **3.0%** *(vs 19.5%)* |
-| **Blind Context Secrets** (`X6`, `n=219`) | n/a | 39.6% | **99.3%** | **0.0%** *(vs 4.0%)* |
+| **10-Class Contrastive Pairs** (`X10`, `n=400`) | 77.4% | 87.9% | **100.0%** *(100.0% Pair)* | **0.0%** *(vs 19.5%)* |
+| **AI Agent Prompts & Tool Outputs** (`X11`, `n=440`) | 44.6% | 61.3% | **98.9%** *(97.7% Pair)* | **2.3%** *(vs 9.1%)* |
+| **Blind Context Secrets** (`X6`, `n=219`) | n/a | 39.6% | **98.6%** | **0.0%** *(vs 4.0%)* |
 | **Blind Hard Lookalikes** (`X7`, `n=464`) | n/a | 85.7% | **100.0%** | **0.0%** *(vs 5.2%)* |
 
-Across all **18 locked suites**, Lacuna `v1.3.0` (`Model v9`) reaches **81.54% Blind-7 Macro F1**, **89.16% All-16 Macro F1**, **73.30% All-16 Exact Span F1**, and **100.0% valid syntax** (`140/140`) after redaction, while shell-command context disambiguation cuts bare `Bash` stdout false alarms (`uuidgen`, `git rev-parse`, `shasum`, `kubectl`) by **3x** inside the native plugins. See every suite, TruffleHog comparisons, version ablations, and reproduction commands in **[BENCHMARKS.md](BENCHMARKS.md)**.
+Across all **19 locked suites**, Lacuna `v1.4.0` (`Model v10`) reaches **98.22% Agent-Core Macro F1** (`1.76%` Avg FPR), **81.74% Blind-7 Macro F1** (`93.5%` F1 / `8.5%` FPR on Arthur-AI prompts; `96.5%` F1 / `4.7%` FPR on multi-KB CredDetX docs), **89.22% All-16 Macro F1**, **73.50% All-16 Exact Span F1**, and **100.0% valid syntax** (`140/140`) after redaction. See every suite, TruffleHog comparisons, version ablations, and reproduction commands in **[BENCHMARKS.md](BENCHMARKS.md)**.
 
 ---
 
@@ -112,7 +113,7 @@ Lacuna runs a single **308 MB quantized ONNX model** (`mmBERT-base` + UTF-8 byte
 | **[Claude Code Plugin](plugins/claude-code/README.md)** | Interactive prompt & tool-output guard, warm worker, `/lacuna` controls, headless fallback |
 | **[OpenAI Codex Plugin](plugins/codex/README.md)** | Warm stdio MCP server, `UserPromptSubmit`/`PostToolUse` hooks, interactive elicitation, `$lacuna` skill |
 | **[OpenCode Plugin](plugins/opencode/README.md)** | Unified OpenCode v2 Server + CLI TUI + Desktop GUI plugin with warm worker and interactive dialogs |
-| **[Benchmarks](BENCHMARKS.md)** | All 18 locked suites, TruffleHog comparisons, retain/drop ablations, and `make gate` |
+| **[Benchmarks](BENCHMARKS.md)** | All 19 locked suites, TruffleHog comparisons, retain/drop ablations, and `make gate` |
 | **[Architecture & Training](docs/ARCHITECTURE.md)** | Model design, UTF-8 byte-boundary head, cross-CPU INT8 export, training rounds, repo layout |
 | **[Security](SECURITY.md)** | Zero-egress guarantees, fail-fast defaults, and vulnerability reporting |
 | **[Contributing](CONTRIBUTING.md)** | Local setup, test suite, pure-neural rules, and running training rounds |

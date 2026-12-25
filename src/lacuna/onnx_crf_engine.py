@@ -63,19 +63,19 @@ def _default_intra_threads() -> int:
             pass
     return min(6, os.cpu_count() or 4)
 
-# Default Hugging Face Hub repository & pinned v9 revision for zero-config auto-download.
+# Default Hugging Face Hub repository & pinned v10 revision for zero-config auto-download.
 # Overridable via LACUNA_HF_REPO / LACUNA_HF_REVISION env vars.
 DEFAULT_HF_REPO = os.environ.get("LACUNA_HF_REPO", "leverage-computer/lacuna")
-DEFAULT_HF_REVISION = os.environ.get("LACUNA_HF_REVISION", "17e755a3c32bfcd91415d17cbf02279afaa4c1f6")
+DEFAULT_HF_REVISION = os.environ.get("LACUNA_HF_REVISION", "5ccff5f027bee385a69e8e69bc3ff27b5e820b22")
 
 
 def default_cache_dir() -> Path:
     base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    return base / "lacuna" / "v9_onnx"
+    return base / "lacuna" / "v10_onnx"
 
 
 def default_onnx_bundle_dir() -> Path:
-    return Path(__file__).resolve().parents[2] / "checkpoints" / "v9_onnx"
+    return Path(__file__).resolve().parents[2] / "checkpoints" / "v10_onnx"
 
 
 def _sha256_path(path: Path) -> str:
@@ -481,7 +481,7 @@ def _scan_with_context_prefix(
                 )
             )
     has_confident_body = any(sp.confidence >= cfg.min_span_confidence for sp in body_spans)
-    if not has_confident_body and rubric["HAS_REAL_SECRET"] >= cfg.min_real_secret_prob:
+    if not has_confident_body and rubric["HAS_REAL_SECRET"] >= cfg.min_rubric_only_prob:
         return None
     return body_spans, rubric
 
@@ -742,7 +742,7 @@ class OnnxCRFEngine:
 
             def _is_chunk_hit(c_spans: list[DetectedSpan], c_rubric: dict[str, float]) -> bool:
                 return (
-                    c_rubric["HAS_REAL_SECRET"] >= cfg.min_real_secret_prob
+                    c_rubric["HAS_REAL_SECRET"] >= cfg.min_rubric_only_prob
                     or any(sp.confidence >= cfg.min_span_confidence for sp in c_spans)
                 )
 

@@ -116,7 +116,7 @@ def apply_policy(
         for s in merged
     ]
 
-    has_secret = bool(merged) or rubric_probs.get("HAS_REAL_SECRET", 0.0) >= cfg.min_real_secret_prob
+    has_secret = bool(merged) or rubric_probs.get("HAS_REAL_SECRET", 0.0) >= cfg.min_rubric_only_prob
     if not has_secret:
         return LacunaDecision(
             action="allow",

@@ -67,6 +67,15 @@ def _load_x10_pairs(root: Path) -> list[GoldExample]:
     return load_gold_benchmark(path)
 
 
+def _load_x11_agent_runtime(root: Path) -> list[GoldExample]:
+    path = root / "eval" / "x11_agent_runtime.jsonl"
+    if not path.exists():
+        from eval.build_x11_agent_runtime import build_and_save_x11
+
+        build_and_save_x11(root=root, update_manifest=False)
+    return load_gold_benchmark(path)
+
+
 # Declarative registry: add a new suite in 1 line here!
 # Tuple: (description, loader, exclude_pii_spans)
 SUITE_REGISTRY: dict[str, tuple[str, Callable[[Path], list[GoldExample]], bool]] = {
@@ -160,15 +169,22 @@ SUITE_REGISTRY: dict[str, tuple[str, Callable[[Path], list[GoldExample]], bool]]
         _load_x10_pairs,
         False,
     ),
+    "x11-agent-runtime": (
+        "Locked X11: AI Agent Pre-Inference Suite (Prompts, Bash+$cmd, Header-Bleed, Read Gutters, Grep/Diff, MCP, Noisy Docs, Recall Edges)",
+        _load_x11_agent_runtime,
+        False,
+    ),
 }
 
 PRESETS: dict[str, list[str]] = {
-    "fast": ["creddata", "edges", "agentic", "syntax", "x9-chat-ids", "x10-pairs"],
-    "core": ["creddata", "edges", "agentic", "public", "gold", "stress", "syntax", "x9-chat-ids", "x10-pairs"],
+    "fast": ["creddata", "edges", "agentic", "syntax", "x9-chat-ids", "x10-pairs", "x11-agent-runtime"],
+    "agent": ["agentic", "syntax", "x9-chat-ids", "x10-pairs", "x11-agent-runtime", "x5-creddetx", "x2-arthur", "creddata", "x6-egemma-sec", "x7-lookalikes"],
+    "core": ["creddata", "edges", "agentic", "public", "gold", "stress", "syntax", "x9-chat-ids", "x10-pairs", "x11-agent-runtime"],
     "blind": ["x1-kingfisher", "x2-arthur", "x3-yelp", "x4-umd-pci", "x5-creddetx", "x6-egemma-sec", "x7-lookalikes"],
-    "real": ["creddata", "edges", "agentic", "syntax", "x9-chat-ids", "x10-pairs", "public", "gold", "stress", "x5-creddetx", "x6-egemma-sec", "x7-lookalikes"],
+    "real": ["creddata", "edges", "agentic", "syntax", "x9-chat-ids", "x10-pairs", "x11-agent-runtime", "public", "gold", "stress", "x5-creddetx", "x6-egemma-sec", "x7-lookalikes"],
     "x9": ["x9-chat-ids"],
     "x10": ["x10-pairs"],
+    "x11": ["x11-agent-runtime"],
     "all": list(SUITE_REGISTRY.keys()),
 }
 
@@ -190,6 +206,7 @@ LOCKED_EVAL_FILES: tuple[str, ...] = (
     "syntax_code_eval.jsonl",
     "x9_chat_ids_regression.jsonl",
     "x10_contrastive_pairs.jsonl",
+    "x11_agent_runtime.jsonl",
 )
 
 
@@ -223,6 +240,7 @@ def check_zero_leakage(root: Path, train_file: Path | None = None) -> int:
             print(f"[Manifest Audit] Verified SHA-256 integrity of local suites against {manifest_path.name}.")
 
     default_candidates = [
+        root / "data" / "gen19_agent_train.jsonl",
         root / "data" / "gen18_context_train.jsonl",
         root / "data" / "gen17_pure_train.jsonl",
         root / "data" / "gen15_pure_train.jsonl",
@@ -241,7 +259,10 @@ def check_zero_leakage(root: Path, train_file: Path | None = None) -> int:
         p = eval_dir / fname
         if p.exists():
             loaded_suites += 1
-            all_eval |= {_doc_hash(ex.text) for ex in load_gold_benchmark(p)}
+            for ex in load_gold_benchmark(p):
+                all_eval.add(_doc_hash(ex.text))
+                if ex.context:
+                    all_eval.add(_doc_hash(f"{ex.context}\n{ex.text}"))
 
     cdx_lock = eval_dir / "creddetx_test_lock_hashes.txt"
     if cdx_lock.exists():
@@ -276,7 +297,7 @@ def _eval_engine(
 ) -> EvalReport:
     policy = PolicyConfig()
     for ex in examples[:2]:
-        engine.scan(ex.text, policy)
+        engine.scan(ex.text, policy, context=ex.context)
 
     pred_flags: list[bool] = []
     pred_spans = []
@@ -284,7 +305,7 @@ def _eval_engine(
     latencies: list[float] = []
     for ex in examples:
         t0 = time.perf_counter()
-        dec = engine.scan(ex.text, policy)
+        dec = engine.scan(ex.text, policy, context=ex.context)
         latencies.append((time.perf_counter() - t0) * 1000.0)
         if exclude_pii_spans:
             non_pii = [s for s in dec.spans if s.label != "WEB_PII_SENSITIVE"]

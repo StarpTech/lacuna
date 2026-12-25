@@ -53,6 +53,7 @@ const RUBRIC_FLAGS: [&str; 4] = [
 const CHAR_PAD_ID: i64 = 256;
 const MIN_SPAN_CONFIDENCE: f32 = 0.50;
 const MIN_REAL_SECRET_PROB: f32 = 0.45;
+const MIN_RUBRIC_ONLY_PROB: f32 = 0.75;
 const CHUNK_TRIGGER_TOKENS: usize = 512;
 const CHUNK_CHARS: usize = 650;
 const CHUNK_OVERLAP_CHARS: usize = 150;
@@ -249,23 +250,23 @@ fn resolve_model_dir(explicit: Option<&Path>) -> Result<PathBuf, String> {
         }
     }
     if let Ok(cwd) = env::current_dir() {
-        cands.push(cwd.join("checkpoints").join("v9_onnx"));
+        cands.push(cwd.join("checkpoints").join("v10_onnx"));
     }
     if let Ok(exe) = env::current_exe() {
         if let Some(bin_dir) = exe.parent() {
             if let Some(prefix) = bin_dir.parent() {
-                cands.push(prefix.join("share").join("lacuna").join("v9_onnx"));
+                cands.push(prefix.join("share").join("lacuna").join("v10_onnx"));
             }
         }
         if let Some(root) = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()).and_then(|p| p.parent()) {
-            cands.push(root.join("checkpoints").join("v9_onnx"));
+            cands.push(root.join("checkpoints").join("v10_onnx"));
         }
     }
     if let Ok(home) = env::var("HOME") {
         let base = env::var("XDG_CACHE_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from(home).join(".cache"));
-        cands.push(base.join("lacuna").join("v9_onnx"));
+        cands.push(base.join("lacuna").join("v10_onnx"));
     }
 
     for c in &cands {
@@ -1217,14 +1218,14 @@ impl RustOnnxCrfEngine {
         let has_confident_body = body_spans
             .iter()
             .any(|sp| sp.confidence >= MIN_SPAN_CONFIDENCE);
-        if !has_confident_body && rubric[0] >= MIN_REAL_SECRET_PROB {
+        if !has_confident_body && rubric[0] >= MIN_RUBRIC_ONLY_PROB {
             return None;
         }
         Some((body_spans, rubric))
     }
 
     fn is_chunk_hit(spans: &[DetectedSpan], rubric: &[f32; 4]) -> bool {
-        rubric[0] >= MIN_REAL_SECRET_PROB
+        rubric[0] >= MIN_RUBRIC_ONLY_PROB
             || spans.iter().any(|s| s.confidence >= MIN_SPAN_CONFIDENCE)
     }
 
@@ -1611,7 +1612,7 @@ fn run_serve_loop(engine: &RustOnnxCrfEngine) -> i32 {
         let is_block = matches!(req.mode.as_deref(), Some("block"));
         let resp_json = match engine.scan(&req.text, is_block, req.context.as_deref()) {
             Ok((spans, rubric, latency_ms)) => {
-                let has_secret = !spans.is_empty() || rubric[0] >= MIN_REAL_SECRET_PROB;
+                let has_secret = !spans.is_empty() || rubric[0] >= MIN_RUBRIC_ONLY_PROB;
                 let findings = build_findings(&req.text, &spans);
                 let redaction_count = spans.len();
                 let resp = if is_block && has_secret {
@@ -1728,7 +1729,7 @@ fn main() {
                 process::exit(2);
             }
         };
-        let has_secret = !spans.is_empty() || rubric[0] >= MIN_REAL_SECRET_PROB;
+        let has_secret = !spans.is_empty() || rubric[0] >= MIN_RUBRIC_ONLY_PROB;
         let findings = build_findings(&content, &spans);
 
         // Default mode: fail-fast exit 1 on first detected secret!
