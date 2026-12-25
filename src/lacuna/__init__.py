@@ -12,7 +12,7 @@ from typing import Any
 from lacuna.redactor import AuditFinding, RedactionVault, LacunaDecision
 from lacuna.taxonomy import ActionMode, DetectedSpan, PolicyConfig
 
-__version__ = "1.1.1"
+__version__ = "1.1.2"
 
 _LAZY_ONNX_EXPORTS = {
     "OnnxCRFEngine",

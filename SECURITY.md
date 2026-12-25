@@ -14,7 +14,7 @@ Lacuna is built to guard sensitive developer prompts, code snippets, logs, and A
 
 ## Threat Model & Known Non-Goals
 
-* **Probabilistic ML detection:** While Pure-Neural `v1.1.1` (Model `v7`, `mmBERT-base`) achieves `98.4%–100%` recall and `0.0%–0.4%` FPR across clean code/agentic/edge benchmarks, `98.0%` F1 (`96.0%` Strict Pair Accuracy) on 10-class contrastive pairs, and `91.5%–100.0%` F1 on blind third-party prompts, multi-KB docs, and lookalikes, no ML model is 100% infallible against adversarial steganography or custom encryption. Use Lacuna as a high-precision preventive layer alongside least-privilege IAM, short-lived tokens, and secret managers.
+* **Probabilistic ML detection:** While Pure-Neural `v1.1.2` (Model `v8`, `mmBERT-base`) achieves `98.4%–100%` recall and `0.0%–0.4%` FPR across clean code/agentic/edge benchmarks, `98.0%` F1 (`96.0%` Strict Pair Accuracy) on 10-class contrastive pairs, and `91.5%–100.0%` F1 on blind third-party prompts, multi-KB docs, context secrets, and lookalikes, no ML model is 100% infallible against adversarial steganography or custom encryption. Use Lacuna as a high-precision preventive layer alongside least-privilege IAM, short-lived tokens, and secret managers.
 * **No live provider validation/revocation:** By design, Lacuna never transmits detected secrets to external vendor APIs. If a real secret is detected, rotate and revoke it immediately.
 
 ---
@@ -25,7 +25,7 @@ Please **do not** open a public GitHub issue for security vulnerabilities (inclu
 
 Instead, report vulnerabilities privately via **GitHub Security Advisories** ("Report a vulnerability" in the repository's **Security** tab) and include:
 * A minimal synthetic reproduction (never submit real production credentials),
-* Affected version / model bundle (`v1.1.1` / `model-v7`, etc.),
+* Affected version / model bundle (`v1.1.2` / `model-v8`, etc.),
 * Expected vs. observed behavior.
 
 We aim to acknowledge security reports within **48 hours** and publish fixes with regression tests promptly.

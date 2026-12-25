@@ -42,27 +42,27 @@ def _default_intra_threads() -> int:
             pass
     return min(6, os.cpu_count() or 4)
 
-# Default Hugging Face Hub repository & pinned v7 revision for zero-config auto-download.
+# Default Hugging Face Hub repository & pinned v8 revision for zero-config auto-download.
 # Overridable via LACUNA_HF_REPO / LACUNA_HF_REVISION env vars.
 DEFAULT_HF_REPO = os.environ.get("LACUNA_HF_REPO", "leverage-computer/lacuna")
-DEFAULT_HF_REVISION = os.environ.get("LACUNA_HF_REVISION", "55f4c2e21108069d641f02116ab72fc0cf6e5b1a")
+DEFAULT_HF_REVISION = os.environ.get("LACUNA_HF_REVISION", "ba0235d82833b3745834cd544a99ca4f11fecf90")
 DEFAULT_GITHUB_REPO = os.environ.get("LACUNA_REPO", "leverage-computer/lacuna")
-DEFAULT_MODEL_RELEASE_TAG = os.environ.get("LACUNA_MODEL_TAG", "model-v7")
-DEFAULT_MODEL_ARCHIVE = "lacuna-model-v7.tar.gz"
+DEFAULT_MODEL_RELEASE_TAG = os.environ.get("LACUNA_MODEL_TAG", "model-v8")
+DEFAULT_MODEL_ARCHIVE = "lacuna-model-v8.tar.gz"
 
 
 def default_cache_dir() -> Path:
     base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    return base / "lacuna" / "v7_onnx"
+    return base / "lacuna" / "v8_onnx"
 
 
 def default_onnx_bundle_dir() -> Path:
     root_ckpts = Path(__file__).resolve().parents[2] / "checkpoints"
-    for name in ("v7_onnx", "v6_onnx", "v5_onnx", "v4_onnx", "v3_onnx", "v2_onnx", "v1_onnx", "gen_13_onnx"):
+    for name in ("v8_onnx", "v7_onnx", "v6_onnx", "v5_onnx", "v4_onnx", "v3_onnx", "v2_onnx", "v1_onnx", "gen_13_onnx"):
         cand = root_ckpts / name
         if cand.exists():
             return cand
-    return root_ckpts / "v7_onnx"
+    return root_ckpts / "v8_onnx"
 
 
 def _download_model_from_github_release(dest: Path) -> Path:

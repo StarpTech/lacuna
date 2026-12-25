@@ -8,7 +8,7 @@ Lacuna replaces static rules entirely with **one compact pure-neural model** (`j
 
 ---
 
-## Model Design (`v1.1.1` Single-Tier `mmBERT-base` QAT INT8 ONNX + Char-CNN + Learned CRF + Byte-Boundary Head)
+## Model Design (`v1.1.2` Single-Tier `mmBERT-base` QAT INT8 ONNX + Char-CNN + Learned CRF + Byte-Boundary Head)
 
 1. **Bidirectional Multilingual Encoder (`jhu-clsp/mmBERT-base`):**
    22-layer, 768-hidden, 12-head bidirectional encoder (`112.2M` active non-embedding params; `2.63×` the active capacity of `mmBERT-small`) reading full left-and-right context natively across 1,800+ languages in a single pass. Inputs exceeding 512 tokens automatically switch to overlapping newline-aligned sliding windows (`chunk_chars=650, overlap=150`) so arbitrarily large files and logs are scanned without truncation or overhead on short prompts.
@@ -19,11 +19,11 @@ Lacuna replaces static rules entirely with **one compact pure-neural model** (`j
    * **Contextual Sub-Token UTF-8 Byte-Boundary Head (`~54K` params, `Gen 12–17`):** Fuses each token's contextual transformer state with its per-byte `Char-CNN` features to output `char_logits: (B, L, 16)`. When BPE merges a secret's edge with adjacent code punctuation (such as `!",`, `";`, `"""`, or `</`), this head predicts the exact UTF-8 byte boundary inside the first and last token of every span — preserving **100.0%** valid syntax (`140/140`, `98.0%` Exact Span F1) across JSON, YAML, TOML, Python, XML, INI, JS, SQL, and HCL without a single regex or hardcoded character list.
    * **Attention + Max-Pooled Sequence Rubric Head:** Jointly predicts `HAS_REAL_SECRET`, `PLACEHOLDER_OR_BENIGN_DECOY`, `OBFUSCATED_SECRET`, and `CRITICAL_BLOCK_TRIGGER` to suppress false positives on placeholders, lockfile digests, password hashes (`bcrypt`/`argon2`/PBKDF2/LDAP), Stripe `4242` test cards, Git SHAs, resource UUIDs, boolean/shell expressions, Kubernetes `ConfigMap` payloads, and template URIs.
 4. **7-Bit `reduce_range=True` Fake-INT8 QAT & Outlier-Safe Cross-CPU ONNX Export (`308.4 MB`):**
-   Encoder `Linear` layers are fine-tuned with straight-through 7-bit (`[-64, 63]`) per-channel weight + dynamic activation fake quantization (`FakeInt8Linear(..., reduce_range=True)`) while keeping `char_cnn` (including `char_emb` & `proj`), `span_head`, `char_boundary_head`, `attn_pool`, `rubric_head`, and `crf` in exact FP32. Dynamic ONNX quantization uses `QuantType.QInt8`, `per_channel=True`, `reduce_range=True`, and `op_types_to_quantize=["MatMul", "Gather"]` (keeping all `Gemm` heads in FP32) plus automatic calibration-based FP32 preservation of extreme activation-outlier `mlp/Wo` `MatMul` layers (`max|x| > 50`, specifically `layers.{12,18,20,21}/mlp/Wo` where `layers.12` hits `4,312×`). This prevents both 16-bit `VPMADDUBSW` overflow and x86_64 AVX2 per-tensor `DynamicQuantizeLinear` collapse (`max_rubric_diff_vs_torch = 0.078`, `max_rubric_diff_pertensor_vs_torch = 0.321`), achieving tight ARM64 + x86_64 AVX2/VNNI parity. The exported `308.4 MB` INT8 ONNX model runs warm in **~6–15 ms p50 on Apple M5 Pro CPU** (`11.5 ms` Core-4 median) with zero PyTorch and bit-for-bit parity between Python and the standalone Rust CLI.
+   Encoder `Linear` layers are fine-tuned with straight-through 7-bit (`[-64, 63]`) per-channel weight + dynamic activation fake quantization (`FakeInt8Linear(..., reduce_range=True)`) while keeping `char_cnn` (including `char_emb` & `proj`), `span_head`, `char_boundary_head`, `attn_pool`, `rubric_head`, and `crf` in exact FP32. Dynamic ONNX quantization uses `QuantType.QInt8`, `per_channel=True`, `reduce_range=True`, and `op_types_to_quantize=["MatMul", "Gather"]` (keeping all `Gemm` heads in FP32) plus automatic calibration-based FP32 preservation of extreme activation-outlier `mlp/Wo` `MatMul` layers (`max|x| > 50`, specifically `layers.{12,18,20,21}/mlp/Wo` where `layers.12` hits `4,312×`). This prevents both 16-bit `VPMADDUBSW` overflow and x86_64 AVX2 per-tensor `DynamicQuantizeLinear` collapse (`max_rubric_diff_vs_torch = 0.027`, `max_rubric_diff_pertensor_vs_torch = 0.264`), achieving tight ARM64 + x86_64 AVX2/VNNI parity. The exported `308.4 MB` INT8 ONNX model runs warm in **~6–15 ms p50 on Apple M5 Pro CPU** (`11.4 ms` Core-4 median) with zero PyTorch and bit-for-bit parity between Python and the standalone Rust CLI.
 
 ---
 
-## How Iterative Adversarial Training & Clean `mmBERT-base` Retraining Built `v1.1.1`
+## How Iterative Adversarial Training & Clean `mmBERT-base` Retraining Built `v1.1.2`
 
 Rather than hand-writing regex patches whenever a failure appeared, we ran **17 iterative training rounds** on an Apple M5 Pro (64 GB) — enforcing a **strict SHA-256 zero-overlap lock** against all 18 evaluation suites (`eval/suite_manifest.json`) at every step:
 
@@ -51,7 +51,8 @@ Rather than hand-writing regex patches whenever a failure appeared, we ran **17 
 | **Round 14 (`v1.0.2`)** | Entity-ID32 + Full-IBAN + Single-Span 4-Way LwF-QAT | 0.0% | 99.2% (`0.8%` FPR) | 100.0% (`0.0%` FPR) | 68.26% / 80.27% | 99.3% |
 | **Round 15 (`v1.0.3`)** | General ID/UUID/SHA/KV/Multilingual + 3-Way Same-Basin Soup | 0.0% | 99.2% (`0.4%` FPR) | 100.0% (`0.0%` FPR) | 68.56% / 80.32% | 100.0% |
 | **Round 16 (`v1.0.4`)** | UUID Secrets, SQL/Markdown/SHA Contrastives + L2-SP Soup (`mmBERT-small`) | 0.0% | 99.2% (`0.4%` FPR) | 100.0% (`0.0%` FPR) | 68.19% / 80.26% | 100.0% |
-| **Round 17 (`v1.1.1` / `v7`)** | **`mmBERT-base` + De-Poisoning + Online Aug + 7-Bit QAT Soup + Outlier-Safe INT8** | **0.0%** | **99.0% (`0.4%` FPR)** | **97.1% (`0.0%` FPR)** | **68.64%** / **81.09%** | **100.0%** |
+| **Round 17 (`v1.1.1` / `v7`)** | `mmBERT-base` + De-Poisoning + Online Aug + 7-Bit QAT Soup + Outlier-Safe INT8 | 0.0% | 99.0% (`0.4%` FPR) | 97.1% (`0.0%` FPR) | 68.64% / 81.09% | 100.0% |
+| **Round 17+ (`v1.1.2` / `v8`)** | **`+ Cross-CPU LwF-QAT Micro-Polish Soup (ISA comments, URI passwords, banners)`** | **0.0%** | **99.0% (`0.4%` FPR)** | **97.1% (`0.0%` FPR)** | **69.40%** / **81.56%** | **100.0%** |
 
 ---
 
@@ -75,7 +76,7 @@ Rather than hand-writing regex patches whenever a failure appeared, we ran **17 
 ├── eval/                         # 18 locked zero-leakage eval suites, suite_manifest.json, regression_gate.py & runners
 ├── tests/                        # 147 zero-xfail tests: unit, real-parser syntax preservation, 40+ hard negs, newline invariance, symbol contrastives, 10-class contrastive pairs, FP32/INT8 & per-tensor cross-CPU parity, clean-codebase sweep, 20 KB seams, gate, installer & Rust parity
 ├── website/                      # Static landing page (https://getlacuna.dev/)
-├── checkpoints/v7_onnx/          # Exported v7 mmBERT-base outlier-safe QAT INT8 ONNX model bundle (308.4 MB, gitignored)
+├── checkpoints/v8_onnx/          # Exported v8 mmBERT-base outlier-safe QAT INT8 ONNX model bundle (308.4 MB, gitignored)
 ├── docs/                         # Detailed usage & architecture guides
 ├── Formula/lacuna.rb             # Homebrew Tap formula template
 ├── .pre-commit-hooks.yaml        # Git pre-commit hook manifest

@@ -3,7 +3,7 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    LACUNA_MODEL_DIR=/app/checkpoints/v7_onnx \
+    LACUNA_MODEL_DIR=/app/checkpoints/v8_onnx \
     LACUNA_ONNX_FILE=model_int8.onnx
 
 WORKDIR /app
@@ -14,12 +14,12 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir .
 
 # Copy ONLY the 308.4 MB QAT INT8 ONNX model + CRF params + minified Rust tokenizer
-COPY checkpoints/v7_onnx/model_int8.onnx \
-     checkpoints/v7_onnx/crf_params.npz \
-     checkpoints/v7_onnx/crf_params.json \
-     checkpoints/v7_onnx/tokenizer.json \
-     checkpoints/v7_onnx/config.json \
-     ./checkpoints/v7_onnx/
+COPY checkpoints/v8_onnx/model_int8.onnx \
+     checkpoints/v8_onnx/crf_params.npz \
+     checkpoints/v8_onnx/crf_params.json \
+     checkpoints/v8_onnx/tokenizer.json \
+     checkpoints/v8_onnx/config.json \
+     ./checkpoints/v8_onnx/
 
 # Hardened non-root user
 RUN useradd --create-home --shell /bin/bash lacuna && \

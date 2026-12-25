@@ -11,9 +11,9 @@
 #   --repo <owner/repo>       GitHub repo hosting releases      (env: LACUNA_REPO)
 #   --version <vX.Y.Z|latest> Release tag to install            (env: LACUNA_VERSION, default: latest)
 #   --install-dir <dir>       Binary install directory          (env: LACUNA_INSTALL_DIR, default: ~/.local/bin)
-#   --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v7_onnx)
+#   --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v8_onnx)
 #   --hf-repo <org/repo>      Hugging Face model repo           (env: LACUNA_HF_REPO, default: leverage-computer/lacuna)
-#   --hf-rev <rev>            Pinned Hugging Face revision/tag  (env: LACUNA_HF_REVISION, default: v7 pinned SHA)
+#   --hf-rev <rev>            Pinned Hugging Face revision/tag  (env: LACUNA_HF_REVISION, default: v8 pinned SHA)
 #   --no-model                Install binary only (skip ~308 MB model download)
 #   --force-model             Re-download model weights even if already cached
 #   --uninstall               Remove installed binary and cached model bundle
@@ -25,13 +25,13 @@ set -eu
 
 REPO="${LACUNA_REPO:-leverage-computer/lacuna}"
 VERSION="${LACUNA_VERSION:-latest}"
-MODEL_TAG="${LACUNA_MODEL_TAG:-model-v7}"
+MODEL_TAG="${LACUNA_MODEL_TAG:-model-v8}"
 INSTALL_DIR="${LACUNA_INSTALL_DIR:-${HOME}/.local/bin}"
 XDG_CACHE_BASE="${XDG_CACHE_HOME:-${HOME}/.cache}"
-MODEL_DIR="${LACUNA_MODEL_DIR:-${XDG_CACHE_BASE}/lacuna/v7_onnx}"
+MODEL_DIR="${LACUNA_MODEL_DIR:-${XDG_CACHE_BASE}/lacuna/v8_onnx}"
 DEFAULT_HF_REPO="leverage-computer/lacuna"
-DEFAULT_HF_REV="55f4c2e21108069d641f02116ab72fc0cf6e5b1a"
-DEFAULT_MODEL_INT8_SHA256="4b7d137785d08a532f1bf1113e479b6d9903498ac0049312e1b08dccdb4cd4d9"
+DEFAULT_HF_REV="ba0235d82833b3745834cd544a99ca4f11fecf90"
+DEFAULT_MODEL_INT8_SHA256="f02244c7981debfb81a29934af87cd7559db08d83e2802caf0b36e6303810f96"
 HF_REPO="${LACUNA_HF_REPO:-${DEFAULT_HF_REPO}}"
 HF_REV="${LACUNA_HF_REVISION:-${DEFAULT_HF_REV}}"
 INSTALL_MODEL="1"
@@ -39,7 +39,7 @@ FORCE_MODEL="0"
 UNINSTALL="0"
 KEEP_MODEL="0"
 LOCAL_DIST=""
-MODEL_ARCHIVE="lacuna-model-v7.tar.gz"
+MODEL_ARCHIVE="lacuna-model-v8.tar.gz"
 
 usage() {
     cat <<'EOF'
@@ -55,9 +55,9 @@ Options (CLI flags or environment variables):
   --repo <owner/repo>       GitHub repo hosting releases      (env: LACUNA_REPO)
   --version <vX.Y.Z|latest> Release tag to install            (env: LACUNA_VERSION, default: latest)
   --install-dir <dir>       Binary install directory          (env: LACUNA_INSTALL_DIR, default: ~/.local/bin)
-  --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v7_onnx)
+  --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v8_onnx)
   --hf-repo <org/repo>      Hugging Face model repo           (env: LACUNA_HF_REPO, default: leverage-computer/lacuna)
-  --hf-rev <rev>            Pinned Hugging Face revision/tag  (env: LACUNA_HF_REVISION, default: v7 pinned SHA)
+  --hf-rev <rev>            Pinned Hugging Face revision/tag  (env: LACUNA_HF_REVISION, default: v8 pinned SHA)
   --no-model                Install binary only (skip ~308 MB model download)
   --force-model             Re-download model weights even if already cached
   --uninstall               Remove installed binary and cached model bundle
@@ -292,7 +292,7 @@ chmod 755 "${INSTALL_DIR}/lacuna.tmp"
 mv -f "${INSTALL_DIR}/lacuna.tmp" "${INSTALL_DIR}/lacuna"
 log "Installed binary -> ${INSTALL_DIR}/lacuna"
 
-# Install v6 QAT INT8 ONNX model bundle (~300 MB, mmBERT-base) from Hugging Face Hub unless --no-model was passed
+# Install v8 outlier-safe QAT INT8 ONNX model bundle (~308 MB, mmBERT-base) from Hugging Face Hub unless --no-model was passed
 if [ "$INSTALL_MODEL" = "1" ]; then
     if [ "$FORCE_MODEL" != "1" ] && [ -f "${MODEL_DIR}/model_int8.onnx" ] && [ -f "${MODEL_DIR}/crf_params.json" ] && [ -f "${MODEL_DIR}/tokenizer.json" ]; then
         log "Model bundle already present at ${MODEL_DIR} (skipping download; pass --force-model to refresh)."
@@ -312,7 +312,7 @@ if [ "$INSTALL_MODEL" = "1" ]; then
                 HF_STAGE="${TMP_DIR}/hf-model"
                 mkdir -p "$HF_STAGE"
                 HF_BASE="https://huggingface.co/${HF_REPO}/resolve/${HF_REV}"
-                log "Downloading v6 ONNX model bundle (~300 MB) from Hugging Face (${HF_REPO}@${HF_REV})..."
+                log "Downloading ${MODEL_TAG} ONNX model bundle (~308 MB) from Hugging Face (${HF_REPO}@${HF_REV})..."
                 hf_dl_ok="1"
                 for fname in config.json crf_params.json crf_params.npz tokenizer_config.json tokenizer.json model_int8.onnx; do
                     if [ "$fname" = "model_int8.onnx" ] || [ "$fname" = "tokenizer.json" ]; then

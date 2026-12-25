@@ -623,6 +623,30 @@ _CRITICAL_PARITY_PROBES: list[tuple[str, bool, str]] = [
         True,
         "curl -H 'Authorization: Bearer Q6mJ2zX38hgSeEkX2ra4aGNKqr4CaJb6c9gjRLUq3tR' https://api.acme.example/v1/profile",
     ),
+    (
+        "allcaps_english_banner",
+        False,
+        'const BANNER = "TODAYINASIAASACKOFRICEFELLOVER";',
+    ),
+    (
+        "redis_password_only_uri",
+        True,
+        "REDIS_URL=redis://:s3cr3t@cache.internal:6379/0",
+    ),
+    (
+        "cpu_isa_comment_byte_loop",
+        False,
+        "                # Quantized U8S8 MatMulInteger accumulation differs slightly across CPUs\n"
+        "                # (e.g. x86_64 AVX2 vs ARM64 NEON) when rounding per-byte logits.\n"
+        "                while left < right:\n"
+        "                    tok_idx = span_tokens[left]\n"
+        "                    ts, te = offsets[tok_idx]\n"
+        "                    raw_b = text[ts:te].encode('utf-8', errors='replace')\n"
+        "                    if not raw_b:\n"
+        "                        left += 1\n"
+        "                        continue\n"
+        "                    lim = min(len(raw_b), max_chars)\n",
+    ),
 ]
 
 

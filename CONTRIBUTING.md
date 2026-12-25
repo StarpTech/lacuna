@@ -31,7 +31,7 @@ make test
    ```
    confirming **0 exact SHA-256 overlaps** across all locked evaluation suites.
 3. **Keep the Runtime Minimal & CLI-First:**
-   The live runtime serves a **single `308.4 MB` outlier-safe QAT INT8 `mmBERT-base` ONNX model** (`checkpoints/v7_onnx`, including the exact-FP32 `Char-CNN`, Learned CRF, Sub-Token UTF-8 Byte-Boundary Head, and outlier `mlp/Wo` layers, quantized with `reduce_range=True` for cross-CPU x86_64 AVX2/VNNI & ARM64 parity) with 4 core Python packages (zero PyTorch) plus a standalone `21 MB` native Rust binary (`rust-cli/`), exposing a Unix-pipeable CLI (fail-fast exit `1` by default; `--redact` for sanitized `stdout`). Do not introduce HTTP servers or heavy runtime frameworks into core dependencies—keep training-only tools under `[project.optional-dependencies].train`.
+   The live runtime serves a **single `308.4 MB` outlier-safe QAT INT8 `mmBERT-base` ONNX model** (`checkpoints/v8_onnx`, including the exact-FP32 `Char-CNN`, Learned CRF, Sub-Token UTF-8 Byte-Boundary Head, and outlier `mlp/Wo` layers, quantized with `reduce_range=True` for cross-CPU x86_64 AVX2/VNNI & ARM64 parity) with 4 core Python packages (zero PyTorch) plus a standalone `21 MB` native Rust binary (`rust-cli/`), exposing a Unix-pipeable CLI (fail-fast exit `1` by default; `--redact` for sanitized `stdout`). Do not introduce HTTP servers or heavy runtime frameworks into core dependencies—keep training-only tools under `[project.optional-dependencies].train`.
 
 ---
 
@@ -52,10 +52,10 @@ PYTHONPATH=src:. .venv/bin/python -u src/training/run_gen17_mmbert_base.py --pha
 # 2. Verify SHA-256 suite_manifest.json integrity & 0 eval overlap across all 18 locked suites
 lacuna benchmark --check-leakage --train-file data/gen17_pure_train.jsonl
 
-# 3. Train mmBERT-base (BF16 + exact 7-bit QAT + L2-SP polish) & export 3-way same-basin soup to v7_onnx
+# 3. Train mmBERT-base (BF16 + exact 7-bit QAT + L2-SP polish) & export same-basin soup to v8_onnx
 PYTHONPATH=src:. .venv/bin/python -u src/training/run_gen17_mmbert_base.py --phase all --no-kd
 
-# 4. Run full 18-suite benchmark & automated retain/drop regression gate (vs eval/v7_baseline_audit.json)
+# 4. Run full 18-suite benchmark & automated retain/drop regression gate (vs eval/v8_baseline_audit.json)
 make gate-run
 ```
 
