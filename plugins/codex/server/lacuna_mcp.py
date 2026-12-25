@@ -15,12 +15,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import threading
 from typing import Any, Dict, List, Optional, Set, Tuple
+from urllib.parse import urlsplit
 
 SERVER_NAME = "lacuna"
 SERVER_VERSION = "1.2.0"
@@ -215,8 +217,11 @@ class WarmLacunaClient:
             "warm": warm,
         }
 
-    def scan(self, text: str) -> Optional[Dict[str, Any]]:
+    def scan(
+        self, text: str, count_stat: bool = True, mode: str = "redact"
+    ) -> Optional[Dict[str, Any]]:
         payload = text[:MAX_SCAN_CHARS] if len(text) > MAX_SCAN_CHARS else text
+        scan_mode = "block" if mode == "block" else "redact"
         with self._lock:
             bin_path = self.ensure_binary()
             if not bin_path:
@@ -232,7 +237,7 @@ class WarmLacunaClient:
                     self._next_id += 1
                     try:
                         req_line = json.dumps(
-                            {"id": req_id, "text": payload, "mode": "redact"},
+                            {"id": req_id, "text": payload, "mode": scan_mode},
                             ensure_ascii=False,
                         )
                         self._proc.stdin.write(req_line + "\n")
@@ -246,7 +251,8 @@ class WarmLacunaClient:
                         parsed = json.loads(resp_line)
                         if isinstance(parsed, dict) and isinstance(parsed.get("error"), str):
                             raise RuntimeError("lacuna worker error: " + parsed["error"])
-                        self.warm_scans += 1
+                        if count_stat:
+                            self.warm_scans += 1
                         return self._normalize(parsed, text, warm=True)
                     except Exception:
                         self._close_proc_locked()
@@ -255,8 +261,9 @@ class WarmLacunaClient:
                         raise
 
             # Fallback: one-shot CLI invocation for older `lacuna` binaries without `--serve`
+            argv = [bin_path, "--json"] if scan_mode == "block" else [bin_path, "--redact", "--json"]
             proc = subprocess.run(
-                [bin_path, "--redact", "--json"],
+                argv,
                 input=payload,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -270,7 +277,8 @@ class WarmLacunaClient:
                     f"lacuna exited with code {proc.returncode}: {(proc.stderr or '').strip()}"
                 )
             parsed = json.loads(proc.stdout)
-            self.cold_scans += 1
+            if count_stat:
+                self.cold_scans += 1
             return self._normalize(parsed, text, warm=False)
 
     def status_string(self) -> str:
@@ -320,33 +328,80 @@ def remember_allowed_findings(findings: List[Dict[str, Any]], allowed_hashes: Se
     return added
 
 
+_GUTTER_RE = re.compile(r"^\s*(\d+)(?:→|\|\s|\t)(.*)$")
+_REDACTED_TAG_RE = re.compile(r"<REDACTED_[A-Z0-9_]+>")
+_NON_ALNUM_RE = re.compile(r"[^a-zA-Z0-9]")
+_ARG_SEP_RE = re.compile(r"[\s=:/'\"]")
+
+
+def format_label(raw: Any) -> str:
+    if not isinstance(raw, str) or not raw.strip():
+        return "secret"
+    return raw.strip().lower().replace("_", " ")
+
+
 def summarize_findings(findings: List[Dict[str, Any]]) -> str:
     if not findings:
         return "suspected secret"
     labels: List[str] = []
-    hashes: List[str] = []
     for f in findings:
         if not isinstance(f, dict):
             continue
-        lbl = f.get("label") or "SECRET"
-        if isinstance(lbl, str) and lbl not in labels:
+        lbl = format_label(f.get("label"))
+        if lbl not in labels:
             labels.append(lbl)
-        h = f.get("secret_sha256_prefix") or ""
-        if isinstance(h, str) and h:
-            short = h[:8]
-            if short not in hashes:
-                hashes.append(short)
-    label_str = ", ".join(labels[:3]) + (f" +{len(labels) - 3}" if len(labels) > 3 else "")
-    hash_str = f" · sha256:{','.join(hashes[:2])}" if hashes else ""
-    return f"{label_str}{hash_str}"
+    if not labels:
+        return "suspected secret"
+    return ", ".join(labels[:3]) + (f" +{len(labels) - 3}" if len(labels) > 3 else "")
+
+
+def _strip_read_gutter(s: str) -> Tuple[str, Optional[int], int]:
+    m = _GUTTER_RE.match(s)
+    if not m:
+        return s, None, 0
+    line_no = int(m.group(1))
+    body = m.group(2)
+    return body, (line_no if line_no >= 1 else None), len(s) - len(body)
+
+
+def _mask_line_slice(
+    text: str,
+    line_start: int,
+    line_end: int,
+    valid_all: List[Dict[str, Any]],
+    focus_start: Optional[int],
+) -> Tuple[str, Optional[int], int]:
+    parts: List[str] = []
+    cursor = line_start
+    focus_pos = -1
+    for other in valid_all:
+        os_idx = max(other["start"], line_start)
+        oe_idx = min(other["end"], line_end)
+        if oe_idx <= line_start or os_idx >= line_end or os_idx >= oe_idx:
+            continue
+        if os_idx > cursor:
+            parts.append(text[cursor:os_idx])
+        if focus_start is not None and other["start"] == focus_start and focus_pos == -1:
+            focus_pos = sum(len(p) for p in parts)
+        parts.append("<REDACTED>")
+        cursor = max(cursor, oe_idx)
+    if cursor < line_end:
+        parts.append(text[cursor:line_end])
+
+    without_gutter, gutter_line, stripped = _strip_read_gutter("".join(parts))
+    adj_focus = max(0, focus_pos - stripped) if focus_pos >= 0 else -1
+    clean = " ".join(without_gutter.replace("\r", " ").replace("\t", " ").split())
+    return clean, gutter_line, adj_focus
 
 
 def format_finding_previews(
     text: str,
     all_findings: List[Dict[str, Any]],
     active_findings: List[Dict[str, Any]],
+    base_line: int = 1,
+    always_show_line: bool = False,
 ) -> str:
-    """Build zero-raw-secret line previews so the user can identify which secret triggered."""
+    """Build concise, human-friendly, zero-raw-secret line previews (no SHA clutter)."""
     if not text or not active_findings:
         return ""
     valid_all = sorted(
@@ -361,6 +416,9 @@ def format_finding_previews(
         ],
         key=lambda f: f["start"],
     )
+    eff_base = base_line if isinstance(base_line, int) and base_line >= 1 else 1
+    show_line = always_show_line or ("\n" in text) or eff_base > 1
+
     lines: List[str] = []
     n_chars = len(text)
     for f in active_findings[:3]:
@@ -371,49 +429,55 @@ def format_finding_previews(
         if not isinstance(start, int) or not isinstance(end, int) or start < 0 or end <= start:
             continue
         start = min(start, n_chars)
-        line_no = text.count("\n", 0, start) + 1
+        rel_line = text.count("\n", 0, start)
         prev_nl = text.rfind("\n", 0, start)
         line_start = 0 if prev_nl == -1 else prev_nl + 1
         next_nl = text.find("\n", start)
         line_end = n_chars if next_nl == -1 else next_nl
 
-        # Mask EVERY finding overlapping this line so zero raw secret characters ever leak
-        parts: List[str] = []
-        cursor = line_start
-        focus_pos = -1
-        for other in valid_all:
-            os_idx = max(other["start"], line_start)
-            oe_idx = min(other["end"], line_end)
-            if oe_idx <= line_start or os_idx >= line_end or os_idx >= oe_idx:
-                continue
-            if os_idx > cursor:
-                parts.append(text[cursor:os_idx])
-            if other["start"] == f["start"] and focus_pos == -1:
-                focus_pos = sum(len(p) for p in parts)
-            olbl = str(other.get("label") or "SECRET")
-            parts.append(f"<REDACTED_{olbl}>")
-            cursor = max(cursor, oe_idx)
-        if cursor < line_end:
-            parts.append(text[cursor:line_end])
-
-        clean = " ".join("".join(parts).replace("\r", " ").replace("\t", " ").split())
+        clean, gutter_line, focus_pos = _mask_line_slice(
+            text, line_start, line_end, valid_all, f["start"]
+        )
         snippet = clean
-        if len(clean) > 96:
+        if len(clean) > 84:
             center = focus_pos if focus_pos >= 0 else 0
-            w_start = max(0, center - 32)
-            w_end = min(len(clean), w_start + 96)
+            w_start = max(0, center - 28)
+            w_end = min(len(clean), w_start + 84)
             snippet = (
                 ("…" if w_start > 0 else "")
                 + clean[w_start:w_end].strip()
                 + ("…" if w_end < len(clean) else "")
             )
 
-        lbl = str(f.get("label") or "SECRET")
-        h = str(f.get("secret_sha256_prefix") or "")[:8]
-        tag = f"{lbl} · sha256:{h}" if h else lbl
-        lines.append(f"• Line {line_no} [{tag}]: {snippet}")
+        non_secret = _NON_ALNUM_RE.sub("", clean.replace("<REDACTED>", ""))
+        after_hint = ""
+        if len(non_secret) < 6 and line_start > 0:
+            scan_end = line_start - 1
+            for _ in range(2):
+                if scan_end <= 0:
+                    break
+                p_nl = text.rfind("\n", 0, scan_end)
+                p_start = 0 if p_nl == -1 else p_nl + 1
+                prev_clean, _, _ = _mask_line_slice(text, p_start, scan_end, valid_all, None)
+                if prev_clean:
+                    short_prev = (
+                        prev_clean[:35].rstrip() + "…" if len(prev_clean) > 36 else prev_clean
+                    )
+                    after_hint = f" (after: {short_prev})"
+                    break
+                scan_end = p_start - 1 if p_start > 0 else 0
+
+        lbl = format_label(f.get("label"))
+        span_len = max(1, end - start)
+        line_no = gutter_line if gutter_line is not None else (eff_base + rel_line)
+        meta = (
+            f"Line {line_no} ({lbl}, {span_len} chars)"
+            if show_line
+            else f"{lbl} ({span_len} chars)"
+        )
+        lines.append(f"• {meta}: {snippet}{after_hint}")
     if len(active_findings) > 3:
-        lines.append(f"• (+{len(active_findings) - 3} more finding(s))")
+        lines.append(f"• (+{len(active_findings) - 3} more)")
     return "\n".join(lines)
 
 
@@ -422,21 +486,22 @@ def build_elicitation_message(
     findings: List[Dict[str, Any]],
     text: str = "",
     all_findings: Optional[List[Dict[str, Any]]] = None,
+    base_line: int = 1,
+    always_show_line: bool = False,
 ) -> str:
     count = len(findings)
     noun = "1 secret" if count == 1 else (f"{count} secrets" if count > 1 else "a suspected secret")
-    summary = summarize_findings(findings)
-    previews = format_finding_previews(text, all_findings if all_findings is not None else findings, findings)
-    if previews:
-        return (
-            f"Lacuna detected {noun} in {target_desc} before sending to Codex:\n"
-            f"{previews}\n"
-            "How would you like to proceed?"
-        )
-    return (
-        f"Lacuna detected {noun} in {target_desc} ({summary}) before sending to Codex. "
-        "How would you like to proceed?"
+    headline = f"Lacuna found {noun} in {target_desc} before sending to Codex"
+    previews = format_finding_previews(
+        text,
+        all_findings if all_findings is not None else findings,
+        findings,
+        base_line=base_line,
+        always_show_line=always_show_line,
     )
+    if previews:
+        return f"{headline}:\n{previews}\nHow would you like to proceed?"
+    return f"{headline}. How would you like to proceed?"
 
 
 def extract_tool_response_text(tool_response: Any) -> str:
@@ -470,14 +535,102 @@ def extract_tool_response_text(tool_response: Any) -> str:
     return "\n".join(chunks)
 
 
-def describe_tool_target(tool_name: str, tool_input: Any) -> str:
+def _short_path(raw_path: str, max_len: int = 44) -> str:
+    parts = [p for p in raw_path.replace("\\", "/").split("/") if p]
+    if not parts:
+        return raw_path
+    kept = "/".join(parts[-3:])
+    if len(kept) > max_len and len(parts) > 2:
+        kept = "/".join(parts[-2:])
+    if len(kept) > max_len:
+        kept = parts[-1]
+    return ("…" + kept[-(max_len - 1) :]) if len(kept) > max_len else kept
+
+
+def _truncate_short(s: str, max_len: int = 44) -> str:
+    clean = " ".join(s.splitlines()[0].split()) if s.splitlines() else ""
+    if len(clean) <= max_len:
+        return clean
+    return clean[: max_len - 1].rstrip() + "…"
+
+
+def _safe_url_target(raw_url: str, max_len: int = 44) -> str:
+    try:
+        u = urlsplit(raw_url)
+        if not u.hostname:
+            return ""
+        host = f"{u.hostname}:{u.port}" if u.port else u.hostname
+        path = u.path if u.path and u.path != "/" else ""
+        return _truncate_short(f"{host}{path}", max_len)
+    except Exception:
+        return ""
+
+
+def _extract_line_offset(tool_input: Any) -> int:
+    if isinstance(tool_input, dict):
+        raw = tool_input.get("offset")
+        if isinstance(raw, int) and raw >= 1:
+            return raw
+    return 1
+
+
+def _sanitize_short_snippet(raw: str, client: Optional[WarmLacunaClient]) -> str:
+    first = " ".join(raw.splitlines()[0].split()) if raw.splitlines() else ""
+    if not first:
+        return ""
+    if len(first) < MIN_SCAN_LENGTH or not _ARG_SEP_RE.search(first):
+        return _truncate_short(first, 44)
+    if client is not None:
+        try:
+            s = client.scan(first, count_stat=False)
+            if s and s["sanitized_text"] != first:
+                simplified = _REDACTED_TAG_RE.sub("<REDACTED>", s["sanitized_text"])
+                return _truncate_short(simplified, 44)
+        except Exception:
+            return ""
+    return _truncate_short(first, 44)
+
+
+def describe_tool_target(
+    tool_name: str, tool_input: Any, client: Optional[WarmLacunaClient] = None
+) -> str:
     name = tool_name or "tool"
     if isinstance(tool_input, dict):
-        for key in ("file_path", "path", "file"):
+        url = tool_input.get("url")
+        if isinstance(url, str) and url.strip():
+            safe = _safe_url_target(url.strip())
+            if safe:
+                return f"{name} ({safe})"
+
+        for key in ("command", "cmd"):
             v = tool_input.get(key)
-            if isinstance(v, str) and v:
-                base = os.path.basename(v.rstrip("/\\")) or v
-                return f"{name} ({base}) output"
+            if isinstance(v, str) and v.strip():
+                safe_cmd = _sanitize_short_snippet(v.strip(), client)
+                if safe_cmd:
+                    return f"{name} ({safe_cmd})"
+
+        pattern = ""
+        for key in ("pattern", "query"):
+            v = tool_input.get(key)
+            if isinstance(v, str) and v.strip():
+                pattern = v.strip()
+                break
+
+        file_path = ""
+        for key in ("file_path", "filePath", "path", "file"):
+            v = tool_input.get(key)
+            if isinstance(v, str) and v.strip():
+                file_path = v.strip()
+                break
+
+        if pattern:
+            safe_pat = _truncate_short(_sanitize_short_snippet(pattern, client), 22)
+            if safe_pat and file_path:
+                return f'{name} ("{safe_pat}" in {_short_path(file_path, 24)})'
+            if safe_pat:
+                return f'{name} ("{safe_pat}")'
+        if file_path:
+            return f"{name} ({_short_path(file_path)})"
     return f"{name} output"
 
 
@@ -608,8 +761,13 @@ class LacunaMcpServer:
             return self._tool_text_result({})
         session_id = str(args.get("session_id") or "default")
 
+        # Codex UserPromptSubmit can only block or allow (never rewrite in place).
+        # Use fail-fast `block` scan mode whenever elicitation cannot override it.
+        scan_mode = (
+            "block" if (self.mode != "ask" or not self._client_supports_elicitation) else "redact"
+        )
         try:
-            scan = self.client.scan(prompt)
+            scan = self.client.scan(prompt, mode=scan_mode)
         except Exception as exc:
             return self._tool_text_result(
                 {
@@ -634,6 +792,11 @@ class LacunaMcpServer:
             self._stats["prompts_scanned"] += 1
         allowed = self._session_allowlist(session_id)
         active_findings, should_act = filter_session_allowed(scan, allowed)
+        if not should_act and scan_mode == "block" and scan["action"] != "allow" and len(prompt) > 1500:
+            full_scan = self.client.scan(prompt, count_stat=False, mode="redact")
+            if full_scan is not None:
+                scan = full_scan
+                active_findings, should_act = filter_session_allowed(scan, allowed)
         if not should_act:
             return self._tool_text_result({})
 
@@ -696,8 +859,20 @@ class LacunaMcpServer:
             return self._tool_text_result({})
         session_id = str(args.get("session_id") or "default")
 
+        scan_mode = (
+            "block"
+            if (
+                self.mode == "block"
+                or (
+                    self.mode == "ask"
+                    and not self._client_supports_elicitation
+                    and self.headless_action == "block"
+                )
+            )
+            else "redact"
+        )
         try:
-            scan = self.client.scan(output_text)
+            scan = self.client.scan(output_text, mode=scan_mode)
         except Exception as exc:
             return self._tool_text_result(
                 {
@@ -722,13 +897,20 @@ class LacunaMcpServer:
             self._stats["tools_scanned"] += 1
         allowed = self._session_allowlist(session_id)
         active_findings, should_act = filter_session_allowed(scan, allowed)
+        if not should_act and scan_mode == "block" and scan["action"] != "allow" and len(output_text) > 1500:
+            full_scan = self.client.scan(output_text, count_stat=False, mode="redact")
+            if full_scan is not None:
+                scan = full_scan
+                active_findings, should_act = filter_session_allowed(scan, allowed)
         if not should_act:
             return self._tool_text_result({})
 
         with self._state_lock:
             self._stats["secrets_detected"] += max(1, len(active_findings))
         summary = summarize_findings(active_findings)
-        target_desc = describe_tool_target(tool_name, args.get("tool_input"))
+        tool_input = args.get("tool_input")
+        target_desc = describe_tool_target(tool_name, tool_input, self.client)
+        base_line = _extract_line_offset(tool_input)
         has_spans_to_redact = scan["sanitized_text"] != output_text
 
         decision = self.mode
@@ -744,7 +926,12 @@ class LacunaMcpServer:
                 default_opt = OPT_REDACT_CONTINUE if has_spans_to_redact else OPT_WITHHOLD
                 answer = self._request_elicitation(
                     build_elicitation_message(
-                        target_desc, active_findings, output_text, scan["findings"]
+                        target_desc,
+                        active_findings,
+                        output_text,
+                        scan["findings"],
+                        base_line=base_line,
+                        always_show_line=True,
                     ),
                     options,
                     default_opt,
@@ -784,14 +971,19 @@ class LacunaMcpServer:
 
         with self._state_lock:
             self._stats["blocked"] += 1
-        previews = format_finding_previews(output_text, scan["findings"], active_findings)
+        previews = format_finding_previews(
+            output_text,
+            scan["findings"],
+            active_findings,
+            base_line=base_line,
+            always_show_line=True,
+        )
         detail = f"\n{previews}" if previews else ""
         return self._tool_text_result(
             {
                 "decision": "block",
                 "reason": (
-                    f"Lacuna withheld {target_desc} before inference because it contained "
-                    f"a detected secret ({summary}).{detail}"
+                    f"Lacuna withheld {target_desc} before inference ({summary}).{detail}"
                 ),
             }
         )

@@ -73,6 +73,8 @@ if "--serve" in args:
         if not line:
             continue
         req = json.loads(line)
+        with open(${JSON.stringify(logFile)}, "a", encoding="utf-8") as lf:
+            lf.write(json.dumps({"serve_mode": req.get("mode")}) + "\\n")
         out = scan(req["text"])
         out["id"] = req.get("id")
         print(json.dumps(out), flush=True)
@@ -135,7 +137,8 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
       expect(red.action).toBe("redact")
       expect(red.text).toBe('Check login with password "<REDACTED_GENERIC_PASSWORD_SECRET_1>"')
       expect(asked).toHaveLength(1)
-      expect(asked[0].message).toContain("f52fbd32")
+      expect(asked[0].message).toContain("generic password secret (7 chars)")
+      expect(asked[0].message).not.toContain("sha256:")
       expect(asked[0].message).not.toContain("hunter2")
 
       // 3. Secret prompt -> Cancel -> blocks
@@ -171,7 +174,8 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
         content: "DB_PASS=<REDACTED_GENERIC_PASSWORD_SECRET_1>\nPORT=3000\n",
       })
       expect(asked).toHaveLength(4)
-      expect(asked[3].target).toBe("read (.env) output")
+      expect(asked[3].target).toBe("read (work/.env)")
+      expect(asked[3].message).not.toContain("sha256:")
       expect(asked[3].message).not.toContain("hunter2")
 
       // 6. Tool error stderr -> Withhold
@@ -183,7 +187,8 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
         true,
       )
       expect(toolErr.action).toBe("block")
-      expect(toolErr.withholdMessage).toContain("bash output")
+      expect(toolErr.withholdMessage).toContain("bash (curl -v)")
+      expect(toolErr.withholdMessage).not.toContain("sha256:")
       expect(toolErr.withholdMessage).not.toContain("hunter2")
       expect(asked).toHaveLength(5)
 
@@ -197,8 +202,8 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
         .trim()
         .split("\n")
         .map((l) => JSON.parse(l))
-      const serveStarts = invocations.filter((x) => x.argv.includes("--serve"))
-      const oneShots = invocations.filter((x) => x.argv.includes("--redact"))
+      const serveStarts = invocations.filter((x) => Array.isArray(x.argv) && x.argv.includes("--serve"))
+      const oneShots = invocations.filter((x) => Array.isArray(x.argv) && x.argv.includes("--redact"))
       expect(serveStarts).toHaveLength(1)
       expect(oneShots).toHaveLength(0)
       fake.cleanup()
@@ -251,6 +256,36 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
     }
   })
 
+  test("block mode and headless block mode send fail-fast mode=block to lacuna --serve", async () => {
+    const fake = createFakeLacuna({ supportServe: true })
+    const guard = new LacunaGuardController({
+      mode: "block",
+      headlessAction: "block",
+      binaryPath: fake.binPath,
+    })
+
+    try {
+      await guard.evaluatePrompt("b1", "Clean prompt in block mode")
+      await guard.evaluateToolOutput("b1", "read", { filePath: "/repo/a.txt" }, "Clean tool output", false)
+      guard.configure({ mode: "ask" })
+      // Still headless (no UI clients) + headlessAction=block -> mode=block
+      await guard.evaluatePrompt("b1", "Clean headless ask prompt")
+      // Register interactive UI -> ask mode uses mode=redact
+      guard.registerUi("tui-1", "tui")
+      await guard.evaluatePrompt("b1", "Clean interactive ask prompt")
+    } finally {
+      guard.close()
+      const modes = readFileSync(fake.logFile, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l))
+        .filter((x) => typeof x.serve_mode === "string")
+        .map((x) => x.serve_mode)
+      expect(modes).toEqual(["block", "block", "block", "redact"])
+      fake.cleanup()
+    }
+  })
+
   test("live end-to-end warm Rust lacuna --serve integration", async () => {
     const rsBin = join(REPO_ROOT, "rust-cli", "target", "release", "lacuna")
     const modelDir = join(REPO_ROOT, "checkpoints", "v8_onnx")
@@ -287,7 +322,9 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
         false,
       )
       expect(blk.action).toBe("block")
-      expect(blk.withholdMessage).toContain("DB_CONNECTION_URI")
+      expect(blk.withholdMessage).toContain("bash (cat .env)")
+      expect(blk.withholdMessage).toContain("db connection uri")
+      expect(blk.withholdMessage).not.toContain("sha256:")
       expect(blk.withholdMessage).not.toContain("VelvetProd99!")
 
       expect(guard.getStatus().engine).toContain("warm worker ready")
@@ -334,20 +371,24 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
       const tBlk = await guard.evaluateToolOutput(
         "live-id",
         "read",
-        { filePath: "/work/.env" },
+        { filePath: "/repo/deploy/prod/.env", offset: 100 },
         { content: multiLine },
         false,
       )
       expect(tBlk.action).toBe("block")
-      expect(tBlk.withholdMessage).toContain("Line 2")
+      expect(tBlk.withholdMessage).toContain("read (deploy/prod/.env)")
+      expect(tBlk.withholdMessage).toContain("Line 101")
       expect(tBlk.withholdMessage).toContain("DATABASE_URL=")
+      expect(tBlk.withholdMessage).not.toContain("sha256:")
       expect(tBlk.withholdMessage).not.toContain("VelvetProd99!")
       expect(tBlk.withholdMessage).not.toContain("nordic-falcon-842!")
 
       expect(asked).toHaveLength(2)
+      expect(asked[0].message).toContain("Line 2")
+      expect(asked[1].message).toContain("Line 101")
       for (const req of asked) {
-        expect(req.message).toContain("Line 2")
         expect(req.message).toContain("DATABASE_URL=")
+        expect(req.message).not.toContain("sha256:")
         expect(req.message).not.toContain("VelvetProd99!")
         expect(req.message).not.toContain("nordic-falcon-842!")
       }

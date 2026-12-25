@@ -166,6 +166,8 @@ if "--serve" in args:
         if not line:
             continue
         req = json.loads(line)
+        with open(log_path, "a", encoding="utf-8") as lf:
+            lf.write(json.dumps({{"serve_mode": req.get("mode")}}) + "\\n")
         res = scan(req["text"])
         res["id"] = req.get("id")
         print(json.dumps(res), flush=True)
@@ -247,11 +249,13 @@ def test_codex_mcp_interactive_elicitation_prompt_and_tool_outputs(tmp_path):
             "guard_prompt", {"prompt": 'smtp.login(user, "hunter2")', "session_id": "s1"}
         )
         assert r_blk["decision"] == "block"
-        assert "GENERIC_PASSWORD_SECRET" in r_blk["reason"]
+        assert "generic password secret" in r_blk["reason"]
+        assert "sha256:" not in r_blk["reason"]
         assert "hunter2" not in r_blk["reason"]
         assert len(client.elicitations) == 1
         assert "hunter2" not in client.elicitations[0]["message"]
-        assert "f52fbd32" in client.elicitations[0]["message"]
+        assert "generic password secret" in client.elicitations[0]["message"]
+        assert "sha256:" not in client.elicitations[0]["message"]
 
         # 3. Same secret prompt -> user picks Continue (false positive) -> allowed & remembered for s1
         r_fp1 = client.call_tool(
@@ -288,15 +292,19 @@ def test_codex_mcp_interactive_elicitation_prompt_and_tool_outputs(tmp_path):
             "guard_tool_output",
             {
                 "tool_name": "mcp__fs__read_file",
-                "tool_input": {"file_path": "/work/.env"},
+                "tool_input": {"file_path": "/repo/deploy/prod/.env", "offset": 40},
                 "tool_response": "PASS=hunter2",
                 "session_id": "s2",
             },
         )
         assert r_tool_wh["decision"] == "block"
-        assert "mcp__fs__read_file (.env) output" in r_tool_wh["reason"]
+        assert "mcp__fs__read_file (deploy/prod/.env)" in r_tool_wh["reason"]
+        assert "Line 40" in r_tool_wh["reason"]
+        assert "sha256:" not in r_tool_wh["reason"]
         assert "hunter2" not in r_tool_wh["reason"]
         assert len(client.elicitations) == 4
+        assert "Bash (cat .env)" in client.elicitations[2]["message"]
+        assert "deploy/prod/.env" in client.elicitations[3]["message"]
 
         # 6. Own MCP tool outputs are never recursively scanned
         assert (
@@ -324,8 +332,8 @@ def test_codex_mcp_interactive_elicitation_prompt_and_tool_outputs(tmp_path):
 
     # Verify `--serve` was spawned ONCE (warm reuse across all 6 scans!)
     invocations = [json.loads(line) for line in log_file.read_text().splitlines() if line.strip()]
-    serve_calls = [inv for inv in invocations if "--serve" in inv["argv"]]
-    one_shot_calls = [inv for inv in invocations if "--redact" in inv["argv"]]
+    serve_calls = [inv for inv in invocations if "--serve" in inv.get("argv", [])]
+    one_shot_calls = [inv for inv in invocations if "--redact" in inv.get("argv", [])]
     assert len(serve_calls) == 1
     assert len(one_shot_calls) == 0
 
@@ -364,7 +372,9 @@ def test_codex_mcp_headless_and_legacy_binary_fallback(tmp_path):
         assert client.close() == 0
 
     invocations = [json.loads(line) for line in log_file.read_text().splitlines() if line.strip()]
-    assert any("--redact" in inv["argv"] for inv in invocations)
+    assert any("--redact" in inv.get("argv", []) for inv in invocations)
+    # Prompt in headless mode uses fail-fast `--json` (without `--redact`)
+    assert any("--json" in inv.get("argv", []) and "--redact" not in inv.get("argv", []) for inv in invocations)
 
 
 def test_codex_mcp_zero_span_rubric_omits_redact_option(tmp_path):
@@ -388,6 +398,44 @@ def test_codex_mcp_zero_span_rubric_omits_redact_option(tmp_path):
         assert "Withhold from Codex" in opts
     finally:
         assert client.close() == 0
+
+
+def test_codex_mcp_uses_fail_fast_block_mode_when_blocking(tmp_path):
+    """Verify `block` mode and non-interactive `guard_prompt` send `mode=block` for multi-chunk early-exit."""
+    fake_bin, log_file = _write_fake_lacuna(tmp_path, support_serve=True)
+    client = McpClientHarness(
+        env_overrides={"LACUNA_BINARY_PATH": str(fake_bin), "LACUNA_CODEX_MODE": "block"},
+        supports_elicitation=True,
+    )
+    try:
+        client.initialize()
+        assert client.call_tool("guard_prompt", {"prompt": "Clean prompt text", "session_id": "m1"}) == {}
+        assert (
+            client.call_tool(
+                "guard_tool_output",
+                {"tool_name": "Read", "tool_response": "Clean file body", "session_id": "m1"},
+            )
+            == {}
+        )
+        client.call_tool("lacuna_configure", {"mode": "redact"})
+        # In redact mode: guard_prompt STILL uses mode=block (cannot rewrite prompt), tool uses mode=redact
+        assert client.call_tool("guard_prompt", {"prompt": "Clean prompt two", "session_id": "m1"}) == {}
+        assert (
+            client.call_tool(
+                "guard_tool_output",
+                {"tool_name": "Read", "tool_response": "Clean file two", "session_id": "m1"},
+            )
+            == {}
+        )
+    finally:
+        assert client.close() == 0
+
+    modes = [
+        json.loads(line)["serve_mode"]
+        for line in log_file.read_text().splitlines()
+        if "serve_mode" in line
+    ]
+    assert modes == ["block", "block", "block", "redact"]
 
 
 def test_codex_mcp_live_warm_rust_binary_if_built():
@@ -425,7 +473,8 @@ def test_codex_mcp_live_warm_rust_binary_if_built():
         )
         dt_ms = (time.perf_counter() - t0) * 1000.0
         assert r2["decision"] == "block"
-        assert "DB_CONNECTION_URI" in r2["reason"]
+        assert "db connection uri" in r2["reason"]
+        assert "sha256:" not in r2["reason"]
         assert "VelvetProd99!" not in r2["reason"]
         assert dt_ms < 250.0, f"Expected warm scan, got {dt_ms:.1f} ms"
 
@@ -473,34 +522,38 @@ def test_codex_mcp_identifies_line_and_safe_context_without_leaking_sibling_secr
     )
     try:
         client.initialize()
-        # 1. Prompt block shows Line 2 + safe redacted context, ZERO raw secrets
+        # 1. Prompt block shows Line 2 + safe redacted context, ZERO raw secrets, ZERO SHA clutter
         r_prompt = client.call_tool("guard_prompt", {"prompt": multi_line, "session_id": "id1"})
         assert r_prompt["decision"] == "block"
         assert "Line 2" in r_prompt["reason"]
         assert "DATABASE_URL=" in r_prompt["reason"]
-        assert "<REDACTED_" in r_prompt["reason"]
+        assert "<REDACTED>" in r_prompt["reason"]
+        assert "sha256:" not in r_prompt["reason"]
         assert "VelvetProd99!" not in r_prompt["reason"]
         assert "nordic-falcon-842!" not in r_prompt["reason"]
 
-        # 2. Tool call (PostToolUse) elicitation & block show Line 2 + safe context, ZERO raw secrets
+        # 2. Tool call (PostToolUse) elicitation & block show Bash target + Line 2 + safe context
         r_tool = client.call_tool(
             "guard_tool_output",
             {
                 "tool_name": "Bash",
-                "tool_input": {"command": "cat .env"},
+                "tool_input": {"command": "cat deploy/prod/.env"},
                 "tool_response": {"stdout": multi_line},
                 "session_id": "id1",
             },
         )
         assert r_tool["decision"] == "block"
+        assert "Bash (cat deploy/prod/.env)" in r_tool["reason"]
         assert "Line 2" in r_tool["reason"]
         assert "DATABASE_URL=" in r_tool["reason"]
+        assert "sha256:" not in r_tool["reason"]
         assert "VelvetProd99!" not in r_tool["reason"]
         assert "nordic-falcon-842!" not in r_tool["reason"]
         assert len(client.elicitations) == 2
         for el in client.elicitations:
             assert "Line 2" in el["message"]
             assert "DATABASE_URL=" in el["message"]
+            assert "sha256:" not in el["message"]
             assert "VelvetProd99!" not in el["message"]
             assert "nordic-falcon-842!" not in el["message"]
     finally:

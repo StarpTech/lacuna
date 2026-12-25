@@ -40,6 +40,7 @@ function stubBase(
     sendCount: 0,
     closeCount: 0,
     oneShotScanCount: 0,
+    sentModes: [] as string[],
   }
 
   let nextPid = 42000
@@ -83,6 +84,7 @@ function stubBase(
     metrics.sendCount += 1
     const q = ensureQueue(e.token)
     const req = JSON.parse(e.text.trim())
+    metrics.sentModes.push(String(req.mode ?? ''))
     const payload = makeScanPayload(lacunaJson, req.text ?? '') as Record<string, unknown>
     q.push({ stream: 'stdout', text: JSON.stringify({ id: req.id, ...payload }) + '\n' })
     return { value: undefined }
@@ -177,8 +179,8 @@ test('prompt with secret asks in editor and redacts in place when user picks Red
   const res = await $.prompt.submit({ text: 'Check login with password "hunter2"' })
 
   expect(askedQuestions).toHaveLength(1)
-  expect(askedQuestions[0]).toContain('GENERIC_PASSWORD_SECRET')
-  expect(askedQuestions[0]).toContain('f52fbd32')
+  expect(askedQuestions[0]).toContain('generic password secret')
+  expect(askedQuestions[0]).not.toContain('sha256:')
   expect(askedQuestions[0]).not.toContain('hunter2')
   expect(res.text).toBe('Check login with password "<REDACTED_GENERIC_PASSWORD_SECRET_1>"')
   expect(toasts.length).toBeGreaterThan(0)
@@ -300,7 +302,8 @@ test('tool output with secret asks user and redacts structured Bash output on Re
   const out = await $.tool.call({ tool: 'Bash', command: 'env' })
 
   expect(askedQuestions).toHaveLength(1)
-  expect(askedQuestions[0]).toContain('Bash output')
+  expect(askedQuestions[0]).toContain('Bash (env)')
+  expect(askedQuestions[0]).not.toContain('sha256:')
   expect(askedQuestions[0]).not.toContain('Velvet!Prod99')
   expect(out.result).toEqual({
     stdout: 'DB_PASS=<REDACTED_GENERIC_PASSWORD_SECRET_1>\nPORT=3000\n',
@@ -348,10 +351,11 @@ test('tool output withheld cleanly when user picks Withhold from Claude', async 
   })
 
   await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
-  const out = await $.tool.call({ tool: 'Read', file_path: '/work/.env' })
+  const out = await $.tool.call({ tool: 'Read', file_path: '/Users/dev/app/deploy/prod/.env' })
 
-  expect(out.deny).toContain('Read (.env) output')
-  expect(out.deny).toContain('DB_CONNECTION_URI')
+  expect(out.deny).toContain('Read (deploy/prod/.env)')
+  expect(out.deny).toContain('db connection uri')
+  expect(out.deny).not.toContain('sha256:')
   expect(out.deny).not.toContain('Secret99')
 })
 
@@ -769,13 +773,122 @@ test('dialog and block messages identify exact line & safe redacted context with
 
   expect(askedQuestions).toHaveLength(1)
   expect(askedQuestions[0]).toContain('Line 2')
-  expect(askedQuestions[0]).toContain('DB_PASS=<REDACTED_GENERIC_PASSWORD_SECRET>')
-  expect(askedQuestions[0]).toContain('API_KEY=<REDACTED_API_KEY>')
+  expect(askedQuestions[0]).toContain('DB_PASS=<REDACTED>')
+  expect(askedQuestions[0]).toContain('API_KEY=<REDACTED>')
+  expect(askedQuestions[0]).toContain('14 chars')
+  expect(askedQuestions[0]).not.toContain('sha256:')
   expect(askedQuestions[0]).not.toContain('FirstSecret11!')
   expect(askedQuestions[0]).not.toContain('SecondSecret22!')
 
   expect(out.deny).toContain('Line 2')
-  expect(out.deny).toContain('DB_PASS=<REDACTED_GENERIC_PASSWORD_SECRET>')
+  expect(out.deny).toContain('DB_PASS=<REDACTED>')
+  expect(out.deny).not.toContain('sha256:')
   expect(out.deny).not.toContain('FirstSecret11!')
   expect(out.deny).not.toContain('SecondSecret22!')
+})
+
+test('tool context shows offset-adjusted lines, preceding line for bare values, and sanitizes secrets inside Bash commands', async ($, on) => {
+  const doc = '"commit_hashes": [\n  "BareSecretValue99!"\n]\n'
+  const idx = doc.indexOf('BareSecretValue99!')
+
+  const { askedQuestions } = stubBase(on, {
+    lacunaJson: (stdin: string) => {
+      if (stdin.includes('BareSecretValue99!')) {
+        return {
+          source: '<stdin>',
+          action: 'redact',
+          sanitized_text: stdin.replace('BareSecretValue99!', '<REDACTED_API_KEY_1>'),
+          latency_ms: 8.0,
+          findings: [
+            {
+              label: 'API_KEY',
+              severity: 'high',
+              start: idx,
+              end: idx + 'BareSecretValue99!'.length,
+              confidence: 0.99,
+              source: 'onnx_crf',
+              encoding: 'raw',
+              secret_sha256_prefix: 'aaaaaaaaaaaaaaaa',
+            },
+          ],
+          redaction_count: 1,
+        }
+      }
+      if (stdin.includes('CmdSecret77!')) {
+        return {
+          source: '<stdin>',
+          action: 'redact',
+          sanitized_text: stdin.replace('CmdSecret77!', '<REDACTED_GENERIC_PASSWORD_SECRET_1>'),
+          latency_ms: 7.0,
+          findings: [
+            {
+              label: 'GENERIC_PASSWORD_SECRET',
+              severity: 'high',
+              start: stdin.indexOf('CmdSecret77!'),
+              end: stdin.indexOf('CmdSecret77!') + 'CmdSecret77!'.length,
+              confidence: 0.99,
+              source: 'onnx_crf',
+              encoding: 'raw',
+              secret_sha256_prefix: 'bbbbbbbbbbbbbbbb',
+            },
+          ],
+          redaction_count: 1,
+        }
+      }
+      return {
+        source: '<stdin>',
+        action: 'allow',
+        sanitized_text: stdin,
+        latency_ms: 6.0,
+        findings: [],
+        redaction_count: 0,
+      }
+    },
+    toolCallHandler: ($, e, asked) => {
+      if (e.tool === 'AskUserQuestion') {
+        const q = e.questions?.[0]?.question ?? ''
+        asked.push(q)
+        return { result: { answers: { [q]: 'Withhold from Claude' } } }
+      }
+      return { result: { content: doc }, text: doc }
+    },
+  })
+
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  await $.tool.call({ tool: 'Read', file_path: '/repo/tests/fixtures/config.json', offset: 120 })
+  await $.tool.call({ tool: 'Bash', command: 'curl -u admin:CmdSecret77! https://api.internal' })
+
+  expect(askedQuestions).toHaveLength(2)
+  // Read: relative path, offset-adjusted line 121, preceding line hint for bare secret value
+  expect(askedQuestions[0]).toContain('Read (tests/fixtures/config.json)')
+  expect(askedQuestions[0]).toContain('Line 121 (api key, 18 chars)')
+  expect(askedQuestions[0]).toContain('(after: "commit_hashes": [)')
+  expect(askedQuestions[0]).not.toContain('BareSecretValue99!')
+  expect(askedQuestions[0]).not.toContain('sha256:')
+  // Bash: secret inside command itself is redacted in the target label!
+  expect(askedQuestions[1]).toContain('Bash (curl -u admin:<REDACTED>')
+  expect(askedQuestions[1]).not.toContain('CmdSecret77!')
+})
+
+test('block mode and headless block mode send fail-fast mode=block to lacuna --serve', async ($, on) => {
+  const { metrics } = stubBase(on)
+  on('prompt.submit', ($, e) => ({ text: e.text }))
+
+  // Interactive ask mode -> mode=redact
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  await $.prompt.submit({ text: 'Clean interactive ask prompt' })
+  expect(metrics.sentModes[0]).toBe('redact')
+
+  // Switch to block mode -> mode=block (enables multi-chunk early-exit)
+  await $.command.run({ command: 'lacuna', args: 'mode block' })
+  await $.prompt.submit({ text: 'Clean interactive block prompt' })
+  await $.tool.call({ tool: 'Read', file_path: '/work/big.log' })
+  expect(metrics.sentModes[1]).toBe('block')
+  expect(metrics.sentModes[2]).toBe('block')
+
+  // Headless ask mode with default headless_action=block -> mode=block
+  await $.command.run({ command: 'lacuna', args: 'mode ask' })
+  await $.session.start({ surface: 'terminal', isInteractive: false, cwd: '/work' })
+  await $.prompt.submit({ text: 'Clean headless block prompt' })
+  expect(metrics.sentModes[3]).toBe('block')
 })

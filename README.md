@@ -119,6 +119,12 @@ Lacuna runs a single **308 MB quantized ONNX model** (`mmBERT-base` + UTF-8 byte
 
 ---
 
+## Found a False Positive or a Missed Secret?
+
+We're happy to receive both: [open an issue](https://github.com/leverage-computer/lacuna/issues/new) with the text Lacuna got wrong. Issues are public, so replace any real secrets and personal information with made-up values first.
+
+---
+
 <div align="center">
 
 Licensed under the [Apache 2.0 License](LICENSE).

@@ -2,8 +2,8 @@ import { Plugin } from "@opencode/plugin/tui"
 import type { GuardStatusPayload, ReviewDecision, ReviewRequestPayload } from "./lacuna.js"
 import { LacunaRpc } from "./rpc.js"
 
-function buildChoices(req: ReviewRequestPayload) {
-  const options: Array<{ title: string; value: ReviewDecision; description: string }> = []
+function buildChoices(req: ReviewRequestPayload, hasMultiplePreviews: boolean) {
+  const options: Array<{ title: string; value: ReviewDecision | "inspect"; description: string }> = []
   if (req.hasSpans) {
     options.push({
       title: req.kind === "prompt" ? "Redact & send" : "Redact & continue",
@@ -22,8 +22,15 @@ function buildChoices(req: ReviewRequestPayload) {
   options.push({
     title: "Continue (false positive)",
     value: "allow",
-    description: "Remember only the SHA-256 hash for this session and let content pass.",
+    description: "Remember this finding for the session and let content pass.",
   })
+  if (hasMultiplePreviews) {
+    options.push({
+      title: "View all findings",
+      value: "inspect",
+      description: "Inspect every redacted preview before deciding.",
+    })
+  }
   return options
 }
 
@@ -49,17 +56,32 @@ export default Plugin.define({
     const handleReview = (req: ReviewRequestPayload) => {
       activeReview = activeReview
         .then(async () => {
-          const firstPreview = req.message
+          const previewLines = req.message
             .split("\n")
-            .find((l) => l.trim().startsWith("• Line "))
+            .map((l) => l.trim())
+            .filter((l) => l.startsWith("• "))
+          const firstPreview = previewLines[0]
+          const extra = previewLines.length > 1 ? ` (+${previewLines.length - 1} more)` : ""
           const title = firstPreview
-            ? `Lacuna — ${req.target} | ${firstPreview.replace(/^•\s*/, "")}`
+            ? `Lacuna — ${req.target} | ${firstPreview.replace(/^•\s*/, "")}${extra}`
             : `Lacuna — ${req.target} (${req.summary})`
-          const picked = (await context.ui.dialog.select({
-            title,
-            current: req.hasSpans ? "redact" : "block",
-            options: buildChoices(req),
-          })) as ReviewDecision | undefined
+
+          let picked: ReviewDecision | "inspect" | undefined
+          while (true) {
+            picked = (await context.ui.dialog.select({
+              title,
+              current: req.hasSpans ? "redact" : "block",
+              options: buildChoices(req, previewLines.length > 1),
+            })) as ReviewDecision | "inspect" | undefined
+            if (picked === "inspect") {
+              await context.ui.dialog.alert({
+                title: `Lacuna — ${req.target}`,
+                message: req.message,
+              })
+              continue
+            }
+            break
+          }
 
           const decision: ReviewDecision =
             picked === "redact" || picked === "allow" || picked === "block" ? picked : "block"

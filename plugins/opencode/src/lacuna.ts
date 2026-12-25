@@ -323,8 +323,13 @@ export class WarmLacunaClient {
     }
   }
 
-  async scan(text: string): Promise<ScanResult | null> {
+  async scan(
+    text: string,
+    countStat = true,
+    mode: "redact" | "block" = "redact",
+  ): Promise<ScanResult | null> {
     const payload = text.length > MAX_SCAN_CHARS ? text.slice(0, MAX_SCAN_CHARS) : text
+    const scanMode = mode === "block" ? "block" : "redact"
     return this.withLock(async () => {
       const bin = this.ensureBinary()
       if (!bin) return null
@@ -338,7 +343,7 @@ export class WarmLacunaClient {
           const reqId = this.nextId
           this.nextId += 1
           try {
-            const reqLine = JSON.stringify({ id: reqId, text: payload, mode: "redact" }) + "\n"
+            const reqLine = JSON.stringify({ id: reqId, text: payload, mode: scanMode }) + "\n"
             await new Promise<void>((resolve, reject) => {
               if (!this.proc || this.exited) {
                 reject(new Error("warm worker closed"))
@@ -356,7 +361,7 @@ export class WarmLacunaClient {
             if (typeof parsed.error === "string") {
               throw new Error("lacuna worker error: " + parsed.error)
             }
-            this.warmScans += 1
+            if (countStat) this.warmScans += 1
             return this.normalize(parsed, text, true)
           } catch (err) {
             this.closeProcLocked()
@@ -367,7 +372,8 @@ export class WarmLacunaClient {
       }
 
       // One-shot fallback for older `lacuna` binaries without `--serve`
-      const res = spawnSync(bin, ["--redact", "--json"], {
+      const argv = scanMode === "block" ? ["--json"] : ["--redact", "--json"]
+      const res = spawnSync(bin, argv, {
         input: payload,
         encoding: "utf8",
         timeout: 25_000,
@@ -377,7 +383,7 @@ export class WarmLacunaClient {
         throw new Error(`lacuna exited with code ${res.status}: ${(res.stderr || "").trim()}`)
       }
       const parsed = JSON.parse(res.stdout) as Record<string, unknown>
-      this.coldScans += 1
+      if (countStat) this.coldScans += 1
       return this.normalize(parsed, text, false)
     })
   }
@@ -427,26 +433,65 @@ export function rememberAllowedFindings(
   return added
 }
 
+export function formatLabel(raw: string | undefined): string {
+  if (!raw || !raw.trim()) return "secret"
+  return raw.trim().toLowerCase().replace(/_/g, " ")
+}
+
 export function summarizeFindings(findings: AuditFinding[]): string {
   if (!findings || findings.length === 0) return "suspected secret"
   const labels: string[] = []
-  const hashes: string[] = []
   for (const f of findings) {
-    const lbl = f.label || "SECRET"
+    const lbl = formatLabel(f.label)
     if (!labels.includes(lbl)) labels.push(lbl)
-    const h = (f.secret_sha256_prefix || "").slice(0, 8)
-    if (h && !hashes.includes(h)) hashes.push(h)
   }
-  const labelStr =
-    labels.slice(0, 3).join(", ") + (labels.length > 3 ? ` +${labels.length - 3}` : "")
-  const hashStr = hashes.length > 0 ? ` · sha256:${hashes.slice(0, 2).join(",")}` : ""
-  return `${labelStr}${hashStr}`
+  return labels.slice(0, 3).join(", ") + (labels.length > 3 ? ` +${labels.length - 3}` : "")
+}
+
+function stripReadGutter(s: string): { text: string; gutterLine: number | null; strippedChars: number } {
+  const m = s.match(/^\s*(\d+)(?:→|\|\s|\t)(.*)$/)
+  if (!m) return { text: s, gutterLine: null, strippedChars: 0 }
+  const line = Number.parseInt(m[1], 10)
+  return {
+    text: m[2],
+    gutterLine: Number.isFinite(line) && line >= 1 ? line : null,
+    strippedChars: s.length - m[2].length,
+  }
+}
+
+function maskLineSlice(
+  chars: string[],
+  lineStart: number,
+  lineEnd: number,
+  validAll: AuditFinding[],
+  focusStart: number | null,
+): { clean: string; gutterLine: number | null; focusPos: number } {
+  let masked = ""
+  let cursor = lineStart
+  let focusPos = -1
+  for (const other of validAll) {
+    const os = Math.max(other.start, lineStart)
+    const oe = Math.min(other.end, lineEnd)
+    if (oe <= lineStart || os >= lineEnd || os >= oe) continue
+    if (os > cursor) masked += chars.slice(cursor, os).join("")
+    if (focusStart !== null && other.start === focusStart && focusPos === -1) {
+      focusPos = masked.length
+    }
+    masked += "<REDACTED>"
+    cursor = Math.max(cursor, oe)
+  }
+  if (cursor < lineEnd) masked += chars.slice(cursor, lineEnd).join("")
+  const { text: withoutGutter, gutterLine, strippedChars } = stripReadGutter(masked)
+  const adjFocus = focusPos >= 0 ? Math.max(0, focusPos - strippedChars) : -1
+  const clean = withoutGutter.replace(/[\r\t]+/g, " ").trim()
+  return { clean, gutterLine, focusPos: adjFocus }
 }
 
 export function formatFindingPreviews(
   text: string,
   allFindings: AuditFinding[],
   activeFindings: AuditFinding[],
+  opts: { baseLine?: number; alwaysShowLine?: boolean } = {},
 ): string {
   if (!text || !Array.isArray(activeFindings) || activeFindings.length === 0) return ""
   const chars = Array.from(text)
@@ -457,17 +502,20 @@ export function formatFindingPreviews(
     .slice()
     .sort((a, b) => a.start - b.start)
 
+  const baseLine = typeof opts.baseLine === "number" && opts.baseLine >= 1 ? Math.floor(opts.baseLine) : 1
+  const showLine = Boolean(opts.alwaysShowLine) || text.includes("\n") || baseLine > 1
+
   const lines: string[] = []
   for (const f of activeFindings.slice(0, 3)) {
     if (typeof f.start !== "number" || typeof f.end !== "number" || f.start < 0 || f.end <= f.start) {
       continue
     }
     const start = Math.min(f.start, chars.length)
-    let lineNo = 1
+    let relLine = 0
     let lineStart = 0
     for (let i = 0; i < start; i += 1) {
       if (chars[i] === "\n") {
-        lineNo += 1
+        relLine += 1
         lineStart = i + 1
       }
     }
@@ -479,39 +527,43 @@ export function formatFindingPreviews(
       }
     }
 
-    let masked = ""
-    let cursor = lineStart
-    let focusPos = -1
-    for (const other of validAll) {
-      const os = Math.max(other.start, lineStart)
-      const oe = Math.min(other.end, lineEnd)
-      if (oe <= lineStart || os >= lineEnd || os >= oe) continue
-      if (os > cursor) masked += chars.slice(cursor, os).join("")
-      if (other.start === f.start && focusPos === -1) focusPos = masked.length
-      masked += `<REDACTED_${other.label || "SECRET"}>`
-      cursor = Math.max(cursor, oe)
-    }
-    if (cursor < lineEnd) masked += chars.slice(cursor, lineEnd).join("")
-
-    const clean = masked.replace(/[\r\t]+/g, " ").trim()
+    const { clean, gutterLine, focusPos } = maskLineSlice(chars, lineStart, lineEnd, validAll, f.start)
     let snippet = clean
-    if (clean.length > 96) {
+    if (clean.length > 84) {
       const center = focusPos >= 0 ? focusPos : 0
-      const winStart = Math.max(0, center - 32)
-      const winEnd = Math.min(clean.length, winStart + 96)
+      const winStart = Math.max(0, center - 28)
+      const winEnd = Math.min(clean.length, winStart + 84)
       snippet =
         (winStart > 0 ? "…" : "") +
         clean.slice(winStart, winEnd).trim() +
         (winEnd < clean.length ? "…" : "")
     }
 
-    const lbl = f.label || "SECRET"
-    const h = (f.secret_sha256_prefix || "").slice(0, 8)
-    const tag = h ? `${lbl} · sha256:${h}` : lbl
-    lines.push(`• Line ${lineNo} [${tag}]: ${snippet}`)
+    const nonSecret = clean.replace(/<REDACTED>/g, "").replace(/[^a-zA-Z0-9]/g, "")
+    let afterHint = ""
+    if (nonSecret.length < 6 && lineStart > 0) {
+      let scanEnd = lineStart - 1
+      for (let lookback = 0; lookback < 2 && scanEnd > 0; lookback += 1) {
+        let prevStart = scanEnd
+        while (prevStart > 0 && chars[prevStart - 1] !== "\n") prevStart -= 1
+        const prevClean = maskLineSlice(chars, prevStart, scanEnd, validAll, null).clean
+        if (prevClean.length > 0) {
+          const shortPrev = prevClean.length > 36 ? prevClean.slice(0, 35).trimEnd() + "…" : prevClean
+          afterHint = ` (after: ${shortPrev})`
+          break
+        }
+        scanEnd = prevStart > 0 ? prevStart - 1 : 0
+      }
+    }
+
+    const lbl = formatLabel(f.label)
+    const spanLen = Math.max(1, f.end - f.start)
+    const lineNo = gutterLine !== null ? gutterLine : baseLine + relLine
+    const meta = showLine ? `Line ${lineNo} (${lbl}, ${spanLen} chars)` : `${lbl} (${spanLen} chars)`
+    lines.push(`• ${meta}: ${snippet}${afterHint}`)
   }
   if (activeFindings.length > 3) {
-    lines.push(`• (+${activeFindings.length - 3} more finding(s))`)
+    lines.push(`• (+${activeFindings.length - 3} more)`)
   }
   return lines.join("\n")
 }
@@ -521,26 +573,115 @@ export function buildReviewMessage(
   findings: AuditFinding[],
   text = "",
   allFindings: AuditFinding[] = findings,
+  opts: { baseLine?: number; alwaysShowLine?: boolean } = {},
 ): string {
   const n = findings.length
   const noun = n === 1 ? "1 secret" : n > 1 ? `${n} secrets` : "a suspected secret"
-  const summary = summarizeFindings(findings)
-  const previews = formatFindingPreviews(text, allFindings, findings)
+  const headline = `Lacuna found ${noun} in ${target} before sending to the model`
+  const previews = formatFindingPreviews(text, allFindings, findings, opts)
   if (previews) {
-    return `Lacuna detected ${noun} in ${target} before sending to the model:\n${previews}\nHow would you like to proceed?`
+    return `${headline}:\n${previews}\nHow would you like to proceed?`
   }
-  return `Lacuna detected ${noun} in ${target} (${summary}) before sending to the model. How would you like to proceed?`
+  return `${headline}. How would you like to proceed?`
 }
 
-export function describeToolTarget(toolName: string, input: unknown): string {
+function shortPath(rawPath: string, maxLen = 44): string {
+  const parts = rawPath.replace(/\\/g, "/").split("/").filter(Boolean)
+  if (parts.length === 0) return rawPath
+  let kept = parts.slice(-3).join("/")
+  if (kept.length > maxLen && parts.length > 2) kept = parts.slice(-2).join("/")
+  if (kept.length > maxLen) kept = parts[parts.length - 1]
+  return kept.length > maxLen ? "…" + kept.slice(-(maxLen - 1)) : kept
+}
+
+function truncateShort(s: string, maxLen = 44): string {
+  const clean = (s.split(/\r?\n/)[0] || "").replace(/\s+/g, " ").trim()
+  if (clean.length <= maxLen) return clean
+  return clean.slice(0, maxLen - 1).trimEnd() + "…"
+}
+
+function safeUrlTarget(rawUrl: string, maxLen = 44): string {
+  try {
+    const u = new URL(rawUrl)
+    const pathPart = u.pathname && u.pathname !== "/" ? u.pathname : ""
+    return truncateShort(`${u.host}${pathPart}`, maxLen)
+  } catch {
+    return ""
+  }
+}
+
+export function extractReadLineOffset(input: unknown): number {
+  if (input && typeof input === "object") {
+    const raw = (input as Record<string, unknown>).offset
+    if (typeof raw === "number" && Number.isFinite(raw) && raw >= 1) {
+      return Math.floor(raw)
+    }
+  }
+  return 1
+}
+
+async function sanitizeShortSnippet(raw: string, client?: WarmLacunaClient): Promise<string> {
+  const first = (raw.split(/\r?\n/)[0] || "").replace(/\s+/g, " ").trim()
+  if (!first) return ""
+  if (first.length < MIN_SCAN_LENGTH || !/[\s=:/'"]/.test(first)) {
+    return truncateShort(first, 44)
+  }
+  if (client) {
+    try {
+      const s = await client.scan(first, false)
+      if (s && s.sanitizedText !== first) {
+        const simplified = s.sanitizedText.replace(/<REDACTED_[A-Z0-9_]+>/g, "<REDACTED>")
+        return truncateShort(simplified, 44)
+      }
+    } catch {
+      return ""
+    }
+  }
+  return truncateShort(first, 44)
+}
+
+export async function describeToolTarget(
+  toolName: string,
+  input: unknown,
+  client?: WarmLacunaClient,
+): Promise<string> {
   const name = toolName || "tool"
   if (input && typeof input === "object") {
     const rec = input as Record<string, unknown>
+    if (typeof rec.url === "string" && rec.url.trim()) {
+      const safe = safeUrlTarget(rec.url.trim())
+      if (safe) return `${name} (${safe})`
+    }
+    for (const key of ["command", "cmd"]) {
+      const val = rec[key]
+      if (typeof val === "string" && val.trim()) {
+        const safeCmd = await sanitizeShortSnippet(val.trim(), client)
+        if (safeCmd) return `${name} (${safeCmd})`
+      }
+    }
+    let pattern = ""
+    for (const key of ["pattern", "query"]) {
+      const val = rec[key]
+      if (typeof val === "string" && val.trim()) {
+        pattern = val.trim()
+        break
+      }
+    }
+    let filePath = ""
     for (const key of ["filePath", "file_path", "path", "file"]) {
       const val = rec[key]
       if (typeof val === "string" && val.trim()) {
-        return `${name} (${basename(val)}) output`
+        filePath = val.trim()
+        break
       }
+    }
+    if (pattern) {
+      const safePat = truncateShort(await sanitizeShortSnippet(pattern, client), 22)
+      if (safePat && filePath) return `${name} ("${safePat}" in ${shortPath(filePath, 24)})`
+      if (safePat) return `${name} ("${safePat}")`
+    }
+    if (filePath) {
+      return `${name} (${shortPath(filePath)})`
     }
   }
   return `${name} output`
@@ -836,13 +977,25 @@ export class LacunaGuardController {
     if (!this.enabled || text.trim().length < MIN_SCAN_LENGTH) {
       return { action: "allow", text, summary: "" }
     }
-    const scan = await this.client.scan(text)
+    const scanMode: "block" | "redact" =
+      this.mode === "block" ||
+      (this.mode === "ask" && !this.hasInteractiveUi() && this.headlessAction === "block")
+        ? "block"
+        : "redact"
+    let scan = await this.client.scan(text, true, scanMode)
     if (!scan) {
       return { action: "allow", text, summary: "" }
     }
     this.stats.promptsScanned += 1
     const allowlist = this.sessionAllowlist(sessionID)
-    const { activeFindings, shouldAct } = filterSessionAllowed(scan, allowlist)
+    let { activeFindings, shouldAct } = filterSessionAllowed(scan, allowlist)
+    if (!shouldAct && scanMode === "block" && scan.action !== "allow" && text.length > 1500) {
+      const fullScan = await this.client.scan(text, false, "redact")
+      if (fullScan) {
+        scan = fullScan
+        ;({ activeFindings, shouldAct } = filterSessionAllowed(scan, allowlist))
+      }
+    }
     if (!shouldAct) {
       this.emitStatus()
       return { action: "allow", text, summary: "" }
@@ -913,13 +1066,25 @@ export class LacunaGuardController {
     if (outputText.trim().length < MIN_SCAN_LENGTH) {
       return { action: "allow", summary: "" }
     }
-    const scan = await this.client.scan(outputText)
+    const scanMode: "block" | "redact" =
+      this.mode === "block" ||
+      (this.mode === "ask" && !this.hasInteractiveUi() && this.headlessAction === "block")
+        ? "block"
+        : "redact"
+    let scan = await this.client.scan(outputText, true, scanMode)
     if (!scan) {
       return { action: "allow", summary: "" }
     }
     this.stats.toolsScanned += 1
     const allowlist = this.sessionAllowlist(sessionID)
-    const { activeFindings, shouldAct } = filterSessionAllowed(scan, allowlist)
+    let { activeFindings, shouldAct } = filterSessionAllowed(scan, allowlist)
+    if (!shouldAct && scanMode === "block" && scan.action !== "allow" && outputText.length > 1500) {
+      const fullScan = await this.client.scan(outputText, false, "redact")
+      if (fullScan) {
+        scan = fullScan
+        ;({ activeFindings, shouldAct } = filterSessionAllowed(scan, allowlist))
+      }
+    }
     if (!shouldAct) {
       this.emitStatus()
       return { action: "allow", summary: "" }
@@ -927,7 +1092,9 @@ export class LacunaGuardController {
 
     this.stats.secretsDetected += Math.max(1, activeFindings.length)
     const summary = summarizeFindings(activeFindings)
-    const target = describeToolTarget(toolName, input)
+    const target = await describeToolTarget(toolName, input, this.client)
+    const baseLine = extractReadLineOffset(input)
+    const previewOpts = { baseLine, alwaysShowLine: true }
     const hasSpans = scan.sanitizedText !== outputText
 
     let decision: ReviewDecision = this.mode === "ask" ? this.headlessAction : this.mode
@@ -939,7 +1106,7 @@ export class LacunaGuardController {
         kind: "tool",
         target,
         summary,
-        message: buildReviewMessage(target, activeFindings, outputText, scan.findings),
+        message: buildReviewMessage(target, activeFindings, outputText, scan.findings, previewOpts),
         hasSpans,
       })
     }
@@ -976,12 +1143,12 @@ export class LacunaGuardController {
 
     this.stats.blocked += 1
     this.emitStatus()
-    const previews = formatFindingPreviews(outputText, scan.findings, activeFindings)
+    const previews = formatFindingPreviews(outputText, scan.findings, activeFindings, previewOpts)
     const detail = previews ? `\n${previews}` : ""
     return {
       action: "block",
       summary,
-      withholdMessage: `Lacuna withheld ${target} before inference because it contained a detected secret (${summary}).${detail}`,
+      withholdMessage: `Lacuna withheld ${target} before inference (${summary}).${detail}`,
     }
   }
 

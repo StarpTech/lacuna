@@ -5,6 +5,7 @@ import {
   closeWarmWorker,
   createWorkerState,
   describeToolTarget,
+  extractReadLineOffset,
   extractToolOutputText,
   filterSessionAllowed,
   formatEngineStatus,
@@ -105,8 +106,19 @@ export function register(on, options = {}) {
     if (!bin) return next(e)
 
     stats.promptsScanned += 1
-    const scan = await scanWithLacuna($, bin, text, state.worker)
-    const { activeFindings, shouldAct } = filterSessionAllowed(scan, allowedHashes)
+    const scanMode =
+      state.mode === 'block' ||
+      (state.mode === 'ask' && !state.isInteractive && state.headlessAction === 'block')
+        ? 'block'
+        : 'redact'
+    let scan = await scanWithLacuna($, bin, text, state.worker, scanMode)
+    let { activeFindings, shouldAct } = filterSessionAllowed(scan, allowedHashes)
+    // If a fail-fast block scan on a large input stopped on a previously-allowed FP hash,
+    // re-scan the full document so no later secret can slip through.
+    if (!shouldAct && scanMode === 'block' && scan.action !== 'allow' && text.length > 1500) {
+      scan = await scanWithLacuna($, bin, text, state.worker, 'redact')
+      ;({ activeFindings, shouldAct } = filterSessionAllowed(scan, allowedHashes))
+    }
     if (!shouldAct) return next(e)
 
     stats.secretsDetected += Math.max(1, activeFindings.length)
@@ -190,13 +202,24 @@ export function register(on, options = {}) {
     if (!bin) return out
 
     stats.toolsScanned += 1
-    const scan = await scanWithLacuna($, bin, outputText, state.worker)
-    const { activeFindings, shouldAct } = filterSessionAllowed(scan, allowedHashes)
+    const scanMode =
+      state.mode === 'block' ||
+      (state.mode === 'ask' && !state.isInteractive && state.headlessAction === 'block')
+        ? 'block'
+        : 'redact'
+    let scan = await scanWithLacuna($, bin, outputText, state.worker, scanMode)
+    let { activeFindings, shouldAct } = filterSessionAllowed(scan, allowedHashes)
+    if (!shouldAct && scanMode === 'block' && scan.action !== 'allow' && outputText.length > 1500) {
+      scan = await scanWithLacuna($, bin, outputText, state.worker, 'redact')
+      ;({ activeFindings, shouldAct } = filterSessionAllowed(scan, allowedHashes))
+    }
     if (!shouldAct) return out
 
     stats.secretsDetected += Math.max(1, activeFindings.length)
     const summary = summarizeFindings(activeFindings)
-    const targetDesc = describeToolTarget(e)
+    const targetDesc = await describeToolTarget(e, $, bin, state.worker)
+    const baseLine = extractReadLineOffset(e)
+    const previewOpts = { baseLine, alwaysShowLine: true }
     const hasSpansToRedact = scan.sanitizedText !== outputText
 
     let decision = state.mode
@@ -210,7 +233,7 @@ export function register(on, options = {}) {
         let answer = OPT_WITHHOLD
         try {
           answer = await $.ui.ask(
-            buildAskQuestion(targetDesc, activeFindings, outputText, scan.findings),
+            buildAskQuestion(targetDesc, activeFindings, outputText, scan.findings, previewOpts),
             {
               header: 'Lacuna',
               options: choices,
@@ -269,12 +292,12 @@ export function register(on, options = {}) {
     }
 
     stats.blocked += 1
-    const toolPreviews = formatFindingPreviews(outputText, scan.findings, activeFindings)
+    const toolPreviews = formatFindingPreviews(outputText, scan.findings, activeFindings, previewOpts)
     const toolDetail = toolPreviews
       ? ` — ${toolPreviews.split('\n').map((l) => l.replace(/^•\s*/, '')).join(' | ')}.`
       : ` (${summary}).`
     return {
-      deny: `Lacuna withheld ${targetDesc} before inference because it contained a detected secret${toolDetail}`,
+      deny: `Lacuna withheld ${targetDesc} before inference${toolDetail}`,
     }
   }).catch(async ($, e, next) => {
     if (next.called) {

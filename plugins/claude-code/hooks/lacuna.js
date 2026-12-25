@@ -167,7 +167,7 @@ function normalizeScanResult(parsed, originalText, warm) {
  * Returns null if `--serve` is unsupported (caller should fall back to `$.process.run`).
  * Throws if an already-ready worker fails even after a single transparent restart.
  */
-async function scanViaWarmWorker($, bin, payload, originalText, worker) {
+async function scanViaWarmWorker($, bin, payload, originalText, worker, scanMode = 'redact') {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (!worker.token) {
       const opened = await openWarmWorker($, bin, worker)
@@ -203,7 +203,7 @@ async function scanViaWarmWorker($, bin, payload, originalText, worker) {
     try {
       await $.process.send({
         token: worker.token,
-        text: JSON.stringify({ id: reqId, text: payload, mode: 'redact' }) + '\n',
+        text: JSON.stringify({ id: reqId, text: payload, mode: scanMode }) + '\n',
       })
       const respLine = await readStdoutLine($, worker)
       if (!respLine) {
@@ -233,10 +233,12 @@ async function scanViaWarmWorker($, bin, payload, originalText, worker) {
 /**
  * Scan text locally with Lacuna (~6-15 ms over persistent warm `--serve` worker,
  * with automatic one-shot `$.process.run` fallback on older Claude Code / older binaries).
+ * Pass `scanMode = 'block'` to enable multi-chunk fail-fast early-exit when redaction is not needed.
  * Never logs or exposes raw secret text.
  */
-export async function scanWithLacuna($, bin, text, worker) {
+export async function scanWithLacuna($, bin, text, worker, scanMode = 'redact') {
   const payload = text.length > MAX_SCAN_CHARS ? text.slice(0, MAX_SCAN_CHARS) : text
+  const mode = scanMode === 'block' ? 'block' : 'redact'
 
   if (worker && worker.supported) {
     // Serialize pipe access across concurrent tool calls without capturing `$`
@@ -247,7 +249,7 @@ export async function scanWithLacuna($, bin, text, worker) {
     })
     await prev
     try {
-      const warmRes = await scanViaWarmWorker($, bin, payload, text, worker)
+      const warmRes = await scanViaWarmWorker($, bin, payload, text, worker, mode)
       if (warmRes) return warmRes
     } finally {
       release()
@@ -255,7 +257,8 @@ export async function scanWithLacuna($, bin, text, worker) {
   }
 
   // Fallback: one-shot process invocation
-  const res = await $.process.run([bin, '--redact', '--json'], {
+  const argv = mode === 'block' ? [bin, '--json'] : [bin, '--redact', '--json']
+  const res = await $.process.run(argv, {
     stdin: payload,
     timeoutMs: 25_000,
   })
@@ -309,32 +312,68 @@ export function rememberAllowedFindings(findings, allowedHashes) {
   return added
 }
 
+export function formatLabel(label) {
+  if (typeof label !== 'string' || !label.trim()) return 'secret'
+  return label.trim().toLowerCase().replace(/_/g, ' ')
+}
+
 /**
- * Build a concise, zero-raw-secret summary of findings (labels + short SHA-256 prefixes).
+ * Format a concise human-readable summary of findings (zero raw secrets, zero SHA clutter).
  */
 export function summarizeFindings(findings) {
   if (!findings || findings.length === 0) {
     return 'suspected secret'
   }
   const labels = []
-  const hashes = []
   for (const f of findings) {
-    const lbl = typeof f.label === 'string' && f.label ? f.label : 'SECRET'
+    const lbl = formatLabel(f && f.label)
     if (!labels.includes(lbl)) labels.push(lbl)
-    const h = typeof f.secret_sha256_prefix === 'string' ? f.secret_sha256_prefix.slice(0, 8) : ''
-    if (h && !hashes.includes(h)) hashes.push(h)
   }
-  const labelStr = labels.slice(0, 3).join(', ') + (labels.length > 3 ? ` +${labels.length - 3}` : '')
-  const hashStr = hashes.length > 0 ? ` · sha256:${hashes.slice(0, 2).join(',')}` : ''
-  return `${labelStr}${hashStr}`
+  return labels.slice(0, 3).join(', ') + (labels.length > 3 ? ` +${labels.length - 3}` : '')
+}
+
+function stripReadGutter(s) {
+  const m = s.match(/^\s*(\d+)(?:→|\|\s|\t)(.*)$/)
+  if (!m) return { text: s, gutterLine: null, strippedChars: 0 }
+  const line = parseInt(m[1], 10)
+  return {
+    text: m[2],
+    gutterLine: Number.isFinite(line) && line >= 1 ? line : null,
+    strippedChars: s.length - m[2].length,
+  }
+}
+
+function maskLineSlice(chars, lineStart, lineEnd, validAll, focusStart) {
+  let masked = ''
+  let cursor = lineStart
+  let focusPos = -1
+  for (const other of validAll) {
+    const os = Math.max(other.start, lineStart)
+    const oe = Math.min(other.end, lineEnd)
+    if (oe <= lineStart || os >= lineEnd || os >= oe) continue
+    if (os > cursor) {
+      masked += chars.slice(cursor, os).join('')
+    }
+    if (focusStart !== null && other.start === focusStart && focusPos === -1) {
+      focusPos = masked.length
+    }
+    masked += '<REDACTED>'
+    cursor = Math.max(cursor, oe)
+  }
+  if (cursor < lineEnd) {
+    masked += chars.slice(cursor, lineEnd).join('')
+  }
+  const { text: withoutGutter, gutterLine, strippedChars } = stripReadGutter(masked)
+  const adjustedFocus = focusPos >= 0 ? Math.max(0, focusPos - strippedChars) : -1
+  const clean = withoutGutter.replace(/[\r\t]+/g, ' ').trim()
+  return { clean, gutterLine, focusPos: adjustedFocus }
 }
 
 /**
- * Build safe, zero-raw-secret line previews showing WHERE each finding sits so the user
- * can immediately distinguish real secrets from false positives without ever displaying
- * any raw secret characters (even when multiple secrets appear on the same line).
+ * Build concise, human-friendly, zero-raw-secret line previews so the user can immediately
+ * tell what leaked and where, without raw secrets or noisy hashes.
  */
-export function formatFindingPreviews(text, allFindings, activeFindings) {
+export function formatFindingPreviews(text, allFindings, activeFindings, opts = {}) {
   if (typeof text !== 'string' || !text || !Array.isArray(activeFindings) || activeFindings.length === 0) {
     return ''
   }
@@ -344,6 +383,9 @@ export function formatFindingPreviews(text, allFindings, activeFindings) {
     .slice()
     .sort((a, b) => a.start - b.start)
 
+  const baseLine = typeof opts.baseLine === 'number' && opts.baseLine >= 1 ? Math.floor(opts.baseLine) : 1
+  const showLine = Boolean(opts.alwaysShowLine) || text.includes('\n') || baseLine > 1
+
   const lines = []
   const shown = activeFindings.slice(0, 3)
   for (const f of shown) {
@@ -351,11 +393,11 @@ export function formatFindingPreviews(text, allFindings, activeFindings) {
       continue
     }
     const start = Math.min(f.start, chars.length)
-    let lineNo = 1
+    let relLine = 0
     let lineStart = 0
     for (let i = 0; i < start; i += 1) {
       if (chars[i] === '\n') {
-        lineNo += 1
+        relLine += 1
         lineStart = i + 1
       }
     }
@@ -367,47 +409,45 @@ export function formatFindingPreviews(text, allFindings, activeFindings) {
       }
     }
 
-    // Mask EVERY finding overlapping this line so zero raw secret characters can leak
-    let masked = ''
-    let cursor = lineStart
-    let focusPos = -1
-    for (const other of validAll) {
-      const os = Math.max(other.start, lineStart)
-      const oe = Math.min(other.end, lineEnd)
-      if (oe <= lineStart || os >= lineEnd || os >= oe) continue
-      if (os > cursor) {
-        masked += chars.slice(cursor, os).join('')
-      }
-      if (other.start === f.start && focusPos === -1) {
-        focusPos = masked.length
-      }
-      const olbl = typeof other.label === 'string' && other.label ? other.label : 'SECRET'
-      masked += `<REDACTED_${olbl}>`
-      cursor = Math.max(cursor, oe)
-    }
-    if (cursor < lineEnd) {
-      masked += chars.slice(cursor, lineEnd).join('')
-    }
-
-    const clean = masked.replace(/[\r\t]+/g, ' ').trim()
+    const { clean, gutterLine, focusPos } = maskLineSlice(chars, lineStart, lineEnd, validAll, f.start)
     let snippet = clean
-    if (clean.length > 96) {
+    if (clean.length > 84) {
       const center = focusPos >= 0 ? focusPos : 0
-      const winStart = Math.max(0, center - 32)
-      const winEnd = Math.min(clean.length, winStart + 96)
+      const winStart = Math.max(0, center - 28)
+      const winEnd = Math.min(clean.length, winStart + 84)
       snippet =
         (winStart > 0 ? '…' : '') +
         clean.slice(winStart, winEnd).trim() +
         (winEnd < clean.length ? '…' : '')
     }
 
-    const lbl = typeof f.label === 'string' && f.label ? f.label : 'SECRET'
-    const h = typeof f.secret_sha256_prefix === 'string' ? f.secret_sha256_prefix.slice(0, 8) : ''
-    const tag = h ? `${lbl} · sha256:${h}` : lbl
-    lines.push(`• Line ${lineNo} [${tag}]: ${snippet}`)
+    // If the matched line has almost no non-secret context (e.g. a bare value or array item),
+    // include the scrubbed preceding non-empty line so the user can tell what it belongs to.
+    const nonSecretContext = clean.replace(/<REDACTED>/g, '').replace(/[^a-zA-Z0-9]/g, '')
+    let afterHint = ''
+    if (nonSecretContext.length < 6 && lineStart > 0) {
+      let scanEnd = lineStart - 1
+      for (let lookback = 0; lookback < 2 && scanEnd > 0; lookback += 1) {
+        let prevStart = scanEnd
+        while (prevStart > 0 && chars[prevStart - 1] !== '\n') prevStart -= 1
+        const prevMasked = maskLineSlice(chars, prevStart, scanEnd, validAll, null).clean
+        if (prevMasked.length > 0) {
+          const shortPrev = prevMasked.length > 36 ? prevMasked.slice(0, 35).trimEnd() + '…' : prevMasked
+          afterHint = ` (after: ${shortPrev})`
+          break
+        }
+        scanEnd = prevStart > 0 ? prevStart - 1 : 0
+      }
+    }
+
+    const lbl = formatLabel(f.label)
+    const spanLen = Math.max(1, f.end - f.start)
+    const lineNo = gutterLine !== null ? gutterLine : baseLine + relLine
+    const meta = showLine ? `Line ${lineNo} (${lbl}, ${spanLen} chars)` : `${lbl} (${spanLen} chars)`
+    lines.push(`• ${meta}: ${snippet}${afterHint}`)
   }
   if (activeFindings.length > 3) {
-    lines.push(`• (+${activeFindings.length - 3} more finding(s))`)
+    lines.push(`• (+${activeFindings.length - 3} more)`)
   }
   return lines.join('\n')
 }
@@ -415,15 +455,15 @@ export function formatFindingPreviews(text, allFindings, activeFindings) {
 /**
  * Format the interactive confirmation question shown via $.ui.ask().
  */
-export function buildAskQuestion(targetDesc, findings, text = '', allFindings = findings) {
+export function buildAskQuestion(targetDesc, findings, text = '', allFindings = findings, opts = {}) {
   const count = findings.length
   const noun = count === 1 ? '1 secret' : count > 1 ? `${count} secrets` : 'a suspected secret'
-  const summary = summarizeFindings(findings)
-  const previews = formatFindingPreviews(text, allFindings, findings)
+  const headline = `Lacuna found ${noun} in ${targetDesc} before sending to Claude`
+  const previews = formatFindingPreviews(text, allFindings, findings, opts)
   if (previews) {
-    return `Lacuna detected ${noun} in ${targetDesc} before sending to Claude:\n${previews}\nHow would you like to proceed?`
+    return `${headline}:\n${previews}\nHow would you like to proceed?`
   }
-  return `Lacuna detected ${noun} in ${targetDesc} (${summary}) before sending to Claude. How would you like to proceed?`
+  return `${headline}. How would you like to proceed?`
 }
 
 /**
@@ -629,15 +669,110 @@ async function redactValue(
   return value
 }
 
+function shortPath(rawPath, maxLen = 44) {
+  const parts = String(rawPath || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter(Boolean)
+  if (parts.length === 0) return String(rawPath || '')
+  let kept = parts.slice(-3).join('/')
+  if (kept.length > maxLen && parts.length > 2) {
+    kept = parts.slice(-2).join('/')
+  }
+  if (kept.length > maxLen) {
+    kept = parts[parts.length - 1]
+  }
+  return kept.length > maxLen ? '…' + kept.slice(-(maxLen - 1)) : kept
+}
+
+function truncateShort(s, maxLen = 44) {
+  const clean = String(s || '')
+    .split(/\r?\n/)[0]
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (clean.length <= maxLen) return clean
+  return clean.slice(0, maxLen - 1).trimEnd() + '…'
+}
+
+function safeUrlTarget(rawUrl, maxLen = 44) {
+  try {
+    const u = new URL(String(rawUrl))
+    const pathPart = u.pathname && u.pathname !== '/' ? u.pathname : ''
+    return truncateShort(`${u.host}${pathPart}`, maxLen)
+  } catch {
+    return ''
+  }
+}
+
+export function extractReadLineOffset(e) {
+  const src = e && typeof e.input === 'object' && e.input ? e.input : e
+  const raw = src && typeof src.offset === 'number' ? src.offset : e && typeof e.offset === 'number' ? e.offset : 1
+  return Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : 1
+}
+
+function readToolField(e, keys) {
+  for (const obj of [e, e && typeof e.input === 'object' ? e.input : null]) {
+    if (!obj) continue
+    for (const k of keys) {
+      if (typeof obj[k] === 'string' && obj[k].trim()) return obj[k].trim()
+    }
+  }
+  return ''
+}
+
+async function sanitizeShortSnippet($, bin, raw, worker) {
+  const firstLine = String(raw || '')
+    .split(/\r?\n/)[0]
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!firstLine) return ''
+  // Simple single-word commands like "env" or "ls" cannot hold a secret; skip extra scan
+  if (firstLine.length < MIN_SCAN_LENGTH || !/[\s=:/'"]/.test(firstLine)) {
+    return truncateShort(firstLine, 44)
+  }
+  if (bin) {
+    try {
+      const s = await scanWithLacuna($, bin, firstLine, worker)
+      if (s && s.sanitizedText !== firstLine) {
+        const simplified = s.sanitizedText.replace(/<REDACTED_[A-Z0-9_]+>/g, '<REDACTED>')
+        return truncateShort(simplified, 44)
+      }
+    } catch {
+      return ''
+    }
+  }
+  return truncateShort(firstLine, 44)
+}
+
 /**
- * Describe a tool call briefly without exposing secrets (e.g. "Read (.env)" or "Bash output").
+ * Describe a tool call concisely without exposing secrets:
+ * - Read: "Read (deploy/prod/.env)"
+ * - Bash: "Bash (git log -n 5)" (command sanitized via warm Lacuna if non-trivial)
+ * - Grep: "Grep (\"token\" in tests/)"
+ * - WebFetch: "WebFetch (docs.example.com/api)" (userinfo & query stripped)
  */
-export function describeToolTarget(e) {
-  const tool = typeof e.tool === 'string' ? e.tool : 'tool'
-  if (typeof e.file_path === 'string' && e.file_path) {
-    const parts = e.file_path.split(/[/\\]/)
-    const base = parts[parts.length - 1] || e.file_path
-    return `${tool} (${base}) output`
+export async function describeToolTarget(e, $, bin, worker) {
+  const tool = typeof e.tool === 'string' && e.tool ? e.tool : 'tool'
+  const url = readToolField(e, ['url'])
+  if (url) {
+    const safe = safeUrlTarget(url)
+    if (safe) return `${tool} (${safe})`
+  }
+  const cmd = readToolField(e, ['command', 'cmd'])
+  if (cmd) {
+    const safeCmd = await sanitizeShortSnippet($, bin, cmd, worker)
+    if (safeCmd) return `${tool} (${safeCmd})`
+  }
+  const pattern = readToolField(e, ['pattern', 'query'])
+  const filePath = readToolField(e, ['file_path', 'filePath', 'path', 'file'])
+  if (pattern) {
+    const safePat = await sanitizeShortSnippet($, bin, pattern, worker)
+    const patShort = safePat ? truncateShort(safePat, 22) : ''
+    if (patShort && filePath) return `${tool} ("${patShort}" in ${shortPath(filePath, 24)})`
+    if (patShort) return `${tool} ("${patShort}")`
+  }
+  if (filePath) {
+    return `${tool} (${shortPath(filePath)})`
   }
   return `${tool} output`
 }

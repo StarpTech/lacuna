@@ -164,10 +164,13 @@ echo 'The branch is blue-falcon, the password is blue-falcon.' | lacuna --redact
       </div>
       <div class="dialog">
         <p><b>Ask</b> <span class="dim">·</span> Lacuna</p>
-        <p class="question">Lacuna detected 1 secret in your prompt (<wbr>GENERIC_PASSWORD_SECRET · sha256:1c257db2) before sending to Claude. How would you like to proceed?</p>
+        <div class="question">
+          <p>Lacuna found 1 secret in your prompt before sending to Claude:</p>
+          <p class="preview"><span class="dim">• generic password secret (9 chars):</span> This is my secret &lt;REDACTED&gt;</p>
+        </div>
         <ol>
           <li class="on"><button type="button" data-state="redact" data-outcome="Sent: This is my secret &lt;REDACTED_GENERIC_PASSWORD_SECRET_1&gt;">Redact &amp; send</button></li>
-          <li><button type="button" data-state="allow" data-outcome="Allowed · remembered sha256:1c257db2 for this session">Continue (false positive)</button></li>
+          <li><button type="button" data-state="allow" data-outcome="Allowed · remembered for this session">Continue (false positive)</button></li>
           <li><button type="button" data-state="block" data-outcome="Blocked · prompt dropped before inference">Cancel</button></li>
           <li class="dim">Type something else</li>
         </ol>
@@ -184,12 +187,12 @@ echo 'The branch is blue-falcon, the password is blue-falcon.' | lacuna --redact
       <div class="dialog">
         <p><b>MCP</b> <span class="dim">·</span> lacuna <span class="dim">· UserPromptSubmit</span></p>
         <div class="question">
-          <p>Lacuna detected 1 secret in your prompt before sending to Codex:</p>
-          <p class="preview"><span class="dim">• Line 1 [GENERIC_PASSWORD_SECRET · sha256:1c257db2]:</span> This is my secret &lt;REDACTED_GENERIC_PASSWORD_SECRET_1&gt;</p>
+          <p>Lacuna found 1 secret in your prompt before sending to Codex:</p>
+          <p class="preview"><span class="dim">• generic password secret (9 chars):</span> This is my secret &lt;REDACTED&gt;</p>
         </div>
         <ol>
           <li class="on"><button type="button" data-state="block" data-outcome="Blocked · hook: UserPromptSubmit stopped prompt before inference">Block prompt</button></li>
-          <li><button type="button" data-state="allow" data-outcome="Allowed · remembered sha256:1c257db2 for this session">Continue (false positive)</button></li>
+          <li><button type="button" data-state="allow" data-outcome="Allowed · remembered for this session">Continue (false positive)</button></li>
         </ol>
         <p class="dim keys">↑/↓ to select · enter to submit · esc to block</p>
       </div>
@@ -203,11 +206,11 @@ echo 'The branch is blue-falcon, the password is blue-falcon.' | lacuna --redact
       </div>
       <div class="oc-modal">
         <p class="oc-head"><b>Lacuna — your prompt</b><span class="dim">esc</span></p>
-        <p class="oc-sub"><span class="dim">Line 1 [GENERIC_PASSWORD_SECRET · sha256:1c257db2]:</span> This is my secret &lt;REDACTED_GENERIC_PASSWORD_SECRET_1&gt;</p>
+        <p class="oc-sub"><span class="dim">generic password secret (9 chars):</span> This is my secret &lt;REDACTED&gt;</p>
         <ul class="oc-list">
           <li class="on"><button type="button" data-state="redact" data-outcome="Sent: This is my secret &lt;REDACTED_GENERIC_PASSWORD_SECRET_1&gt;"><span>Redact &amp; send</span><small>Replace only detected secret spans before inference.</small></button></li>
           <li><button type="button" data-state="block" data-outcome="Blocked · prompt stopped before inference"><span>Cancel</span><small>Block this prompt before it leaves for the provider.</small></button></li>
-          <li><button type="button" data-state="allow" data-outcome="Allowed · remembered sha256:1c257db2 for this session"><span>Continue (false positive)</span><small>Remember only the SHA-256 hash for this session.</small></button></li>
+          <li><button type="button" data-state="allow" data-outcome="Allowed · remembered for this session"><span>Continue (false positive)</span><small>Remember this finding for the session and let content pass.</small></button></li>
         </ul>
         <p class="dim keys">↑/↓ select · enter confirm · esc block</p>
       </div>
