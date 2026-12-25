@@ -6,7 +6,7 @@ For full 18-suite benchmark numbers and quantitative ablations, see [BENCHMARKS.
 
 ---
 
-## 1. Model Design (`v1.1.2` / Model `v8`)
+## 1. Model Design (`v1.3.0` / Model `v9`)
 
 1. **Bidirectional Multilingual Encoder (`jhu-clsp/mmBERT-base`):**
    22-layer, 768-hidden, 12-head encoder (`112.2M` active non-embedding params; `2.63×` the active capacity of `mmBERT-small`) reading full left-and-right context across 1,800+ languages in a single pass. Inputs longer than 512 tokens automatically switch to overlapping newline-aligned sliding windows (`chunk_chars=650`, `overlap=150`) so multi-KB files and logs are scanned without truncation or overhead on short prompts.
@@ -21,13 +21,13 @@ For full 18-suite benchmark numbers and quantitative ablations, see [BENCHMARKS.
 5. **Runtime & Startup Engineering (Python == Rust Parity):**
    * **Derived runtime cache:** First load writes a pre-optimized FlatBuffers `.ort` graph and a compact binary BPE table (`LTOK` v1, cutting tokenizer load to `~0.5 ms`) into `~/.cache/lacuna/runtime_cache/` (LRU-pruned to 4 entries per type).
    * **Standalone Rust CLI (`21 MB`):** Statically linked ONNX Runtime + parallel tokenizer/ORT loading (`~350 ms` cold on Apple M5 Pro) + parallel multi-chunk scanning + fail-fast block short-circuiting, verified for exact parity with the zero-PyTorch Python runtime.
-   * **Warm NDJSON worker (`lacuna --serve`):** Keeps ONNX loaded in memory across agent turns (`~6–15 ms` per scan) for the native Claude Code, Codex, and OpenCode plugins and custom harnesses.
+   * **Warm NDJSON worker (`lacuna --serve`) & Bash Context:** Keeps ONNX loaded in memory across agent turns (`~6–15 ms` per scan) for the native Claude Code, Codex, and OpenCode plugins and custom harnesses. Accepts an optional 1-line `"context"` header (e.g. `"$ git rev-parse HEAD"`, sent only for shell/`Bash` tool outputs) so the encoder disambiguates bare shell stdout (`uuidgen`, `shasum`, `kubectl`, `printenv`), with automatic bare-scan fallback whenever a span hits the command header so secrets inside commands never bleed into clean stdout.
 
 ---
 
-## 2. Iterative Training Pipeline (`Rounds 0–17+`)
+## 2. Iterative Training Pipeline (`Rounds 0–18`)
 
-Rather than patching failures with regexes, Lacuna was trained across **17 iterative rounds + cross-CPU micro-polish** on a single Apple M5 Pro (64 GB), enforcing a strict **0 SHA-256 overlap** lock against all 18 evaluation suites (`eval/suite_manifest.json`) at every step:
+Rather than patching failures with regexes, Lacuna was trained across **18 iterative rounds** on a single Apple M5 Pro (64 GB), enforcing a strict **0 SHA-256 overlap** lock against all 18 evaluation suites (`eval/suite_manifest.json`) at every step:
 
 1. **Multi-Family Local MoE Red-Teaming (`Rounds 1–4`):** Offline Apple MLX sparring models (`Qwen3-Coder-30B-A3B` + `Gemma-4-26B-A4B`) generated obfuscated secrets, multilingual prompts, and decoys targeting the active model's failures.
 2. **Live Failure Mining (`Rounds 5–10`):** Each round scored unseen disjoint code, developer threads, financial PII, and contrastive edge cases to harvest and upweight false negatives and false positives.
@@ -37,6 +37,10 @@ Rather than patching failures with regexes, Lacuna was trained across **17 itera
    * Audited the corpus and deterministically purged **1,512 poisoned upstream negative rows** (`1,176` `prowl` multi-candidate negatives, `108` CredDetX dev crop-dropped RSA keys, `228` `prowl_neg_synthetic` secret-under-key rows).
    * Added `OnlineInvarianceAugmentor` (`src/training/augmentations.py`) for span-exact trailing `\n`/`\r\n`/space and leading-symbol/`&&` password perturbations plus 5 balanced 1:1 contrastive families.
    * Trained `jhu-clsp/mmBERT-base` cleanly from scratch (BF16 → exact 7-bit `reduce_range=True` QAT → decoupled L2-SP polish → 3-way same-basin soup), added automatic FP32 preservation for activation-outlier `mlp/Wo` layers (`v1.1.1`), and ran a 2-epoch cross-CPU LwF-QAT micro-polish soup (`v1.1.2` / Model `v8`) fixing ISA code comments, password-only URI spans, and all-caps English banners.
+
+6. **Shell Tool-Context 4-Way LwF-QAT + 50% Context Dropout (`Round 18 / v1.3.0` / Model `v9`):**
+   * Trained a 2-epoch 7-bit `reduce_range=True` LwF-QAT + decoupled L2-SP (`wd_sp=1.5`) polish (`src/training/run_gen18_context.py`) on `19,400` zero-leakage rows (`8,000` bare replay + `8,000` prefixed replay with 50% context dropout across neutral, adversarial `tests/fixtures/*`, and `deploy/prod/*` paths + `3,400` 1:1 bare-shell command contrastives) and merged a `50/50` same-basin soup with `v8`.
+   * Cut bare `Bash` stdout false alarms by `3×` (`21/22` clean vs `7/22` bare `v8`) while holding `14/14` secret recall, tightening per-tensor x86_64 AVX2 parity `4.9×` (`0.264 → 0.054`), and setting new records on `X10` (`98.5%` F1 / `97.0%` Pair Acc / `3.0%` FPR), `X6` (`99.3%` F1), and All-16 Exact Span F1 (`73.30%`).
 
 | Round / Release | Architectural & Training Milestone |
 | :--- | :--- |
@@ -51,7 +55,8 @@ Rather than patching failures with regexes, Lacuna was trained across **17 itera
 | **Round 15 (`v1.0.3`)** | General ID/UUID/SHA/KV/multilingual prose contrastives + 3-way same-basin Model Soup |
 | **Round 16 (`v1.0.4`)** | UUID-formatted secrets, SQL/Markdown/SHA contrastives + decoupled L2-SP soup |
 | **Round 17 (`v1.1.0–1.1.1`)** | Clean `mmBERT-base` retrain, 1,512-row corpus de-poisoning, online invariance aug, outlier-safe FP32 `mlp/Wo` export (`308.4 MB`) |
-| **Round 17+ (`v1.1.2` / `v8`)** | Cross-CPU LwF-QAT micro-polish soup (`0.62 × v7 + 0.38 × v8_raw`) across ARM64 & x86_64 AVX2 |
+| **Round 17+ (`v1.1.2–1.2.0` / `v8`)** | Cross-CPU LwF-QAT micro-polish soup (`0.62 × v7 + 0.38 × v8_raw`) across ARM64 & x86_64 AVX2 |
+| **Round 18 (`v1.3.0` / `v9`)** | Tool-context 4-way LwF-QAT (50% context dropout + bare shell contrastives + 50/50 L2-SP soup) & `--serve` Bash context |
 
 ---
 
@@ -79,10 +84,10 @@ Rather than patching failures with regexes, Lacuna was trained across **17 itera
 ├── .claude-plugin/               # Claude Code plugin marketplace catalog
 ├── .agents/plugins/              # OpenAI Codex plugin marketplace catalog
 ├── eval/                         # 18 locked zero-leakage suites, suite_manifest.json & regression_gate.py
-├── tests/                        # 156 zero-xfail Python tests (unit, syntax, cross-CPU parity, Rust parity, Codex plugin)
+├── tests/                        # 159 zero-xfail Python tests (unit, syntax, Bash context, cross-CPU parity, Rust parity, Codex plugin)
 ├── website/                      # Static landing page (https://getlacuna.dev/)
 ├── docs/                         # Usage & architecture guides
-├── checkpoints/v8_onnx/          # Exported v8 ONNX bundle (308.4 MB, gitignored)
+├── checkpoints/v9_onnx/          # Exported v9 ONNX bundle (308.3 MB, gitignored)
 ├── Formula/lacuna.rb             # Homebrew Tap formula
 ├── Dockerfile                    # Slim zero-PyTorch CPU container
 ├── Makefile                      # Install, build, export, test, benchmark & gate targets

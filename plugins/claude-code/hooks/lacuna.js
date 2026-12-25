@@ -167,7 +167,7 @@ function normalizeScanResult(parsed, originalText, warm) {
  * Returns null if `--serve` is unsupported (caller should fall back to `$.process.run`).
  * Throws if an already-ready worker fails even after a single transparent restart.
  */
-async function scanViaWarmWorker($, bin, payload, originalText, worker, scanMode = 'redact') {
+async function scanViaWarmWorker($, bin, payload, originalText, worker, scanMode = 'redact', scanContext = '') {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (!worker.token) {
       const opened = await openWarmWorker($, bin, worker)
@@ -201,9 +201,11 @@ async function scanViaWarmWorker($, bin, payload, originalText, worker, scanMode
     const reqId = worker.nextId
     worker.nextId += 1
     try {
+      const req = { id: reqId, text: payload, mode: scanMode }
+      if (scanContext) req.context = scanContext
       await $.process.send({
         token: worker.token,
-        text: JSON.stringify({ id: reqId, text: payload, mode: scanMode }) + '\n',
+        text: JSON.stringify(req) + '\n',
       })
       const respLine = await readStdoutLine($, worker)
       if (!respLine) {
@@ -236,7 +238,7 @@ async function scanViaWarmWorker($, bin, payload, originalText, worker, scanMode
  * Pass `scanMode = 'block'` to enable multi-chunk fail-fast early-exit when redaction is not needed.
  * Never logs or exposes raw secret text.
  */
-export async function scanWithLacuna($, bin, text, worker, scanMode = 'redact') {
+export async function scanWithLacuna($, bin, text, worker, scanMode = 'redact', scanContext = '') {
   const payload = text.length > MAX_SCAN_CHARS ? text.slice(0, MAX_SCAN_CHARS) : text
   const mode = scanMode === 'block' ? 'block' : 'redact'
 
@@ -249,7 +251,7 @@ export async function scanWithLacuna($, bin, text, worker, scanMode = 'redact') 
     })
     await prev
     try {
-      const warmRes = await scanViaWarmWorker($, bin, payload, text, worker, mode)
+      const warmRes = await scanViaWarmWorker($, bin, payload, text, worker, mode, scanContext)
       if (warmRes) return warmRes
     } finally {
       release()
@@ -523,6 +525,7 @@ export async function redactToolOutput(
   initialText,
   allowedHashes,
   worker,
+  scanContext = '',
 ) {
   // Fast path: string result matching the already-scanned text (zero extra IPC call)
   if (typeof out.result === 'string') {
@@ -533,7 +536,7 @@ export async function redactToolOutput(
         content: undefined,
       }
     }
-    const s = await scanWithLacuna($, bin, out.result, worker)
+    const s = await scanWithLacuna($, bin, out.result, worker, 'redact', scanContext)
     const { shouldAct } = filterSessionAllowed(s, allowedHashes)
     if (shouldAct && s.sanitizedText !== out.result) {
       return { changed: true, result: s.sanitizedText, content: undefined }
@@ -553,6 +556,7 @@ export async function redactToolOutput(
     budget,
     0,
     worker,
+    scanContext,
   )
 
   let nextContent
@@ -575,7 +579,7 @@ export async function redactToolOutput(
           }
         } else if (budget.remaining > 0) {
           budget.remaining -= 1
-          const s = await scanWithLacuna($, bin, block.text, worker)
+          const s = await scanWithLacuna($, bin, block.text, worker, 'redact', scanContext)
           const { shouldAct } = filterSessionAllowed(s, allowedHashes)
           if (shouldAct && s.sanitizedText !== block.text) {
             budget.changed = true
@@ -609,6 +613,7 @@ async function redactValue(
   budget,
   depth,
   worker,
+  scanContext = '',
 ) {
   if (depth > 8 || value == null) return value
   if (typeof value === 'string') {
@@ -622,7 +627,7 @@ async function redactValue(
     }
     if (budget.remaining <= 0) return value
     budget.remaining -= 1
-    const s = await scanWithLacuna($, bin, value, worker)
+    const s = await scanWithLacuna($, bin, value, worker, 'redact', scanContext)
     const { shouldAct } = filterSessionAllowed(s, allowedHashes)
     if (shouldAct && s.sanitizedText !== value) {
       budget.changed = true
@@ -644,6 +649,7 @@ async function redactValue(
           budget,
           depth + 1,
           worker,
+          scanContext,
         ),
       )
     }
@@ -662,6 +668,7 @@ async function redactValue(
         budget,
         depth + 1,
         worker,
+        scanContext,
       )
     }
     return copy
@@ -718,6 +725,21 @@ function readToolField(e, keys) {
     }
   }
   return ''
+}
+
+/**
+ * Build a 1-line `$ <cmd>` context header ONLY for shell/Bash tool calls so Lacuna can
+ * disambiguate bare shell stdout (e.g. `uuidgen`, `git rev-parse HEAD`, `printenv SECRET`)
+ * without adding file paths to `Read` or prompts.
+ */
+export function extractShellContext(e) {
+  if (readToolField(e, ['file_path', 'filePath', 'url'])) return ''
+  const cmd = readToolField(e, ['command', 'cmd'])
+  if (!cmd) return ''
+  const first = (cmd.split(/\r?\n/)[0] || '').replace(/\s+/g, ' ').trim()
+  if (!first) return ''
+  const capped = first.length > 118 ? first.slice(0, 118).trimEnd() : first
+  return capped ? '$ ' + capped : ''
 }
 
 async function sanitizeShortSnippet($, bin, raw, worker) {

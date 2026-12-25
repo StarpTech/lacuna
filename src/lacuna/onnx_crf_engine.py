@@ -63,27 +63,27 @@ def _default_intra_threads() -> int:
             pass
     return min(6, os.cpu_count() or 4)
 
-# Default Hugging Face Hub repository & pinned v8 revision for zero-config auto-download.
+# Default Hugging Face Hub repository & pinned v9 revision for zero-config auto-download.
 # Overridable via LACUNA_HF_REPO / LACUNA_HF_REVISION env vars.
 DEFAULT_HF_REPO = os.environ.get("LACUNA_HF_REPO", "leverage-computer/lacuna")
-DEFAULT_HF_REVISION = os.environ.get("LACUNA_HF_REVISION", "ba0235d82833b3745834cd544a99ca4f11fecf90")
+DEFAULT_HF_REVISION = os.environ.get("LACUNA_HF_REVISION", "17e755a3c32bfcd91415d17cbf02279afaa4c1f6")
 DEFAULT_GITHUB_REPO = os.environ.get("LACUNA_REPO", "leverage-computer/lacuna")
-DEFAULT_MODEL_RELEASE_TAG = os.environ.get("LACUNA_MODEL_TAG", "model-v8")
-DEFAULT_MODEL_ARCHIVE = "lacuna-model-v8.tar.gz"
+DEFAULT_MODEL_RELEASE_TAG = os.environ.get("LACUNA_MODEL_TAG", "model-v9")
+DEFAULT_MODEL_ARCHIVE = "lacuna-model-v9.tar.gz"
 
 
 def default_cache_dir() -> Path:
     base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    return base / "lacuna" / "v8_onnx"
+    return base / "lacuna" / "v9_onnx"
 
 
 def default_onnx_bundle_dir() -> Path:
     root_ckpts = Path(__file__).resolve().parents[2] / "checkpoints"
-    for name in ("v8_onnx", "v7_onnx", "v6_onnx", "v5_onnx", "v4_onnx", "v3_onnx", "v2_onnx", "v1_onnx", "gen_13_onnx"):
+    for name in ("v9_onnx", "v8_onnx", "v7_onnx", "v6_onnx", "v5_onnx", "v4_onnx", "v3_onnx", "v2_onnx", "v1_onnx", "gen_13_onnx"):
         cand = root_ckpts / name
         if cand.exists():
             return cand
-    return root_ckpts / "v8_onnx"
+    return root_ckpts / "v9_onnx"
 
 
 def _download_model_from_github_release(dest: Path) -> Path:
@@ -497,6 +497,62 @@ def _build_token_char_ids_np(
     return out
 
 
+MAX_CONTEXT_CHARS = 120
+
+
+def _normalize_context_prefix(context: str | None) -> str | None:
+    """Normalize an optional 1-line command context header (e.g. '$ git rev-parse HEAD') into a prefix line."""
+    if not context:
+        return None
+    first = context.split("\n", 1)[0].rstrip("\r").strip()
+    if not first:
+        return None
+    if len(first) > MAX_CONTEXT_CHARS:
+        first = first[:MAX_CONTEXT_CHARS].rstrip()
+        if not first:
+            return None
+    return first + "\n"
+
+
+def _scan_with_context_prefix(
+    text: str,
+    prefix: str,
+    raw_spans: list[DetectedSpan],
+    rubric: dict[str, float],
+    cfg: PolicyConfig,
+) -> tuple[list[DetectedSpan], dict[str, float]] | None:
+    """Strip header-prefix offsets and return None if header bleed requires a bare fallback scan."""
+    prefix_len = len(prefix)
+    if any(sp.start < prefix_len for sp in raw_spans):
+        return None
+    body_spans: list[DetectedSpan] = []
+    for sp in raw_spans:
+        if sp.end <= prefix_len:
+            continue
+        s = max(0, sp.start - prefix_len)
+        e = sp.end - prefix_len
+        while s < e and text[s].isspace():
+            s += 1
+        while e > s and text[e - 1].isspace():
+            e -= 1
+        if e > s:
+            body_spans.append(
+                DetectedSpan(
+                    start=s,
+                    end=e,
+                    label=sp.label,
+                    text=text[s:e],
+                    confidence=sp.confidence,
+                    source=sp.source,
+                    encoding=sp.encoding,
+                )
+            )
+    has_confident_body = any(sp.confidence >= cfg.min_span_confidence for sp in body_spans)
+    if not has_confident_body and rubric["HAS_REAL_SECRET"] >= cfg.min_real_secret_prob:
+        return None
+    return body_spans, rubric
+
+
 class OnnxCRFEngine:
     """Zero-PyTorch Pure-Neural Secret Redactor powered by ONNX Runtime + Rust Tokenizers + NumPy CRF."""
 
@@ -712,13 +768,37 @@ class OnnxCRFEngine:
             pos = next_pos
         return windows
 
-    def scan(self, text: str, policy: PolicyConfig | None = None) -> LacunaDecision:
+    def scan(
+        self,
+        text: str,
+        policy: PolicyConfig | None = None,
+        *,
+        context: str | None = None,
+    ) -> LacunaDecision:
         cfg = policy or PolicyConfig()
         t0 = time.perf_counter()
 
+        # Optional 1-line shell command context prefix (e.g. "$ git rev-parse HEAD\n") for short
+        # single-window outputs. Any header-range span or header-induced rubric-only fire cleanly
+        # falls back to a bare scan of `text` so secrets inside commands never bleed into stdout.
+        prefix = _normalize_context_prefix(context)
+        max_single_chars = self._max_vocab_token_chars * self.chunk_trigger_tokens
+        if prefix is not None:
+            combined = prefix + text
+            if max_single_chars == 0 or len(combined) <= max_single_chars:
+                comb_enc = self.tokenizer.encode(combined)
+                if len(comb_enc.ids) <= self.chunk_trigger_tokens:
+                    self._last_chunks_scanned = 1
+                    c_spans, c_rubric = self._scan_single_window(combined, cfg, enc=comb_enc)
+                    stripped = _scan_with_context_prefix(text, prefix, c_spans, c_rubric, cfg)
+                    if stripped is not None:
+                        spans, rubric = stripped
+                        decision = apply_policy(text, merge_overlapping_spans(spans), rubric, cfg)
+                        decision.latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                        return decision
+
         # Pigeonhole shortcut: if len(text) > trigger_tokens * max_vocab_token_chars,
         # it is mathematically impossible for the full text to fit in a single window.
-        max_single_chars = self._max_vocab_token_chars * self.chunk_trigger_tokens
         if max_single_chars > 0 and len(text) > max_single_chars:
             enc = None
             is_single = False
@@ -833,5 +913,11 @@ class OnnxCRFEngine:
         decision.latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         return decision
 
-    def redact(self, text: str, block_on_critical: bool = False) -> LacunaDecision:
-        return self.scan(text, PolicyConfig(block_on_critical=block_on_critical))
+    def redact(
+        self,
+        text: str,
+        block_on_critical: bool = False,
+        *,
+        context: str | None = None,
+    ) -> LacunaDecision:
+        return self.scan(text, PolicyConfig(block_on_critical=block_on_critical), context=context)

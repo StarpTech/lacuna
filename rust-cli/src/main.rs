@@ -56,6 +56,7 @@ const MIN_REAL_SECRET_PROB: f32 = 0.45;
 const CHUNK_TRIGGER_TOKENS: usize = 512;
 const CHUNK_CHARS: usize = 650;
 const CHUNK_OVERLAP_CHARS: usize = 150;
+const MAX_CONTEXT_CHARS: usize = 120;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -90,6 +91,10 @@ struct Cli {
     /// Optional custom ONNX model directory (overrides LACUNA_MODEL_DIR / default search).
     #[arg(long = "checkpoint")]
     checkpoint: Option<PathBuf>,
+
+    /// Optional 1-line command context header (e.g. '$ git rev-parse HEAD') for short shell outputs.
+    #[arg(long = "context", allow_hyphen_values = true)]
+    context: Option<String>,
 
     /// Persistent warm NDJSON worker mode over stdin/stdout (loads model once, serves ~6-15ms scans).
     #[arg(long = "serve")]
@@ -171,6 +176,8 @@ struct ServeRequest {
     text: String,
     #[serde(default)]
     mode: Option<String>,
+    #[serde(default)]
+    context: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -242,6 +249,7 @@ fn resolve_model_dir(explicit: Option<&Path>) -> Result<PathBuf, String> {
         }
     }
     if let Ok(cwd) = env::current_dir() {
+        cands.push(cwd.join("checkpoints").join("v9_onnx"));
         cands.push(cwd.join("checkpoints").join("v8_onnx"));
         cands.push(cwd.join("checkpoints").join("v7_onnx"));
         cands.push(cwd.join("checkpoints").join("v6_onnx"));
@@ -255,6 +263,7 @@ fn resolve_model_dir(explicit: Option<&Path>) -> Result<PathBuf, String> {
     if let Ok(exe) = env::current_exe() {
         if let Some(bin_dir) = exe.parent() {
             if let Some(prefix) = bin_dir.parent() {
+                cands.push(prefix.join("share").join("lacuna").join("v9_onnx"));
                 cands.push(prefix.join("share").join("lacuna").join("v8_onnx"));
                 cands.push(prefix.join("share").join("lacuna").join("v7_onnx"));
                 cands.push(prefix.join("share").join("lacuna").join("v6_onnx"));
@@ -267,6 +276,7 @@ fn resolve_model_dir(explicit: Option<&Path>) -> Result<PathBuf, String> {
             }
         }
         if let Some(root) = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()).and_then(|p| p.parent()) {
+            cands.push(root.join("checkpoints").join("v9_onnx"));
             cands.push(root.join("checkpoints").join("v8_onnx"));
             cands.push(root.join("checkpoints").join("v7_onnx"));
             cands.push(root.join("checkpoints").join("v6_onnx"));
@@ -282,6 +292,7 @@ fn resolve_model_dir(explicit: Option<&Path>) -> Result<PathBuf, String> {
         let base = env::var("XDG_CACHE_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from(home).join(".cache"));
+        cands.push(base.join("lacuna").join("v9_onnx"));
         cands.push(base.join("lacuna").join("v8_onnx"));
         cands.push(base.join("lacuna").join("v7_onnx"));
         cands.push(base.join("lacuna").join("v6_onnx"));
@@ -1217,15 +1228,114 @@ impl RustOnnxCrfEngine {
         windows
     }
 
+    fn normalize_context_prefix(context: Option<&str>) -> Option<String> {
+        let raw = context?;
+        let first = raw
+            .split('\n')
+            .next()
+            .unwrap_or("")
+            .trim_end_matches('\r')
+            .trim();
+        if first.is_empty() {
+            return None;
+        }
+        let truncated: &str = match first.char_indices().nth(MAX_CONTEXT_CHARS) {
+            Some((byte_idx, _)) => first[..byte_idx].trim_end(),
+            None => first,
+        };
+        if truncated.is_empty() {
+            return None;
+        }
+        Some(format!("{truncated}\n"))
+    }
+
+    fn strip_context_prefix(
+        text: &str,
+        prefix_bytes: usize,
+        raw_spans: Vec<DetectedSpan>,
+        rubric: [f32; 4],
+    ) -> Option<(Vec<DetectedSpan>, [f32; 4])> {
+        if raw_spans.iter().any(|sp| sp.start < prefix_bytes) {
+            return None;
+        }
+        let mut body_spans: Vec<DetectedSpan> = Vec::with_capacity(raw_spans.len());
+        for sp in raw_spans {
+            if sp.end <= prefix_bytes {
+                continue;
+            }
+            let rs = sp.start.saturating_sub(prefix_bytes);
+            let re = (sp.end - prefix_bytes).min(text.len());
+            if rs < re && text.is_char_boundary(rs) && text.is_char_boundary(re) {
+                let slice = &text[rs..re];
+                let trim_front = slice.len() - slice.trim_start().len();
+                let trim_back = slice.len() - slice.trim_end().len();
+                let s = rs + trim_front;
+                let e = re.saturating_sub(trim_back);
+                if e > s && text.is_char_boundary(s) && text.is_char_boundary(e) {
+                    body_spans.push(DetectedSpan {
+                        start: s,
+                        end: e,
+                        label: sp.label,
+                        text: text[s..e].to_string(),
+                        confidence: sp.confidence,
+                    });
+                }
+            }
+        }
+        let has_confident_body = body_spans
+            .iter()
+            .any(|sp| sp.confidence >= MIN_SPAN_CONFIDENCE);
+        if !has_confident_body && rubric[0] >= MIN_REAL_SECRET_PROB {
+            return None;
+        }
+        Some((body_spans, rubric))
+    }
+
     fn is_chunk_hit(spans: &[DetectedSpan], rubric: &[f32; 4]) -> bool {
         rubric[0] >= MIN_REAL_SECRET_PROB
             || spans.iter().any(|s| s.confidence >= MIN_SPAN_CONFIDENCE)
     }
 
-    fn scan(&self, text: &str, fail_fast: bool) -> Result<(Vec<DetectedSpan>, [f32; 4], f64), String> {
+    fn scan(
+        &self,
+        text: &str,
+        fail_fast: bool,
+        context: Option<&str>,
+    ) -> Result<(Vec<DetectedSpan>, [f32; 4], f64), String> {
         let t0 = Instant::now();
         let trigger = CHUNK_TRIGGER_TOKENS.min(self.max_length);
         let max_single_bytes = self.tokenizer.max_token_bytes().saturating_mul(trigger);
+
+        if let Some(prefix) = Self::normalize_context_prefix(context) {
+            let mut combined = String::with_capacity(prefix.len() + text.len());
+            combined.push_str(&prefix);
+            combined.push_str(text);
+            if max_single_bytes == 0 || combined.len() <= max_single_bytes {
+                let comb_enc = self.tokenizer.encode(&combined)?;
+                if comb_enc.ids.len() <= trigger {
+                    let (c_spans, c_rub) = self.scan_single_window(
+                        &combined,
+                        &comb_enc.ids,
+                        &comb_enc.attention_mask,
+                        &comb_enc.offsets,
+                    )?;
+                    if let Some((body_spans, body_rub)) =
+                        Self::strip_context_prefix(text, prefix.len(), c_spans, c_rub)
+                    {
+                        let merged = merge_overlapping_spans(
+                            body_spans
+                                .into_iter()
+                                .filter(|s| s.confidence >= MIN_SPAN_CONFIDENCE)
+                                .collect(),
+                        );
+                        let elapsed_ms =
+                            (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
+                        return Ok((merged, body_rub, elapsed_ms));
+                    }
+                }
+            }
+        }
+
         let single_enc = if max_single_bytes > 0 && text.len() > max_single_bytes {
             None
         } else {
@@ -1571,7 +1681,7 @@ fn run_serve_loop(engine: &RustOnnxCrfEngine) -> i32 {
         };
 
         let is_block = matches!(req.mode.as_deref(), Some("block"));
-        let resp_json = match engine.scan(&req.text, is_block) {
+        let resp_json = match engine.scan(&req.text, is_block, req.context.as_deref()) {
             Ok((spans, rubric, latency_ms)) => {
                 let has_secret = !spans.is_empty() || rubric[0] >= MIN_REAL_SECRET_PROB;
                 let findings = build_findings(&req.text, &spans);
@@ -1682,7 +1792,8 @@ fn main() {
     let mut stdout = io::stdout().lock();
 
     for (source_name, content) in inputs {
-        let (spans, rubric, latency_ms) = match engine.scan(&content, !cli.redact) {
+        let (spans, rubric, latency_ms) =
+            match engine.scan(&content, !cli.redact, cli.context.as_deref()) {
             Ok(v) => v,
             Err(msg) => {
                 eprintln!("[lacuna] {msg}");

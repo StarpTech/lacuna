@@ -74,7 +74,7 @@ if "--serve" in args:
             continue
         req = json.loads(line)
         with open(${JSON.stringify(logFile)}, "a", encoding="utf-8") as lf:
-            lf.write(json.dumps({"serve_mode": req.get("mode")}) + "\\n")
+            lf.write(json.dumps({"serve_mode": req.get("mode"), "serve_context": req.get("context")}) + "\\n")
         out = scan(req["text"])
         out["id"] = req.get("id")
         print(json.dumps(out), flush=True)
@@ -286,9 +286,52 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
     }
   })
 
+  test("sends 1-line shell context ONLY for Bash tool outputs (never Read, WebFetch, or prompts)", async () => {
+    const fake = createFakeLacuna({ supportServe: true })
+    const guard = new LacunaGuardController({
+      mode: "redact",
+      binaryPath: fake.binPath,
+    })
+
+    try {
+      await guard.evaluatePrompt("ctx1", "Run git rev-parse HEAD")
+      await guard.evaluateToolOutput(
+        "ctx1",
+        "read",
+        { filePath: "/repo/tests/fixtures/mock_example.py" },
+        { content: "clean file content" },
+        false,
+      )
+      await guard.evaluateToolOutput(
+        "ctx1",
+        "webfetch",
+        { url: "https://example.com/docs" },
+        { content: "clean web page" },
+        false,
+      )
+      await guard.evaluateToolOutput(
+        "ctx1",
+        "bash",
+        { command: "git   rev-parse HEAD\necho ok" },
+        { content: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b" },
+        false,
+      )
+    } finally {
+      guard.close()
+      const contexts = readFileSync(fake.logFile, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l))
+        .filter((x) => "serve_context" in x)
+        .map((x) => x.serve_context)
+      expect(contexts).toEqual([null, null, null, "$ git rev-parse HEAD"])
+      fake.cleanup()
+    }
+  })
+
   test("live end-to-end warm Rust lacuna --serve integration", async () => {
     const rsBin = join(REPO_ROOT, "rust-cli", "target", "release", "lacuna")
-    const modelDir = join(REPO_ROOT, "checkpoints", "v8_onnx")
+    const modelDir = join(REPO_ROOT, "checkpoints", "v9_onnx")
     if (!existsSync(rsBin) || !existsSync(modelDir)) return
 
     const prevModelDir = process.env.LACUNA_MODEL_DIR
@@ -337,7 +380,7 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
 
   test("live Rust lacuna --serve identifies line & safe context on BOTH prompt and tool calls with zero leakage", async () => {
     const rsBin = join(REPO_ROOT, "rust-cli", "target", "release", "lacuna")
-    const modelDir = join(REPO_ROOT, "checkpoints", "v8_onnx")
+    const modelDir = join(REPO_ROOT, "checkpoints", "v9_onnx")
     if (!existsSync(rsBin) || !existsSync(modelDir)) return
 
     const multiLine = [

@@ -139,7 +139,14 @@ class PureNeuralCascadeEngine:
         span_rubric_mismatch = (has_t1_spans and p_real < 0.65) or ((not has_t1_spans) and p_real >= 0.25)
         return uncertain or rubric_conflict or span_rubric_mismatch
 
-    def scan(self, text: str, policy: PolicyConfig | None = None) -> LacunaDecision:
+    def scan(
+        self,
+        text: str,
+        policy: PolicyConfig | None = None,
+        *,
+        context: str | None = None,
+    ) -> LacunaDecision:
+        _ = context
         cfg = policy or PolicyConfig()
         t0 = time.perf_counter()
         self.total_scans += 1
@@ -180,9 +187,15 @@ class PureNeuralCascadeEngine:
         decision.latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         return decision
 
-    def redact(self, text: str, block_on_critical: bool = False) -> LacunaDecision:
+    def redact(
+        self,
+        text: str,
+        block_on_critical: bool = False,
+        *,
+        context: str | None = None,
+    ) -> LacunaDecision:
         """Convenience wrapper for default surgical reversible redaction."""
-        return self.scan(text, PolicyConfig(block_on_critical=block_on_critical))
+        return self.scan(text, PolicyConfig(block_on_critical=block_on_critical), context=context)
 
     @property
     def escalation_rate(self) -> float:

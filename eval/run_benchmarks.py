@@ -223,6 +223,8 @@ def check_zero_leakage(root: Path, train_file: Path | None = None) -> int:
             print(f"[Manifest Audit] Verified SHA-256 integrity of local suites against {manifest_path.name}.")
 
     default_candidates = [
+        root / "data" / "gen18_context_train.jsonl",
+        root / "data" / "gen17_pure_train.jsonl",
         root / "data" / "gen15_pure_train.jsonl",
         root / "data" / "gen14_pure_train.jsonl",
         root / "data" / "gen13_pure_train.jsonl",

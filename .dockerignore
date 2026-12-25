@@ -18,4 +18,5 @@ checkpoints/v4_onnx/
 checkpoints/v5_onnx/
 checkpoints/v6_onnx/
 checkpoints/v7_onnx/
-checkpoints/v8_onnx/model.onnx
+checkpoints/v8_onnx/
+checkpoints/v9_onnx/model.onnx

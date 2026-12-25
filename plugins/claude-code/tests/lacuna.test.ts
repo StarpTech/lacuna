@@ -41,6 +41,7 @@ function stubBase(
     closeCount: 0,
     oneShotScanCount: 0,
     sentModes: [] as string[],
+    sentContexts: [] as Array<string | undefined>,
   }
 
   let nextPid = 42000
@@ -85,6 +86,7 @@ function stubBase(
     const q = ensureQueue(e.token)
     const req = JSON.parse(e.text.trim())
     metrics.sentModes.push(String(req.mode ?? ''))
+    metrics.sentContexts.push(typeof req.context === 'string' ? req.context : undefined)
     const payload = makeScanPayload(lacunaJson, req.text ?? '') as Record<string, unknown>
     q.push({ stream: 'stdout', text: JSON.stringify({ id: req.id, ...payload }) + '\n' })
     return { value: undefined }
@@ -891,4 +893,22 @@ test('block mode and headless block mode send fail-fast mode=block to lacuna --s
   await $.session.start({ surface: 'terminal', isInteractive: false, cwd: '/work' })
   await $.prompt.submit({ text: 'Clean headless block prompt' })
   expect(metrics.sentModes[3]).toBe('block')
+})
+
+test('sends 1-line shell context ONLY for Bash tool outputs (never Read, WebFetch, or prompts)', async ($, on) => {
+  const { metrics } = stubBase(on)
+  on('prompt.submit', ($, e) => ({ text: e.text }))
+
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  await $.prompt.submit({ text: 'Run git rev-parse HEAD' })
+  await $.tool.call({ tool: 'Read', file_path: '/repo/tests/fixtures/mock_example.py' })
+  await $.tool.call({ tool: 'WebFetch', url: 'https://example.com/docs' })
+  await $.tool.call({ tool: 'Bash', command: 'git   rev-parse HEAD\necho done' })
+
+  expect(metrics.sentContexts).toEqual([
+    undefined,
+    undefined,
+    undefined,
+    '$ git rev-parse HEAD',
+  ])
 })

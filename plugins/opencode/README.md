@@ -22,7 +22,7 @@ Native unified OpenCode v2 plugin (`Server` + `TUI` + `Desktop GUI` + `RPC`, wit
 ## Prerequisites
 
 1. **OpenCode CLI / Desktop `v2.x`** (`opencode --version`)
-2. **Local `lacuna` binary** (`v1.2.0+`; `lacuna --serve` recommended for warm `~6–15 ms` scans):
+2. **Local `lacuna` binary** (`v1.3.0+` recommended for warm `lacuna --serve` + Bash command context disambiguation):
    ```bash
    curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh
    ```

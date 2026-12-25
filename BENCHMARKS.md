@@ -6,49 +6,49 @@ For model architecture, quantization, and training details, see [docs/ARCHITECTU
 
 ---
 
-## 1. Verified `v1.1.2` Results (`Model v8`, 308.4 MB INT8 ONNX on CPU)
+## 1. Verified `v1.3.0` Results (`Model v9`, 308.3 MB INT8 ONNX on CPU)
 
-All Lacuna numbers below are measured with the default `308.4 MB` INT8 ONNX bundle (`checkpoints/v8_onnx/model_int8.onnx`, zero PyTorch, zero regex) on **Apple M5 Pro CPU** (18-core, 64 GB RAM).
+All Lacuna numbers below are measured with the default `308.3 MB` INT8 ONNX bundle (`checkpoints/v9_onnx/model_int8.onnx`, zero PyTorch, zero regex) on **Apple M5 Pro CPU** (18-core, 64 GB RAM).
 
 ### Core, Syntax, Chat-IDs, Contrastive Pairs & Edge Suites (11 Suites)
 
-| Suite (`n`) | TruffleHog `3.100` | Gitleaks `8.30` | Betterleaks v2 (`all`) | **Lacuna `v1.1.2` (308.4 MB CPU)** | M5 Pro CPU (`p50`) |
+| Suite (`n`) | TruffleHog `3.100` | Gitleaks `8.30` | Betterleaks v2 (`all`) | **Lacuna `v1.3.0` (308.3 MB CPU)** | M5 Pro CPU (`p50`) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **`creddata`** (`500`, unseen real GitHub code) | 0.0% F1 | 57.9% F1 *(1.2% FPR)* | 67.9% F1 *(3.6% FPR)* | **99.0% F1** *(**98.4% Rec, 0.4% FPR, 98.0% Span, 94.9% Exact**)* | **`9.1 ms`** |
-| **`edges`** (`76`, Betterleaks v2 edge tests) | 26.1% F1 | 23.8% F1 *(4.9% FPR)* | 88.0% F1 *(17.1% FPR)* | **97.1% F1** *(**94.3% Rec, 0.0% FPR, 94.6% Span, 94.6% Exact**)* | **`5.7 ms`** |
-| **`agentic`** (`516`, 8-lang prompts, secrets-only) | 32.1% F1 | 50.0% F1 *(10.5% FPR)* | 58.3% F1 *(22.8% FPR)* | **100.0% F1** *(**100% Rec, 0.0% FPR**, 91.3% Span, **90.0% Exact**)* | **`15.3 ms`** |
-| **`syntax`** (`240`, `X8` real-parser code/configs + hard negs) | — | — | 97.4% F1 *(70.3% Span)* | **100.0% F1** *(**0.0% FPR, 100.0% Span, 98.0% Exact, 100.0% SynOK**)* | **`17.0 ms`** |
-| **`x9-chat-ids`** (`270`, `X9` entity IDs, UUID/SHA, IBAN, single-span) | — | 69.6% F1 *(0.0% FPR)* | 75.0% F1 *(0.0% FPR)* | **97.6% F1** *(**100% Rec, 4.0% FPR\*, 97.6% Exact, 0 splits**)* | **`10.1 ms`** |
-| **`x10-pairs`** (`400`, `X10` 10-class 1-to-1 contrastive pairs) | — | 77.4% F1 *(63.0% Pair)* | 87.9% F1 *(78.0% Pair)* | **98.0% F1** *(**100% Rec, 4.0% FPR, 96.0% Pair Acc, 96.0% Exact**)* | **`12.0 ms`** |
-| **`public`** (`400`, CredData + Slack/Jira + 6-lang PII) | — | 36.5% F1 *(5.8% FPR)* | 48.8% F1 *(9.2% FPR)* | **87.5% F1** *(79.6% Rec, **5.8% FPR†**, 86.1% Span, **83.9% Exact**)* | **`15.4 ms`** |
-| **`gold`** (`320`, 8-lang gold benchmark) | — | 60.3% F1 *(3.3% FPR)* | 64.3% F1 *(23.3% FPR)* | **98.0% F1** *(96.0% Rec, **0.0% FPR**, 86.2% Span, 84.0% Exact)* | **`13.8 ms`** |
-| **`stress`** (`240`, 8-lang wild stress) | — | 19.1% F1 *(18.5% FPR)* | 34.0% F1 *(22.2% FPR)* | **100.0% F1** *(**100% Rec, 0.0% FPR**, 85.6% Span, **85.6% Exact**)* | **`16.9 ms`** |
-| **`betterleaks-rules`** (`944`, 448 rules zero-shot) | — | 84.6% F1 *(28.9% FPR)* | 94.1% F1 *(28.2% FPR)* | **85.7% F1** *(88.8% Rec, 78.8% Span, 70.8% Exact)* | **`10.0 ms`** |
-| **`gitleaks-rules`** (`754`, 215 rules zero-shot) | — | 97.5% F1 *(6.6% FPR)* | 95.8% F1 *(7.5% FPR)* | **88.6% F1** *(93.6% Rec, 22.2% FPR, 85.5% Span, 79.3% Exact)* | **`9.6 ms`** |
+| **`creddata`** (`500`, unseen real GitHub code) | 0.0% F1 | 57.9% F1 *(1.2% FPR)* | 67.9% F1 *(3.6% FPR)* | **99.0% F1** *(**98.4% Rec, 0.4% FPR, 98.0% Span, 95.3% Exact**)* | **`10.2 ms`** |
+| **`edges`** (`76`, Betterleaks v2 edge tests) | 26.1% F1 | 23.8% F1 *(4.9% FPR)* | 88.0% F1 *(17.1% FPR)* | **97.1% F1** *(**94.3% Rec, 0.0% FPR, 94.6% Span, 94.6% Exact**)* | **`7.0 ms`** |
+| **`agentic`** (`516`, 8-lang prompts, secrets-only) | 32.1% F1 | 50.0% F1 *(10.5% FPR)* | 58.3% F1 *(22.8% FPR)* | **100.0% F1** *(**100% Rec, 0.0% FPR**, 92.3% Span, **90.6% Exact**)* | **`17.0 ms`** |
+| **`syntax`** (`240`, `X8` real-parser code/configs + hard negs) | — | — | 97.4% F1 *(70.3% Span)* | **100.0% F1** *(**0.0% FPR, 100.0% Span, 98.0% Exact, 100.0% SynOK**)* | **`20.0 ms`** |
+| **`x9-chat-ids`** (`270`, `X9` entity IDs, UUID/SHA, IBAN, single-span) | — | 69.6% F1 *(0.0% FPR)* | 75.0% F1 *(0.0% FPR)* | **97.6% F1** *(**100% Rec, 4.0% FPR\*, 97.6% Exact, 0 splits**)* | **`13.1 ms`** |
+| **`x10-pairs`** (`400`, `X10` 10-class 1-to-1 contrastive pairs) | — | 77.4% F1 *(63.0% Pair)* | 87.9% F1 *(78.0% Pair)* | **98.5% F1** *(**100% Rec, 3.0% FPR, 97.0% Pair Acc, 96.2% Exact**)* | **`13.4 ms`** |
+| **`public`** (`400`, CredData + Slack/Jira + 6-lang PII) | — | 36.5% F1 *(5.8% FPR)* | 48.8% F1 *(9.2% FPR)* | **87.7% F1** *(80.0% Rec, **5.8% FPR†**, 85.8% Span, **82.4% Exact**)* | **`17.9 ms`** |
+| **`gold`** (`320`, 8-lang gold benchmark) | — | 60.3% F1 *(3.3% FPR)* | 64.3% F1 *(23.3% FPR)* | **97.4% F1** *(95.0% Rec, **0.0% FPR**, 86.0% Span, 85.1% Exact)* | **`17.1 ms`** |
+| **`stress`** (`240`, 8-lang wild stress) | — | 19.1% F1 *(18.5% FPR)* | 34.0% F1 *(22.2% FPR)* | **100.0% F1** *(**100% Rec, 0.0% FPR**, 87.7% Span, **85.9% Exact**)* | **`18.3 ms`** |
+| **`betterleaks-rules`** (`944`, 448 rules zero-shot) | — | 84.6% F1 *(28.9% FPR)* | 94.1% F1 *(28.2% FPR)* | **86.0% F1** *(88.8% Rec, 78.3% Span, 70.2% Exact)* | **`11.5 ms`** |
+| **`gitleaks-rules`** (`754`, 215 rules zero-shot) | — | 97.5% F1 *(6.6% FPR)* | 95.8% F1 *(7.5% FPR)* | **88.6% F1** *(93.3% Rec, 21.9% FPR, 85.5% Span, 79.7% Exact)* | **`11.2 ms`** |
 
 ### 100% Blind Third-Party External Audit (7 Untouched Suites)
 
 Zero rows from these seven external splits were ever seen during training (`0` SHA-256 overlap verified by `make check-leakage`):
 
-| Blind External Benchmark (`0` Train Overlap) | TruffleHog `3.100` | Gitleaks `8.30` | Betterleaks v2 (`all`) | **Lacuna `v1.1.2` (308.4 MB CPU)** |
+| Blind External Benchmark (`0` Train Overlap) | TruffleHog `3.100` | Gitleaks `8.30` | Betterleaks v2 (`all`) | **Lacuna `v1.3.0` (308.3 MB CPU)** |
 | :--- | :---: | :---: | :---: | :---: |
-| **`X1: MongoDB Kingfisher` Official Rules** (`n=616`) | 17.2% F1 | 60.9% F1 | 63.2% F1 | **65.1% F1** *(**83.3% Rec**, `9.4 ms`)* |
-| **`X2: Arthur-AI` Enterprise Prompts** (`n=588`, password spans) | 0.0% F1 | 12.1% F1 | 12.6% F1 | **91.5% F1** *(**95.6% Rec**, 13.3% FPR, **89.8% Exact**, `12.7 ms`)* |
-| **`X3: Yelp detect-secrets` 27-Plugin Tests** (`n=140`) | 29.6% F1 | 40.8% F1 | 45.3% F1 | **52.2% F1** *(**53.7% Rec**, 35.0% Exact, `6.0 ms`)* |
-| **`X4: UM-DLP` Public PCI-DSS & Financial PII** (`n=448`) | 2.6% F1 | 3.5% F1 | 3.5% F1 | **68.8% F1** *(**99.2% Prec, 0.4% FPR**, `13.5 ms`)* |
-| **`X5: CredDetX` Official Test Split** (`n=600`, multi-KB docs) | — | — | — | **94.4% F1** *(**95.7% Rec, 7.0% FPR, 82.5% Span, 73.3% Exact**, `96.9 ms`)* |
-| **`X6: egemma Context Secrets` Test Split** (`n=219`) | — | — | 39.6% F1 *(4.0% FPR)* | **98.9% F1** *(**97.9% Rec, 0.0% FPR, 95.6% Span, 94.2% Exact**, `9.4 ms`)* |
-| **`X7: egemma Hard Lookalikes` Holdout** (`n=464`) | — | — | 85.7% F1 *(5.2% FPR)* | **100.0% F1** *(**100.0% Rec, 0.0% FPR, 99.2% Span, 95.8% Exact**, `16.4 ms`)* |
+| **`X1: MongoDB Kingfisher` Official Rules** (`n=616`) | 17.2% F1 | 60.9% F1 | 63.2% F1 | **65.2% F1** *(**83.3% Rec**, `10.7 ms`)* |
+| **`X2: Arthur-AI` Enterprise Prompts** (`n=588`, password spans) | 0.0% F1 | 12.1% F1 | 12.6% F1 | **91.6% F1** *(**95.2% Rec**, 12.6% FPR, **89.5% Exact**, `14.7 ms`)* |
+| **`X3: Yelp detect-secrets` 27-Plugin Tests** (`n=140`) | 29.6% F1 | 40.8% F1 | 45.3% F1 | **51.5% F1** *(**52.2% Rec**, 35.6% Exact, `6.8 ms`)* |
+| **`X4: UM-DLP` Public PCI-DSS & Financial PII** (`n=448`) | 2.6% F1 | 3.5% F1 | 3.5% F1 | **68.8% F1** *(**97.5% Prec, 1.3% FPR**, `15.4 ms`)* |
+| **`X5: CredDetX` Official Test Split** (`n=600`, multi-KB docs) | — | — | — | **94.4% F1** *(**95.3% Rec, 6.7% FPR, 83.0% Span, 74.3% Exact**, `106.8 ms`)* |
+| **`X6: egemma Context Secrets` Test Split** (`n=219`) | — | — | 39.6% F1 *(4.0% FPR)* | **99.3% F1** *(**98.6% Rec, 0.0% FPR, 95.6% Span, 93.6% Exact**, `12.1 ms`)* |
+| **`X7: egemma Hard Lookalikes` Holdout** (`n=464`) | — | — | 85.7% F1 *(5.2% FPR)* | **100.0% F1** *(**100.0% Rec, 0.0% FPR, 99.0% Span, 95.2% Exact**, `19.3 ms`)* |
 
 ### Notes on Methodology & Outliers
 
-* **\*`x9-chat-ids` & `x10-pairs`:** `v1.1.2` (`Model v8`) holds `X9` at **97.6% F1** (`100%` recall, `4.0%` FPR, `0` span splits) and `X10` at **98.0% F1** (`96.0%` Strict Pair Accuracy, `100%` recall across all 10 classes) identically across ARM64 and x86_64 AVX2, while lifting **Blind-7 Macro F1 to 81.56%**, **All-16 Macro F1 to 89.17%**, and **All-16 Exact Span F1 to 73.27%**.
+* **\*`x9-chat-ids` & `x10-pairs`:** `v1.3.0` (`Model v9`) holds `X9` at **97.6% F1** (`100%` recall, `4.0%` FPR, `0` span splits) and sets new records on `X10` (**98.5% F1**, **97.0% Strict Pair Accuracy**, **3.0% FPR**, `100%` recall across all 10 classes), `X6` (**99.3% F1**), and **All-16 Exact Span F1 (73.30%)**, while cutting bare-shell stdout false alarms in the 52-case blind agent tool matrix from `15/22` (`v8` bare) down to **`1/22`** (`51/52` overall, `14/14` secret Bash recall, `12/12` header-bleed protection).
 * **†`public` (`5.8%` raw FPR):** `eval/public_real_eval.jsonl` is kept strictly locked and unaltered. The 6 newly flagged "negative" rows (`pub_neg_0235`, `pub_neg_0237`, `pub_neg_0243`, `pub_neg_0248`, `pub_neg_0251`, `pub_neg_0272`) come from mislabeled upstream `Podric/prowl-secrets-corpus` records that contain literal hardcoded credentials (`api_key`, `password`, `secret`). Once Round 17 purged `1,404` poisoned `prowl` rows from training, `mmBERT-base` began flagging those real credentials.
 * **Why Betterleaks `--confidence medium` wasn't enough:** Raising Betterleaks v2 to `--confidence medium` reduces its `edges` FPR (`17.1% → 2.4%`), but disables generic credential rules and collapses its recall on real GitHub code (`creddata`) from `53.2%` to **3.6%**.
 
 ---
 
-## 2. Retain/Drop Ablation History (`Round 9 → v1.1.2`)
+## 2. Retain/Drop Ablation History (`Round 9 → v1.3.0`)
 
 Every generation was A/B tested on the locked suites against the previous baseline, promoting only empirical winners (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for what changed in each round):
 
@@ -67,13 +67,14 @@ Every generation was A/B tested on the locked suites against the previous baseli
 | `+ Round 16` UUID Secrets + L2-SP Soup (`v1.0.4` / `v5`) | 136.5 MB | 96.92% (0.31%) | 80.26% / 68.19% | 88.93% / 86.15% | 71.50% | 100.0% | 7.16 ms | Superseded |
 | `+ Round 17` `mmBERT-base` Clean Retrain (`v1.1.0` / `v6`) | 298.3 MB | 95.93% (1.56%†) | 81.07% / 68.73% | 88.90% / 85.82% | 72.62% | 100.0% | 11.28 ms | Superseded |
 | `+ Outlier-Safe INT8` (FP32 `mlp/Wo` + `Gemm`, `v1.1.1` / `v7`) | 308.4 MB | 95.93% (1.56%†) | 81.09% / 68.64% | 88.91% / 85.81% | 72.56% | 100.0% | 11.46 ms | Superseded |
-| **`+ Cross-CPU LwF-QAT Micro-Polish Soup` (`v1.1.2` / `v8`)** | **308.4 MB** | **95.88% (1.56%†)** | **81.56%** / **69.40%** | **89.17%** / **86.12%** | **73.27%** | **100.0%** | **11.37 ms** | **PROMOTED** |
+| `+ Cross-CPU LwF-QAT Micro-Polish Soup` (`v1.1.2–1.2.0` / `v8`) | 308.4 MB | 95.88% (1.56%†) | 81.56% / 69.40% | 89.17% / 86.12% | 73.27% | 100.0% | 11.37 ms | Superseded |
+| **`+ Round 18 Tool-Context LwF-QAT Soup` (`v1.3.0` / `v9`)** | **308.3 MB** | **95.93% (1.56%†)** | **81.54%** / **69.27%** | **89.16%** / **86.07%** | **73.30%** | **100.0%** | **13.07 ms** | **PROMOTED** |
 
 ### Parity & Regression Guarantees
 
-* **Zero false positives on Lacuna's own production source files:** `0/9` FPs across FP32, ARM64 NEON, and x86_64 AVX2 per-tensor runtimes (`max_p <= 0.132`), enforced automatically by `make test` and `make gate`.
-* **Cross-CPU INT8 parity:** Keeping head `Gemm` nodes and extreme activation-outlier `mlp/Wo` layers (`layers.{12,18,20,21}`) in exact FP32 lifted simulated x86_64 AVX2 `X10` Exact Span F1 from `93.46%` to **96.91%** (`+3.45%`) and Pair Acc to **95.5%**, locked permanently by `test_int8_pertensor_cross_cpu_parity`.
-* **Net gain in `v1.1.2` over `v1.1.1`:** `+32 fixed / -17 regressed` (`net +15`) across all 18 locked suites, cutting `X4` UM-DLP FPR 3× (`1.3% → 0.4%`) and lifting `edges` Exact Span F1 by `+5.4%` (`89.2% → 94.6%`).
+* **Zero false positives on Lacuna's own production source files:** `0/9` FPs across FP32, ARM64 NEON, and x86_64 AVX2 per-tensor runtimes, enforced automatically by `make test` and `make gate`.
+* **Cross-CPU INT8 parity:** Keeping head `Gemm` nodes and extreme activation-outlier `mlp/Wo` layers (`layers.{12,18,20,21}`) in exact FP32 maintains tight per-tensor x86_64 AVX2 parity (`max_rubric_diff_pertensor_vs_torch = 0.054`, `4.9×` tighter than `v8`), locked permanently by `test_int8_pertensor_cross_cpu_parity`.
+* **Net gain in `v1.3.0` (`Model v9`) over `v8`:** `+34 fixed / -27 regressed` (`net +7`, **10 fewer FPs** across the 18 locked suites), lifting `X10` Contrastive Pairs to **98.5% F1 / 97.0% Pair Acc / 3.0% FPR**, `X6` to **99.3% F1**, `X5` Exact Span F1 to **74.3%** (`6.7%` FPR), and `X2` Arthur-AI to **91.6% F1** (`12.6%` FPR), while cutting bare-shell stdout false alarms by **3×** (`21/22` clean vs `7/22` bare `v8`) under `$ <cmd>` context.
 
 ---
 
@@ -94,14 +95,14 @@ make benchmark-blind     # All 7 blind third-party external suites (X1-X7)
 # Full 18-suite benchmark + JSON output
 make benchmark
 
-# Automated Retain/Drop Regression Gate (vs eval/v8_baseline_audit.json)
+# Automated Retain/Drop Regression Gate (vs eval/v9_baseline_audit.json)
 make gate                # Diff existing eval/latest_benchmark.json
 make gate-run            # Run all 18 suites fresh and gate
 
 # Verify SHA-256 suite_manifest.json integrity & 0 train overlap
 make check-leakage
 
-# Run all 156 Python tests (unit, syntax, hard negatives, cross-CPU parity, Rust parity, plugins)
+# Run all 159 Python tests (unit, syntax, hard negatives, Bash context, cross-CPU parity, Rust parity, plugins)
 make test
 ```
 

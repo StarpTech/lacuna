@@ -327,6 +327,7 @@ export class WarmLacunaClient {
     text: string,
     countStat = true,
     mode: "redact" | "block" = "redact",
+    context?: string,
   ): Promise<ScanResult | null> {
     const payload = text.length > MAX_SCAN_CHARS ? text.slice(0, MAX_SCAN_CHARS) : text
     const scanMode = mode === "block" ? "block" : "redact"
@@ -343,7 +344,9 @@ export class WarmLacunaClient {
           const reqId = this.nextId
           this.nextId += 1
           try {
-            const reqLine = JSON.stringify({ id: reqId, text: payload, mode: scanMode }) + "\n"
+            const reqObj: Record<string, unknown> = { id: reqId, text: payload, mode: scanMode }
+            if (context) reqObj.context = context
+            const reqLine = JSON.stringify(reqObj) + "\n"
             await new Promise<void>((resolve, reject) => {
               if (!this.proc || this.exited) {
                 reject(new Error("warm worker closed"))
@@ -620,6 +623,30 @@ export function extractReadLineOffset(input: unknown): number {
   return 1
 }
 
+/**
+ * Build a 1-line `$ <cmd>` context header ONLY for shell/Bash tool calls so Lacuna can
+ * disambiguate bare shell stdout (e.g. `uuidgen`, `git rev-parse HEAD`, `printenv SECRET`)
+ * without adding file paths to `Read` or prompts.
+ */
+export function extractShellContext(input: unknown): string | undefined {
+  if (!input || typeof input !== "object") return undefined
+  const rec = input as Record<string, unknown>
+  for (const key of ["filePath", "file_path", "url"]) {
+    const val = rec[key]
+    if (typeof val === "string" && val.trim()) return undefined
+  }
+  for (const key of ["command", "cmd"]) {
+    const val = rec[key]
+    if (typeof val === "string" && val.trim()) {
+      const first = (val.trim().split(/\r?\n/)[0] || "").replace(/\s+/g, " ").trim()
+      if (!first) return undefined
+      const capped = first.length > 118 ? first.slice(0, 118).trimEnd() : first
+      return capped ? `$ ${capped}` : undefined
+    }
+  }
+  return undefined
+}
+
 async function sanitizeShortSnippet(raw: string, client?: WarmLacunaClient): Promise<string> {
   const first = (raw.split(/\r?\n/)[0] || "").replace(/\s+/g, " ").trim()
   if (!first) return ""
@@ -737,6 +764,7 @@ export async function redactStructuredValue(
   allowedHashes: Set<string>,
   budget: { remaining: number; changed: boolean },
   depth = 0,
+  context?: string,
 ): Promise<unknown> {
   if (depth > 8 || value == null) return value
   if (typeof value === "string") {
@@ -750,7 +778,7 @@ export async function redactStructuredValue(
     }
     if (budget.remaining <= 0) return value
     budget.remaining -= 1
-    const s = await client.scan(value)
+    const s = await client.scan(value, true, "redact", context)
     if (s) {
       const { shouldAct } = filterSessionAllowed(s, allowedHashes)
       if (shouldAct && s.sanitizedText !== value) {
@@ -772,6 +800,7 @@ export async function redactStructuredValue(
           allowedHashes,
           budget,
           depth + 1,
+          context,
         ),
       )
     }
@@ -788,6 +817,7 @@ export async function redactStructuredValue(
         allowedHashes,
         budget,
         depth + 1,
+        context,
       )
     }
     return copy
@@ -1071,7 +1101,8 @@ export class LacunaGuardController {
       (this.mode === "ask" && !this.hasInteractiveUi() && this.headlessAction === "block")
         ? "block"
         : "redact"
-    let scan = await this.client.scan(outputText, true, scanMode)
+    const shellCtx = extractShellContext(input)
+    let scan = await this.client.scan(outputText, true, scanMode, shellCtx)
     if (!scan) {
       return { action: "allow", summary: "" }
     }
@@ -1079,7 +1110,7 @@ export class LacunaGuardController {
     const allowlist = this.sessionAllowlist(sessionID)
     let { activeFindings, shouldAct } = filterSessionAllowed(scan, allowlist)
     if (!shouldAct && scanMode === "block" && scan.action !== "allow" && outputText.length > 1500) {
-      const fullScan = await this.client.scan(outputText, false, "redact")
+      const fullScan = await this.client.scan(outputText, false, "redact", shellCtx)
       if (fullScan) {
         scan = fullScan
         ;({ activeFindings, shouldAct } = filterSessionAllowed(scan, allowlist))
@@ -1133,6 +1164,7 @@ export class LacunaGuardController {
         allowlist,
         budget,
         0,
+        shellCtx,
       )
       if (budget.changed) {
         this.stats.redacted += 1

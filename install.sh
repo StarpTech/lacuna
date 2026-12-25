@@ -11,9 +11,9 @@
 #   --repo <owner/repo>       GitHub repo hosting releases      (env: LACUNA_REPO)
 #   --version <vX.Y.Z|latest> Release tag to install            (env: LACUNA_VERSION, default: latest)
 #   --install-dir <dir>       Binary install directory          (env: LACUNA_INSTALL_DIR, default: ~/.local/bin)
-#   --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v8_onnx)
+#   --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v9_onnx)
 #   --hf-repo <org/repo>      Hugging Face model repo           (env: LACUNA_HF_REPO, default: leverage-computer/lacuna)
-#   --hf-rev <rev>            Pinned Hugging Face revision/tag  (env: LACUNA_HF_REVISION, default: v8 pinned SHA)
+#   --hf-rev <rev>            Pinned Hugging Face revision/tag  (env: LACUNA_HF_REVISION, default: v9 pinned SHA)
 #   --no-model                Install binary only (skip ~308 MB model download)
 #   --force-model             Re-download model weights even if already cached
 #   --uninstall               Remove installed binary and cached model bundle
@@ -25,13 +25,13 @@ set -eu
 
 REPO="${LACUNA_REPO:-leverage-computer/lacuna}"
 VERSION="${LACUNA_VERSION:-latest}"
-MODEL_TAG="${LACUNA_MODEL_TAG:-model-v8}"
+MODEL_TAG="${LACUNA_MODEL_TAG:-model-v9}"
 INSTALL_DIR="${LACUNA_INSTALL_DIR:-${HOME}/.local/bin}"
 XDG_CACHE_BASE="${XDG_CACHE_HOME:-${HOME}/.cache}"
-MODEL_DIR="${LACUNA_MODEL_DIR:-${XDG_CACHE_BASE}/lacuna/v8_onnx}"
+MODEL_DIR="${LACUNA_MODEL_DIR:-${XDG_CACHE_BASE}/lacuna/v9_onnx}"
 DEFAULT_HF_REPO="leverage-computer/lacuna"
-DEFAULT_HF_REV="ba0235d82833b3745834cd544a99ca4f11fecf90"
-DEFAULT_MODEL_INT8_SHA256="f02244c7981debfb81a29934af87cd7559db08d83e2802caf0b36e6303810f96"
+DEFAULT_HF_REV="17e755a3c32bfcd91415d17cbf02279afaa4c1f6"
+DEFAULT_MODEL_INT8_SHA256="86d71c8a08039e9709544edb9dee3abf178fa5dcde400efa4be431f5476fbd79"
 HF_REPO="${LACUNA_HF_REPO:-${DEFAULT_HF_REPO}}"
 HF_REV="${LACUNA_HF_REVISION:-${DEFAULT_HF_REV}}"
 INSTALL_MODEL="1"
@@ -39,7 +39,7 @@ FORCE_MODEL="0"
 UNINSTALL="0"
 KEEP_MODEL="0"
 LOCAL_DIST=""
-MODEL_ARCHIVE="lacuna-model-v8.tar.gz"
+MODEL_ARCHIVE="lacuna-model-v9.tar.gz"
 
 usage() {
     cat <<'EOF'
@@ -55,9 +55,9 @@ Options (CLI flags or environment variables):
   --repo <owner/repo>       GitHub repo hosting releases      (env: LACUNA_REPO)
   --version <vX.Y.Z|latest> Release tag to install            (env: LACUNA_VERSION, default: latest)
   --install-dir <dir>       Binary install directory          (env: LACUNA_INSTALL_DIR, default: ~/.local/bin)
-  --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v8_onnx)
+  --model-dir <dir>         ONNX model cache directory        (env: LACUNA_MODEL_DIR, default: ~/.cache/lacuna/v9_onnx)
   --hf-repo <org/repo>      Hugging Face model repo           (env: LACUNA_HF_REPO, default: leverage-computer/lacuna)
-  --hf-rev <rev>            Pinned Hugging Face revision/tag  (env: LACUNA_HF_REVISION, default: v8 pinned SHA)
+  --hf-rev <rev>            Pinned Hugging Face revision/tag  (env: LACUNA_HF_REVISION, default: v9 pinned SHA)
   --no-model                Install binary only (skip ~308 MB model download)
   --force-model             Re-download model weights even if already cached
   --uninstall               Remove installed binary and cached model bundle
@@ -292,7 +292,7 @@ chmod 755 "${INSTALL_DIR}/lacuna.tmp"
 mv -f "${INSTALL_DIR}/lacuna.tmp" "${INSTALL_DIR}/lacuna"
 log "Installed binary -> ${INSTALL_DIR}/lacuna"
 
-# Install v8 outlier-safe QAT INT8 ONNX model bundle (~308 MB, mmBERT-base) from Hugging Face Hub unless --no-model was passed
+# Install v9 outlier-safe QAT INT8 ONNX model bundle (~308 MB, mmBERT-base) from Hugging Face Hub unless --no-model was passed
 if [ "$INSTALL_MODEL" = "1" ]; then
     if [ "$FORCE_MODEL" != "1" ] && [ -f "${MODEL_DIR}/model_int8.onnx" ] && [ -f "${MODEL_DIR}/crf_params.json" ] && [ -f "${MODEL_DIR}/tokenizer.json" ]; then
         log "Model bundle already present at ${MODEL_DIR} (skipping download; pass --force-model to refresh)."

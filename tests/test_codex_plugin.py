@@ -167,7 +167,7 @@ if "--serve" in args:
             continue
         req = json.loads(line)
         with open(log_path, "a", encoding="utf-8") as lf:
-            lf.write(json.dumps({{"serve_mode": req.get("mode")}}) + "\\n")
+            lf.write(json.dumps({{"serve_mode": req.get("mode"), "serve_context": req.get("context")}}) + "\\n")
         res = scan(req["text"])
         res["id"] = req.get("id")
         print(json.dumps(res), flush=True)
@@ -441,7 +441,7 @@ def test_codex_mcp_uses_fail_fast_block_mode_when_blocking(tmp_path):
 def test_codex_mcp_live_warm_rust_binary_if_built():
     """End-to-end live verification against the real compiled Rust `lacuna --serve` binary."""
     rs_bin = ROOT / "rust-cli" / "target" / "release" / "lacuna"
-    model_dir = ROOT / "checkpoints" / "v8_onnx"
+    model_dir = ROOT / "checkpoints" / "v9_onnx"
     if not rs_bin.exists() or not model_dir.exists():
         return
 
@@ -501,7 +501,7 @@ def test_codex_mcp_live_warm_rust_binary_if_built():
 def test_codex_mcp_identifies_line_and_safe_context_without_leaking_sibling_secrets():
     """Verify live Rust `lacuna --serve` identifies exact line & redacted context on BOTH prompt & tool call."""
     rs_bin = ROOT / "rust-cli" / "target" / "release" / "lacuna"
-    model_dir = ROOT / "checkpoints" / "v8_onnx"
+    model_dir = ROOT / "checkpoints" / "v9_onnx"
     if not rs_bin.exists() or not model_dir.exists():
         return
 
@@ -558,3 +558,42 @@ def test_codex_mcp_identifies_line_and_safe_context_without_leaking_sibling_secr
             assert "nordic-falcon-842!" not in el["message"]
     finally:
         assert client.close() == 0
+
+
+def test_codex_mcp_sends_shell_context_only_for_bash_tools(tmp_path):
+    """Verify Codex MCP sends `$ <cmd>` context ONLY for shell/Bash tool outputs (never Read or prompts)."""
+    fake_bin, log_file = _write_fake_lacuna(tmp_path, support_serve=True)
+    client = McpClientHarness(
+        env_overrides={"LACUNA_BINARY_PATH": str(fake_bin)},
+        supports_elicitation=False,
+    )
+    try:
+        client.initialize()
+        client.call_tool("guard_prompt", {"prompt": "Run git rev-parse HEAD", "session_id": "c1"})
+        client.call_tool(
+            "guard_tool_output",
+            {
+                "tool_name": "Read",
+                "tool_input": {"file_path": "/repo/tests/fixtures/mock_example.py"},
+                "tool_response": "clean file contents",
+                "session_id": "c1",
+            },
+        )
+        client.call_tool(
+            "guard_tool_output",
+            {
+                "tool_name": "Bash",
+                "tool_input": {"command": "git   rev-parse HEAD\necho ok"},
+                "tool_response": {"stdout": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b"},
+                "session_id": "c1",
+            },
+        )
+    finally:
+        assert client.close() == 0
+
+    contexts = [
+        json.loads(ln)["serve_context"]
+        for ln in log_file.read_text(encoding="utf-8").splitlines()
+        if "serve_context" in ln
+    ]
+    assert contexts == [None, None, "$ git rev-parse HEAD"]

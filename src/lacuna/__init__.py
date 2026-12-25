@@ -12,7 +12,7 @@ from typing import Any
 from lacuna.redactor import AuditFinding, RedactionVault, LacunaDecision
 from lacuna.taxonomy import ActionMode, DetectedSpan, PolicyConfig
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 _LAZY_ONNX_EXPORTS = {
     "OnnxCRFEngine",
@@ -65,11 +65,23 @@ class Lacuna:
             self.backend = "torch"
             self.device = str(self._engine.device)
 
-    def scan(self, text: str, policy: PolicyConfig | None = None) -> LacunaDecision:
-        return self._engine.scan(text, policy)
+    def scan(
+        self,
+        text: str,
+        policy: PolicyConfig | None = None,
+        *,
+        context: str | None = None,
+    ) -> LacunaDecision:
+        return self._engine.scan(text, policy, context=context)
 
-    def redact(self, text: str, block_on_critical: bool = False) -> LacunaDecision:
-        return self._engine.redact(text, block_on_critical=block_on_critical)
+    def redact(
+        self,
+        text: str,
+        block_on_critical: bool = False,
+        *,
+        context: str | None = None,
+    ) -> LacunaDecision:
+        return self._engine.redact(text, block_on_critical=block_on_critical, context=context)
 
 
 __all__ = [

@@ -90,11 +90,11 @@ Evaluated head-to-head against `gitleaks 8.30` and `betterleaks v2` on locked su
 | **Real GitHub Code** (`CredData`, `n=500`) | 57.9% | 67.9% | **99.0%** | **0.4%** *(vs 3.6%)* |
 | **Betterleaks' Edge Cases** (`n=76`) | 23.8% | 88.0% | **97.1%** | **0.0%** *(vs 17.1%)* |
 | **8-Language AI Prompts** (`n=516`) | 50.0% | 58.3% | **100.0%** | **0.0%** *(vs 22.8%)* |
-| **10-Class Contrastive Pairs** (`X10`, `n=400`) | 77.4% | 87.9% | **98.0%** *(96.0% Pair)* | **4.0%** *(vs 19.5%)* |
-| **Blind Context Secrets** (`X6`, `n=219`) | n/a | 39.6% | **98.9%** | **0.0%** *(vs 4.0%)* |
+| **10-Class Contrastive Pairs** (`X10`, `n=400`) | 77.4% | 87.9% | **98.5%** *(97.0% Pair)* | **3.0%** *(vs 19.5%)* |
+| **Blind Context Secrets** (`X6`, `n=219`) | n/a | 39.6% | **99.3%** | **0.0%** *(vs 4.0%)* |
 | **Blind Hard Lookalikes** (`X7`, `n=464`) | n/a | 85.7% | **100.0%** | **0.0%** *(vs 5.2%)* |
 
-Across all **18 locked suites**, Lacuna `v1.2.0` (`Model v8`) reaches **81.56% Blind-7 Macro F1**, **89.17% All-16 Macro F1**, and **100.0% valid syntax** (`140/140`) after redaction. See every suite, TruffleHog comparisons, version ablations, and reproduction commands in **[BENCHMARKS.md](BENCHMARKS.md)**.
+Across all **18 locked suites**, Lacuna `v1.3.0` (`Model v9`) reaches **81.54% Blind-7 Macro F1**, **89.16% All-16 Macro F1**, **73.30% All-16 Exact Span F1**, and **100.0% valid syntax** (`140/140`) after redaction, while shell-command context disambiguation cuts bare `Bash` stdout false alarms (`uuidgen`, `git rev-parse`, `shasum`, `kubectl`) by **3x** inside the native plugins. See every suite, TruffleHog comparisons, version ablations, and reproduction commands in **[BENCHMARKS.md](BENCHMARKS.md)**.
 
 ---
 

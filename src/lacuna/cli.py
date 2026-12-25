@@ -89,6 +89,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Optional custom model/checkpoint directory (overrides LACUNA_MODEL_DIR / cache).",
     )
     parser.add_argument(
+        "--context",
+        default=None,
+        help="Optional 1-line command context header (e.g. '$ git rev-parse HEAD') for short shell outputs.",
+    )
+    parser.add_argument(
         "--serve",
         action="store_true",
         help="Persistent warm NDJSON worker mode over stdin/stdout (loads model once, serves ~6-15ms scans).",
@@ -102,9 +107,9 @@ def _handle_download(argv: list[str]) -> int:
         description="Pre-download SHA-256-verified model weights from Hugging Face Hub (default: leverage-computer/lacuna).",
     )
     p.add_argument("--repo", default=None, help="Hugging Face model repo ID (default: leverage-computer/lacuna; override via LACUNA_HF_REPO).")
-    p.add_argument("--revision", default=None, help="Pinned git commit SHA or tag (default: pinned v8 commit).")
+    p.add_argument("--revision", default=None, help="Pinned git commit SHA or tag (default: pinned v9 commit).")
     p.add_argument("--variant", default="int8", choices=["int8", "fp32"], help="Weight variant to download (default: int8 ~308 MB).")
-    p.add_argument("--dest", type=Path, default=None, help="Destination directory (default: ~/.cache/lacuna/v8_onnx).")
+    p.add_argument("--dest", type=Path, default=None, help="Destination directory (default: ~/.cache/lacuna/v9_onnx).")
     args = p.parse_args(argv)
     from lacuna.onnx_crf_engine import download_model_bundle
 
@@ -158,10 +163,12 @@ def _run_serve_loop(shield: Lacuna) -> int:
         req_id = req.get("id")
         text = req["text"]
         is_block = req.get("mode") == "block"
+        raw_ctx = req.get("context")
+        context = raw_ctx if isinstance(raw_ctx, str) else None
         policy = block_policy if is_block else redact_policy
 
         try:
-            dec = shield.scan(text, policy)
+            dec = shield.scan(text, policy, context=context)
             findings = [asdict(f) for f in dec.audit_findings]
             if is_block and dec.action == "block":
                 payload: dict[str, object] = {
@@ -228,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
     json_results: list[dict[str, object]] = []
 
     for source_name, content in inputs:
-        dec = shield.scan(content, policy)
+        dec = shield.scan(content, policy, context=args.context)
 
         # Default mode: fail-fast immediately on the first detected secret!
         if not args.redact and dec.action == "block":

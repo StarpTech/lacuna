@@ -1,6 +1,6 @@
 {
   "name": "@lacuna/opencode-plugin",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Pre-inference secret guard for OpenCode CLI (TUI) and OpenCode Desktop (GUI): keeps a warm local Lacuna pure-neural worker (~6-15 ms) running per session with interactive in-editor confirmation.",
   "type": "module",
   "license": "Apache-2.0",

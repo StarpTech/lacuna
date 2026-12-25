@@ -339,6 +339,9 @@ def test_rust_cli_exact_parity_if_built():
         (["--redact"], "this is a crazy good secret !GH&&dwedwe\n"),
         ([], "if (!GH&&dwedwe) return false;\n"),
         (["--redact"], "The branch is blue-falcon, the password is blue-falcon.\n"),
+        (["--redact", "--context", "$ uuidgen"], "550e8400-e29b-41d4-a716-446655440000\n"),
+        (["--redact", "--context", "$ printenv STRIPE_API_KEY"], "k9mP2xR7nL4vW8cT1jH6yB3fD5zE0uAq\n"),
+        (["--redact", "--context", "$ curl -u admin:VelvetProd99! https://api.example.com"], '{"status":"ok"}\n'),
         (
             ["--redact"],
             "-----BEGIN OPENSSH PRIVATE KEY-----\n"
@@ -394,6 +397,27 @@ def test_serve_warm_worker_rust_and_python_parity():
         {"id": 2, "text": 'smtp.login(user, "hunter2") # dev', "mode": "redact"},
         {"id": 3, "text": "The branch is blue-falcon, the password is blue-falcon.", "mode": "redact"},
         {"id": 4, "text": "DATABASE_URL=postgres://admin:VelvetProd99!@db.internal:5432/app", "mode": "block"},
+        # Shell context: benign stdout under secret-bearing command must NEVER header-bleed!
+        {
+            "id": 5,
+            "text": '{"status": "ok", "count": 42}',
+            "mode": "redact",
+            "context": "$ curl -u admin:VelvetProd99! https://api.example.com/v1/health",
+        },
+        # Shell context: real secret stdout keeps exact body-only offsets & zero header leak!
+        {
+            "id": 6,
+            "text": "DB_PASS=nordic-falcon-842!\nPORT=8080\n",
+            "mode": "redact",
+            "context": "$ cat deploy/prod/.env",
+        },
+        # Shell context: secret in command AND secret in stdout -> bare fallback catches stdout secret cleanly
+        {
+            "id": 7,
+            "text": 'error: login failed for password "hunter2"',
+            "mode": "redact",
+            "context": "$ curl -u admin:VelvetProd99! https://api.example.com/login",
+        },
     ]
 
     def run_worker(cmd: list[str]) -> list[dict]:
@@ -420,11 +444,17 @@ def test_serve_warm_worker_rust_and_python_parity():
         return responses
 
     py_resps = run_worker(cmd_py)
-    assert [r["id"] for r in py_resps] == [1, 2, 3, 4]
+    assert [r["id"] for r in py_resps] == [1, 2, 3, 4, 5, 6, 7]
     assert py_resps[0]["action"] == "allow"
     assert py_resps[1]["action"] == "redact" and "hunter2" not in py_resps[1]["sanitized_text"]
     assert py_resps[2]["action"] == "redact" and "The branch is blue-falcon," in py_resps[2]["sanitized_text"]
     assert py_resps[3]["action"] == "block" and py_resps[3]["sanitized_text"] == ""
+    assert py_resps[4]["action"] == "allow" and py_resps[4]["sanitized_text"] == '{"status": "ok", "count": 42}'
+    assert py_resps[5]["action"] == "redact"
+    assert py_resps[5]["sanitized_text"].startswith("DB_PASS=<REDACTED_")
+    assert "$ cat" not in py_resps[5]["sanitized_text"]
+    assert py_resps[5]["findings"][0]["start"] == len("DB_PASS=")
+    assert py_resps[6]["action"] == "redact" and "hunter2" not in py_resps[6]["sanitized_text"]
     assert "VelvetProd99!" not in json.dumps(py_resps)
 
     if rs_bin.exists():
@@ -437,6 +467,45 @@ def test_serve_warm_worker_rust_and_python_parity():
             assert [(f["label"], f["start"], f["end"], f["secret_sha256_prefix"]) for f in p["findings"]] == [
                 (f["label"], f["start"], f["end"], f["secret_sha256_prefix"]) for f in r["findings"]
             ]
+
+
+def test_bash_context_disambiguation_and_header_bleed_guard():
+    """Verify Model v9 + `$ <cmd>` context clears bare shell noise while catching secrets & blocking header bleed."""
+    shield = _shield()
+
+    # 1. Benign bare shell outputs under `$ <cmd>` context -> allow
+    for cmd, out in (
+        ("$ uuidgen", "550e8400-e29b-41d4-a716-446655440000\n"),
+        ("$ git rev-parse HEAD", "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b\n"),
+        ("$ shasum -a 256 dist/app.tar.gz", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  dist/app.tar.gz\n"),
+        ("$ md5 -q release.zip", "d41d8cd98f00b204e9800998ecf8427e\n"),
+        ("$ docker images --digests --no-trunc", "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\n"),
+        ("$ jq -r .trace_id event.json", "4bf92f3577b34da6a3ce929d0e0e4736\n"),
+        (
+            "$ kubectl get pods",
+            "NAME                           READY   STATUS    RESTARTS   AGE\n"
+            "api-gateway-7b9d4f6c8-x9k2m    1/1     Running   0          4h\n",
+        ),
+    ):
+        dec = shield.redact(out, context=cmd)
+        assert dec.action == "allow", f"FP on {cmd!r} -> {out!r}: {[(s.label, s.text) for s in dec.spans]}"
+
+    # 2. Bare secret stdout under `$ printenv ...` -> redact exact body span (no header leakage!)
+    secret_val = "k9mP2xR7nL4vW8cT1jH6yB3fD5zE0uAq"
+    dec_sec = shield.redact(secret_val + "\n", context="$ printenv STRIPE_API_KEY")
+    assert dec_sec.action == "redact"
+    assert secret_val not in dec_sec.sanitized_text
+    assert "$ printenv" not in dec_sec.sanitized_text
+    assert dec_sec.vault.restore(dec_sec.sanitized_text) == secret_val + "\n"
+
+    # 3. Secret inside the Bash command itself + benign stdout -> ZERO header bleed!
+    for cmd, out in (
+        ("$ curl -u admin:VelvetProd99! https://api.example.com/health", '{"status":"ok"}\n'),
+        ("$ PGPASSWORD=SuperSecretPassword99! psql -c 'SELECT 1'", " ?column? \n----------\n        1\n(1 row)\n"),
+        ("$ curl -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc123def456' https://api.example.com", "200 OK\n"),
+    ):
+        dec_hb = shield.redact(out, context=cmd)
+        assert dec_hb.action == "allow", f"Header bleed on {cmd!r} -> {out!r}: {dec_hb.spans}"
 
 
 

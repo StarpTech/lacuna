@@ -6,6 +6,7 @@ import {
   createWorkerState,
   describeToolTarget,
   extractReadLineOffset,
+  extractShellContext,
   extractToolOutputText,
   filterSessionAllowed,
   formatEngineStatus,
@@ -207,10 +208,11 @@ export function register(on, options = {}) {
       (state.mode === 'ask' && !state.isInteractive && state.headlessAction === 'block')
         ? 'block'
         : 'redact'
-    let scan = await scanWithLacuna($, bin, outputText, state.worker, scanMode)
+    const shellCtx = extractShellContext(e)
+    let scan = await scanWithLacuna($, bin, outputText, state.worker, scanMode, shellCtx)
     let { activeFindings, shouldAct } = filterSessionAllowed(scan, allowedHashes)
     if (!shouldAct && scanMode === 'block' && scan.action !== 'allow' && outputText.length > 1500) {
-      scan = await scanWithLacuna($, bin, outputText, state.worker, 'redact')
+      scan = await scanWithLacuna($, bin, outputText, state.worker, 'redact', shellCtx)
       ;({ activeFindings, shouldAct } = filterSessionAllowed(scan, allowedHashes))
     }
     if (!shouldAct) return out
@@ -276,6 +278,7 @@ export function register(on, options = {}) {
         outputText,
         allowedHashes,
         state.worker,
+        shellCtx,
       )
       if (redacted.changed) {
         stats.redacted += 1

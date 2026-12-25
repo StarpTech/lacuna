@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlsplit
 
 SERVER_NAME = "lacuna"
-SERVER_VERSION = "1.2.0"
+SERVER_VERSION = "1.3.0"
 SUPPORTED_PROTOCOL_VERSION = "2025-06-18"
 
 MIN_SCAN_LENGTH = 4
@@ -218,7 +218,11 @@ class WarmLacunaClient:
         }
 
     def scan(
-        self, text: str, count_stat: bool = True, mode: str = "redact"
+        self,
+        text: str,
+        count_stat: bool = True,
+        mode: str = "redact",
+        context: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         payload = text[:MAX_SCAN_CHARS] if len(text) > MAX_SCAN_CHARS else text
         scan_mode = "block" if mode == "block" else "redact"
@@ -236,10 +240,14 @@ class WarmLacunaClient:
                     req_id = self._next_id
                     self._next_id += 1
                     try:
-                        req_line = json.dumps(
-                            {"id": req_id, "text": payload, "mode": scan_mode},
-                            ensure_ascii=False,
-                        )
+                        req_obj: Dict[str, Any] = {
+                            "id": req_id,
+                            "text": payload,
+                            "mode": scan_mode,
+                        }
+                        if context:
+                            req_obj["context"] = context
+                        req_line = json.dumps(req_obj, ensure_ascii=False)
                         self._proc.stdin.write(req_line + "\n")
                         self._proc.stdin.flush()
                         resp_line = self._proc.stdout.readline()
@@ -574,6 +582,26 @@ def _extract_line_offset(tool_input: Any) -> int:
     return 1
 
 
+def extract_shell_context(tool_input: Any) -> Optional[str]:
+    """Build a 1-line `$ <cmd>` context header ONLY for shell/Bash tool calls."""
+    if not isinstance(tool_input, dict):
+        return None
+    for non_shell_key in ("file_path", "filePath", "url"):
+        val = tool_input.get(non_shell_key)
+        if isinstance(val, str) and val.strip():
+            return None
+    for key in ("command", "cmd"):
+        v = tool_input.get(key)
+        if isinstance(v, str) and v.strip():
+            lines = v.strip().splitlines()
+            first = " ".join(lines[0].split()) if lines else ""
+            if not first:
+                return None
+            capped = first[:118].rstrip() if len(first) > 118 else first
+            return f"$ {capped}" if capped else None
+    return None
+
+
 def _sanitize_short_snippet(raw: str, client: Optional[WarmLacunaClient]) -> str:
     first = " ".join(raw.splitlines()[0].split()) if raw.splitlines() else ""
     if not first:
@@ -871,8 +899,10 @@ class LacunaMcpServer:
             )
             else "redact"
         )
+        tool_input = args.get("tool_input")
+        shell_ctx = extract_shell_context(tool_input)
         try:
-            scan = self.client.scan(output_text, mode=scan_mode)
+            scan = self.client.scan(output_text, mode=scan_mode, context=shell_ctx)
         except Exception as exc:
             return self._tool_text_result(
                 {
@@ -898,7 +928,9 @@ class LacunaMcpServer:
         allowed = self._session_allowlist(session_id)
         active_findings, should_act = filter_session_allowed(scan, allowed)
         if not should_act and scan_mode == "block" and scan["action"] != "allow" and len(output_text) > 1500:
-            full_scan = self.client.scan(output_text, count_stat=False, mode="redact")
+            full_scan = self.client.scan(
+                output_text, count_stat=False, mode="redact", context=shell_ctx
+            )
             if full_scan is not None:
                 scan = full_scan
                 active_findings, should_act = filter_session_allowed(scan, allowed)
@@ -908,7 +940,6 @@ class LacunaMcpServer:
         with self._state_lock:
             self._stats["secrets_detected"] += max(1, len(active_findings))
         summary = summarize_findings(active_findings)
-        tool_input = args.get("tool_input")
         target_desc = describe_tool_target(tool_name, tool_input, self.client)
         base_line = _extract_line_offset(tool_input)
         has_spans_to_redact = scan["sanitized_text"] != output_text

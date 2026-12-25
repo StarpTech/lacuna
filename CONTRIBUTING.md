@@ -31,7 +31,7 @@ make test
    ```
    confirming **0 exact SHA-256 overlaps** across all locked evaluation suites.
 3. **Keep the Runtime Minimal & CLI-First:**
-   The live runtime serves a **single `308.4 MB` outlier-safe QAT INT8 `mmBERT-base` ONNX model** (`checkpoints/v8_onnx`, including the exact-FP32 `Char-CNN`, Learned CRF, Sub-Token UTF-8 Byte-Boundary Head, and outlier `mlp/Wo` layers, quantized with `reduce_range=True` for cross-CPU x86_64 AVX2/VNNI & ARM64 parity) with 4 core Python packages (zero PyTorch) plus a standalone `21 MB` native Rust binary (`rust-cli/`), exposing a Unix-pipeable CLI (fail-fast exit `1` by default; `--redact` for sanitized `stdout`). Do not introduce HTTP servers or heavy runtime frameworks into core dependencies—keep training-only tools under `[project.optional-dependencies].train`.
+   The live runtime serves a **single `308.3 MB` outlier-safe QAT INT8 `mmBERT-base` ONNX model** (`checkpoints/v9_onnx`, including the exact-FP32 `Char-CNN`, Learned CRF, Sub-Token UTF-8 Byte-Boundary Head, and outlier `mlp/Wo` layers, quantized with `reduce_range=True` for cross-CPU x86_64 AVX2/VNNI & ARM64 parity) with 4 core Python packages (zero PyTorch) plus a standalone `21 MB` native Rust binary (`rust-cli/`), exposing a Unix-pipeable CLI (fail-fast exit `1` by default; `--redact` for sanitized `stdout`). Do not introduce HTTP servers or heavy runtime frameworks into core dependencies—keep training-only tools under `[project.optional-dependencies].train`.
 
 ---
 
@@ -47,15 +47,15 @@ Found a false positive (benign snippet mistakenly blocked/redacted) or a false n
 On an Apple Silicon Mac (32 GB+ recommended; 64 GB runs a full cycle in ~20 min):
 ```bash
 # 1. Build a strictly eval-disjoint, de-poisoned dataset
-PYTHONPATH=src:. .venv/bin/python -u src/training/run_gen17_mmbert_base.py --phase data
+PYTHONPATH=src:. .venv/bin/python -u src/training/run_gen18_context.py --phase data
 
 # 2. Verify SHA-256 suite_manifest.json integrity & 0 eval overlap across all 18 locked suites
-lacuna benchmark --check-leakage --train-file data/gen17_pure_train.jsonl
+lacuna benchmark --check-leakage --train-file data/gen18_context_train.jsonl
 
-# 3. Train mmBERT-base (BF16 + exact 7-bit QAT + L2-SP polish) & export same-basin soup to v8_onnx
-PYTHONPATH=src:. .venv/bin/python -u src/training/run_gen17_mmbert_base.py --phase all --no-kd
+# 3. Train 7-bit LwF-QAT tool-context polish & export 50/50 soup to v9_onnx
+PYTHONPATH=src:. .venv/bin/python -u src/training/run_gen18_context.py --phase all
 
-# 4. Run full 18-suite benchmark & automated retain/drop regression gate (vs eval/v8_baseline_audit.json)
+# 4. Run full 18-suite benchmark & automated retain/drop regression gate (vs eval/v9_baseline_audit.json)
 make gate-run
 ```
 
@@ -63,7 +63,7 @@ make gate-run
 
 ## Pull Request Checklist
 
-- [ ] `make test` passes (all 156 zero-xfail unit, syntax-preservation, hard-negative, newline-invariance, symbol-contrastive, 10-class contrastive-pair, FP32/INT8 & per-tensor cross-CPU parity, fail-fast block, SDPA graph cleanup, clean-codebase, adversarial, regression-gate, installer & Rust parity tests)
+- [ ] `make test` passes (all 159 zero-xfail unit, syntax-preservation, hard-negative, newline-invariance, symbol-contrastive, 10-class contrastive-pair, Bash context & header-bleed, FP32/INT8 & per-tensor cross-CPU parity, fail-fast block, SDPA graph cleanup, clean-codebase, adversarial, regression-gate, installer & Rust parity tests)
 - [ ] `make benchmark-fast` and `make benchmark-x9` (or `make gate` for model changes) show no accuracy, syntax, or latency regressions
 - [ ] `make check-leakage` passes (`0 overlaps` + valid `eval/suite_manifest.json`) if any training data or eval suite was modified
 - [ ] No real secrets, credentials, or large checkpoint/dataset blobs are committed (check `git status`)
