@@ -47,6 +47,7 @@ s b { display: block; margin: -1px; padding: 1px calc(.06em + 1px); background: 
 .score span { display: block; margin-top: 1.4em; font-size: clamp(16px, 1.6vw, 24px); line-height: 1.3; }
 /* Our number is cut from the same pattern as the window above. */
 .us b { padding: .04em .07em .04em 0; font-size: min(33vw, 600px); background: #3d56e8 url(tint.svg) 0 0 / 360px; background-clip: text; -webkit-background-clip: text; color: transparent; }
+.us { flex: none; } /* A narrower box would slice the 5, because the pattern stops at its edge. */
 .them b { color: #5d6175; }
 .them span { color: var(--soft); }
 .src { margin-top: clamp(40px, 4.5vw, 72px); color: var(--soft); font-size: 15px; }
@@ -108,19 +109,26 @@ footer a { padding-block: 8px; }
 
   .proof, .install, .demo { padding-top: 64px; }
   .proof, .demo { padding-bottom: 64px; }
-  /* Zoom into the dialog, which would be unreadable at full width. */
-  .shot div { aspect-ratio: 960 / 700; border-radius: 12px; }
-  .shot div img { width: calc(100% * 2000 / 960); margin: calc(-100% * 424 / 960) 0 0 calc(-100% * 520 / 960); }
+  /* Install first, pictures after. */
+  .demo { display: flex; flex-direction: column; }
+  .examples { order: 1; gap: 40px; margin: 48px -12px 0; }
+  .config figcaption { margin: 0 12px 16px; }
+  /* Only the dialog, and only the panel down to its mode buttons: the rest is too small to read. */
+  .shot div { aspect-ratio: 880 / 622; border-radius: 12px; }
+  .shot div img { width: calc(100% * 2000 / 880); margin: calc(-100% * 462 / 880) 0 0 calc(-100% * 560 / 880); }
+  .config div { aspect-ratio: 674 / 364; border-radius: 12px; }
+  .src a, #plug-docs { display: inline-block; padding-block: 11px; }
+  #plug-note:empty { display: none; }
   .under p, .src { text-wrap: pretty; }
   h2 { font-size: 38px; }
   .score { gap: 20px; }
-  .us b { font-size: 45vw; }
+  .us b { font-size: 40vw; }
   .them b { font-size: 19vw; }
   .score span { max-width: 9.5em; font-size: 16px; }
   .cmd { gap: 8px; padding: 8px 8px 8px 16px; }
   #copy, .copy { min-width: 84px; padding: 0 16px; }
-  .tabs { gap: 8px 18px; margin-bottom: 16px; }
-  .tabs button { gap: 7px; padding-block: 6px 8px; font-size: 15.5px; }
+  .tabs { gap: 8px min(18px, 3.2vw); margin-bottom: 0; }
+  .tabs button { gap: 7px; min-height: 46px; padding-block: 10px; font-size: 15.5px; }
   .tabs img { width: 19px; height: 19px; }
   footer { gap: 0 24px; }
   footer a { padding-block: 11px; }
