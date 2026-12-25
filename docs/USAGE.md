@@ -15,7 +15,7 @@ Common installer flags:
 ```bash
 # Pin an exact release tag and install system-wide
 curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | \
-  sh -s -- --version v1.1.2 --install-dir /usr/local/bin
+  sh -s -- --version v1.2.0 --install-dir /usr/local/bin
 
 # Install binary only (manage model weights separately via LACUNA_MODEL_DIR)
 curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | \
@@ -162,7 +162,7 @@ blocked = guard.scan(original, PolicyConfig(mode=ActionMode.BLOCK))
 assert blocked.action == "block"
 ```
 
-> **Optional Git `pre-commit` Hook:** Lacuna’s focus is pre-inference agent guarding rather than whole-repo commit scanning, though [.pre-commit-hooks.yaml](../.pre-commit-hooks.yaml) remains available if you also want a local `pre-commit` check (`rev: v1.1.2`).
+> **Optional Git `pre-commit` Hook:** Lacuna’s focus is pre-inference agent guarding rather than whole-repo commit scanning, though [.pre-commit-hooks.yaml](../.pre-commit-hooks.yaml) remains available if you also want a local `pre-commit` check (`rev: v1.2.0`).
 
 ---
 
@@ -177,26 +177,23 @@ Both `lacuna` (Python) and `lacuna` (native Rust) support the same Unix-pipeable
 | `cat huge.log \| lacuna --redact` | **Pipeable redaction (`-r`):** automatically uses overlapping sliding windows on large files (`>512` tokens) and prints surgically redacted text (`<REDACTED_LABEL_N>`) to `stdout`. | `0` |
 | `echo '...' \| lacuna -r --json` | **Structured JSON output:** returns `action`, `sanitized_text`, `latency_ms`, and SHA-256 `findings` (never raw secrets). | `0` (or `1` if blocked without `-r`) |
 | `lacuna -t "inline text" -r` | Scan an inline string directly instead of stdin/files. | `0` |
-| `lacuna --serve` | **Persistent warm NDJSON worker:** loads ONNX Runtime once, emits `{"ready":true,"version":"..."}`, and serves `{"id":1,"text":"...","mode":"redact"\|"block"}` requests over stdin/stdout in `~6–15 ms` until EOF (used by the native Claude Code plugin and non-Python harnesses). | `0` |
+| `lacuna --serve` | **Persistent warm NDJSON worker:** loads ONNX Runtime once, emits `{"ready":true,"version":"..."}`, and serves `{"id":1,"text":"...","mode":"redact"\|"block"}` requests over stdin/stdout in `~6–15 ms` until EOF (used by the native Claude Code, Codex, and OpenCode plugins and custom harnesses). | `0` |
 | `lacuna --onnx-file model.onnx` | Use exact FP32 ONNX weights (`1,179 MB`) instead of default `308.4 MB` QAT INT8. | `0` / `1` |
 | `lacuna --backend torch --device mps` | Use optional PyTorch GPU/MPS backend (requires `lacuna-scanner[torch]`). | `0` / `1` |
 | `lacuna download` | Pre-download SHA-256-verified ONNX + CRF bundle from Hugging Face (`leverage-computer/lacuna`, pinned `v8` revision; pass `--variant fp32` for exact FP32 weights) into `~/.cache/lacuna/v8_onnx`. | `0` |
 | `lacuna benchmark --suites fast --compare betterleaks,gitleaks` | Run reproducible benchmarks against static scanners. | `0` |
 
-### Environment Variables
-* `LACUNA_MODEL_DIR` — Custom path to an ONNX + CRF model bundle directory.
-* `LACUNA_ONNX_FILE` — Override ONNX filename (`model_int8.onnx` or `model.onnx`).
-* `LACUNA_HF_REPO` / `LACUNA_HF_REVISION` — Hugging Face Hub repo & pinned revision SHA for auto-download.
-
 ---
 
-## Runtime Cache & Environment Variables
+## Environment Variables & Runtime Cache
 
 On first load, Lacuna automatically writes a pre-optimized FlatBuffers `.ort` graph and a shared binary BPE table (`LTOK` v1) to `~/.cache/lacuna/runtime_cache/` (auto-pruned to the 4 newest entries per type), keeping tokenizer load to `~0.5 ms` and avoiding ONNX graph re-optimization on subsequent runs.
 
 | Variable | Effect |
 | :--- | :--- |
-| `LACUNA_MODEL_DIR` | Override the model bundle directory (`v8_onnx`). |
+| `LACUNA_MODEL_DIR` | Override the model bundle directory (default: `~/.cache/lacuna/v8_onnx`). |
+| `LACUNA_ONNX_FILE` | Override the ONNX filename (`model_int8.onnx` or `model.onnx`). |
+| `LACUNA_HF_REPO` / `LACUNA_HF_REVISION` | Override the Hugging Face Hub repo or pinned revision SHA for auto-download. |
 | `LACUNA_CACHE_DIR` | Override the derived runtime cache directory (default: `${XDG_CACHE_HOME:-~/.cache}/lacuna/runtime_cache`). |
 | `LACUNA_NO_CACHE=1` | Disable derived `.ort` / `LTOK` runtime caching and load `model_int8.onnx` + `tokenizer.json` directly. |
 | `LACUNA_CHUNK_WORKERS` | Override parallel worker thread count for multi-chunk scans (`>512` tokens; default scales up to `min(16, cpu_count)`). |

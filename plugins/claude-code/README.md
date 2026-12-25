@@ -29,7 +29,7 @@ Raw secret values are never printed in dialogs, logs, or status messages—only 
 ## Prerequisites
 
 1. **Claude Code `v2.1.287+`** (`claude --version`)
-2. **Local `lacuna` binary** (`v1.1.2+`):
+2. **Local `lacuna` binary** (`v1.2.0+` for warm `lacuna --serve`):
    ```bash
    curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh
    ```

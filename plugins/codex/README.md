@@ -28,7 +28,7 @@ Raw secret values are never shown in elicitation dialogs, block reasons, or stat
 ## Prerequisites
 
 1. **OpenAI Codex CLI / Codex Desktop** with plugins and hooks enabled
-2. **Local `lacuna` binary** (`v1.1.2+`; `lacuna --serve` recommended for warm `~6–15 ms` latency):
+2. **Local `lacuna` binary** (`v1.2.0+`; `lacuna --serve` recommended for warm `~6–15 ms` latency):
    ```bash
    curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh
    ```

@@ -5,9 +5,9 @@
   <img src="docs/assets/logo-light.svg" alt="Lacuna" height="64">
 </picture>
 
-### A fast local guard that keeps secrets out of your AI sessions.
+### Secret scanning, built for AI agents.
 
-Block or surgically redact secrets in prompts, file reads, shell outputs, and tool responses **before they leave for your inference provider**. **~6-15 ms on Apple Silicon CPU**, fully offline, zero regex, zero allowlists.
+Block or surgically redact secrets in prompts, file reads, shell outputs, and tool responses **before they leave for your inference provider**. Runs locally in **~6-15 ms on CPU**, fully offline, with zero regexes and zero allowlists.
 
 <a href="https://leverage.computer/"><img src="https://leverage.computer/icon.svg" alt="" height="20" align="texttop"></a>&nbsp; Made by the team at **[Leverage](https://leverage.computer/)**, the AI-native operating system for startups
 
@@ -17,95 +17,73 @@ Block or surgically redact secrets in prompts, file reads, shell outputs, and to
 [![Runtime](https://img.shields.io/badge/model-308%20MB%20ONNX%20%7C%20CPU-16a34a?style=flat-square)](docs/ARCHITECTURE.md)
 [![License](https://img.shields.io/badge/license-Apache%202.0-5a5d69?style=flat-square)](LICENSE)
 
-[Quick Start](#quick-start) · [Why Lacuna](#why-lacuna) · [Benchmarks](#benchmarks) · [Docs](#documentation)
+[Quick Start](#quick-start) · [Plugins](#2-plug-into-your-ai-agent) · [Benchmarks](#benchmarks) · [Docs](#documentation)
 
 </div>
 
 ---
 
-## The Problem
-
-By the time a pre-commit hook runs, an AI coding agent has already read `.env`, inspected `env` or `curl -v` output, or received a pasted stack trace, sending those secrets straight to the inference provider and session logs.
-
-Traditional repo scanners rely on hundreds of regexes and entropy thresholds built for static commits. Put them in front of a live agent session and they break down: turn rules up and they drown sessions in false alarms on trace IDs, UUIDs, commit SHAs, and placeholders; turn them down and they miss plain passwords, non-English messages, and secrets buried in natural prose or tool outputs.
-
 ## Why Lacuna
 
-Lacuna sits at the **pre-inference boundary** (before prompts, file reads, or tool outputs enter the session sent to an LLM provider), replacing every regex and allowlist with a single **308 MB neural model** (`mmBERT-base`, `112M` active parameters) trained to read context.
+Pre-commit hooks run too late. By the time you commit, an AI coding agent has already read `.env`, inspected `env` or `curl -v` output, or received a pasted stack trace, sending those secrets straight to the inference provider.
 
-* **Catches what pattern matching misses:** Plain passwords (including symbol-leading secrets like `!GH&&dwedwe`), API keys, connection URIs, private keys, and financial PII across **8+ languages** (`EN, DE, FR, ES, PT, JA, ZH, KO`), invariant to piped trailing newlines (`echo '...' | lacuna`).
-* **Ignores lookalikes automatically:** Leaves `${ENV_VAR}` templates, `package-lock.json` checksums, password hashes (`bcrypt`, `argon2`, `PBKDF2`, LDAP `{SSHA}`), Stripe test cards, boolean/shell expressions, password-reset notices, Kubernetes `ConfigMap` base64 payloads, SaaS `APP_ID` / `we_` / `evt_` IDs, generic JSON `"id"` fields (UUIDs, 40-hex Git SHAs, 32-char IDs), SQL `INSERT` UUIDs, Markdown checklist UUIDs, abbreviated tags (`cus:`, `org:`), share/profile URLs, `<@...>` mentions, and multilingual entity/commit prose untouched, hitting **0.0% false alarms** on Betterleaks' edge cases, **0.0%** on hard lookalikes (`X7`), and **0.4%** on real GitHub code (`CredData`). Completely bare single tokens with zero surrounding context can still be flagged conservatively.
-* **Redacts without breaking your code:** A learned byte-boundary head trims secrets to the exact byte while keeping quotes, commas, semicolons, and brackets intact (**100.0%** valid JSON, YAML, TOML, Python, XML, and SQL across 140 files after redaction, **100.0% Span F1 / 98.0% Exact Span F1**).
-* **Built for agent harnesses & sessions, 100% offline:** Runs warm in **~6-15 ms** on Apple M5 Pro (`11.4 ms` Core-4 median, effectively invisible next to a multi-second LLM turn) via a **21 MB** standalone binary (macOS & Linux) or in-process Python SDK with a reversible `RedactionVault`. No GPU, no cloud calls, and raw secrets never reach logs.
+Regex scanners were built for static repos, not live agent sessions: crank rules up and they flood sessions with false alarms on UUIDs, trace IDs, and commit SHAs; turn them down and they miss plain passwords and prose. Lacuna replaces every regex and allowlist with a single **308 MB local neural model** that reads context:
+
+* **Catches what regex misses:** Plain passwords (including symbol-leading values like `!GH&&dwedwe`), API keys, connection URIs, private keys, and financial PII across **8+ languages** (`EN, DE, FR, ES, PT, JA, ZH, KO`).
+* **Quiet on lookalikes:** Ignores `${ENV_VAR}` templates, lockfile checksums, password hashes, UUIDs, commit SHAs, test cards, and resource IDs automatically (**0.4%** false alarms on real GitHub code, **0.0%** on hard lookalikes).
+* **Redacts without breaking syntax:** Trims secrets to the exact UTF-8 byte so quotes, commas, and brackets stay intact (**100%** valid JSON, YAML, TOML, Python, XML, and SQL after redaction).
+* **Fast & 100% offline:** Runs warm in **~6-15 ms** on Apple Silicon CPU via a **21 MB** standalone binary (macOS & Linux) or zero-PyTorch Python SDK. No GPU, no cloud calls, and raw secrets never reach logs.
 
 ---
 
 ## Quick Start
 
-Install the standalone binary (macOS & Linux, no Python or GPU required):
+### 1. Install the binary
+
+macOS and Linux, no Python or GPU required:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh
 ```
 
-### Block leaks by default
+### 2. Plug into your AI agent
 
-Lacuna exits `1` immediately when it detects a secret and writes nothing to `stdout`. Clean text passes straight through.
-
-```bash
-echo 'smtp.login(user, "hunter2")' | lacuna
-# stderr -> [lacuna] BLOCKED (<stdin>): detected GENERIC_PASSWORD_SECRET sha256=f52fbd32b2b3b86f (4.3ms)
-# exit   -> 1
-```
-
-### Surgically redact with `--redact` (`-r`)
-
-Replace only the secret value and keep surrounding code, quotes, and prose intact (exits `0`):
+Native plugins keep a single warm `lacuna --serve` worker running per session (`~6-15 ms` per scan) and ask right in your editor whether to **redact**, **continue (false positive)**, or **block** before anything leaves for the provider. Install directly from GitHub:
 
 ```bash
-echo '{"password": "nordic-falcon-842!", "host": "db.internal"}' | lacuna --redact
-# stdout -> {"password": "<REDACTED_GENERIC_PASSWORD_SECRET_1>", "host": "db.internal"}
-```
+# Claude Code (CLI, Claude Desktop Code tab, VS Code)
+claude plugin marketplace add leverage-computer/lacuna && claude plugin install lacuna@lacuna
 
-Drop it right in front of your inference calls, shell pipes, or agent hooks:
+# OpenAI Codex (CLI & Desktop; approve hooks once in /hooks)
+codex plugin marketplace add leverage-computer/lacuna && codex plugin add lacuna@lacuna
 
-```bash
-cat prompt.txt | lacuna && run-my-agent prompt.txt
-git diff | lacuna --redact | claude -p "Review my changes"
-cat debug.log | lacuna --redact | llm "Explain why auth failed"
-```
-
-### Native Plugins (Claude Code, OpenAI Codex & OpenCode)
-
-Install Lacuna's native plugin for **Claude Code** (`claude >= 2.1.287`; CLI terminal, Claude Desktop Code tab, and VS Code):
-
-```bash
-claude plugin marketplace add leverage-computer/lacuna
-claude plugin install lacuna@lacuna
-```
-
-Install Lacuna's native plugin for **OpenAI Codex** (Codex CLI & Codex Desktop; approve the bundled hooks once in `/hooks` or **Settings > Hooks**):
-
-```bash
-codex plugin marketplace add leverage-computer/lacuna
-codex plugin add lacuna@lacuna
-```
-
-Install Lacuna's native plugin for **OpenCode** (OpenCode CLI TUI & OpenCode Desktop GUI):
-
-```bash
+# OpenCode (CLI TUI & Desktop GUI)
 opencode plugin add 'github:leverage-computer/lacuna#main::path:plugins/opencode'
 ```
 
-When Lacuna detects a secret in a prompt or tool output before inference, all three plugins ask right in the editor whether to **redact & continue**, mark it **Continue (false positive)** for the session, or **block / withhold** before anything leaves for the inference provider, while keeping a single persistent `lacuna --serve` worker warm per session (`~6-15 ms` per scan). See **[plugins/claude-code/README.md](plugins/claude-code/README.md)**, **[plugins/codex/README.md](plugins/codex/README.md)**, and **[plugins/opencode/README.md](plugins/opencode/README.md)**.
+### 3. Or use from the CLI and shell pipes
 
-> Integrating into a custom **agent harness** (warm in-process Python SDK + reversible redaction vault), older Claude Code `UserPromptSubmit` hooks, **Docker**, or **Homebrew**? See **[docs/USAGE.md](docs/USAGE.md)**.
+By default Lacuna blocks leaks (exits `1`, prints nothing to `stdout`, logs only a SHA-256 prefix to `stderr`). Add `--redact` (`-r`) to sanitize in place (exits `0`):
+
+```bash
+# Fail-fast block (exits 1)
+echo 'smtp.login(user, "hunter2")' | lacuna
+
+# Surgical redaction (exits 0)
+echo '{"password": "nordic-falcon-842!", "host": "db.internal"}' | lacuna --redact
+# -> {"password": "<REDACTED_GENERIC_PASSWORD_SECRET_1>", "host": "db.internal"}
+
+# Pipe context safely into any CLI agent
+git diff | lacuna --redact | claude -p "Review my changes"
+```
+
+> Using a custom **agent harness** (warm Python SDK + reversible `RedactionVault`), **Docker**, **Homebrew**, or shell hooks? See **[docs/USAGE.md](docs/USAGE.md)**.
 
 ---
 
 ## Benchmarks
 
-Evaluated head-to-head against official `betterleaks v2` and `gitleaks 8.30` binaries on locked test suites with **zero training overlap**. Higher **F1** means better overall accuracy; lower **False Alarms** means less noise on clean text.
+Evaluated head-to-head against `gitleaks 8.30` and `betterleaks v2` on locked suites with **zero training overlap**:
 
 | Benchmark | Gitleaks (`F1`) | Betterleaks (`F1`) | **Lacuna (`F1`)** | **Lacuna False Alarms** |
 | :--- | :---: | :---: | :---: | :---: |
@@ -116,15 +94,13 @@ Evaluated head-to-head against official `betterleaks v2` and `gitleaks 8.30` bin
 | **Blind Context Secrets** (`X6`, `n=219`) | n/a | 39.6% | **98.9%** | **0.0%** *(vs 4.0%)* |
 | **Blind Hard Lookalikes** (`X7`, `n=464`) | n/a | 85.7% | **100.0%** | **0.0%** *(vs 5.2%)* |
 
-Across all **18 locked suites**, Lacuna `v1.1.2` (`Model v8`, `mmBERT-base`) reaches new all-time records across **81.56% Blind-7 Macro F1** (`94.4%` on multi-KB `CredDetX`, `68.8%` / `0.4%` FPR on `UM-DLP` PCI-DSS, `98.9%` / `0.0%` FPR on `X6` context secrets, `100.0%` / `0.0%` FPR on `X7` lookalikes), **89.17% All-16 Macro F1**, **73.27% All-16 Exact Span F1**, **97.6% X9 Chat/IDs F1** (`100.0%` recall, `4.0%` FPR, `0` span splits), **98.0% X10 10-Class Contrastive Pairs F1** (`96.0%` Strict Pair Accuracy, `100%` recall across all 10 classes), and **100.0% valid syntax** (`140/140`, `98.0%` Exact Span F1) on redacted code and config files in **~6-15 ms** on Apple M5 Pro CPU (`11.4 ms` Core-4 median). See every suite, TruffleHog comparisons, and reproduction commands in **[BENCHMARKS.md](BENCHMARKS.md)**.
+Across all **18 locked suites**, Lacuna `v1.2.0` (`Model v8`) reaches **81.56% Blind-7 Macro F1**, **89.17% All-16 Macro F1**, and **100.0% valid syntax** (`140/140`) after redaction. See every suite, TruffleHog comparisons, version ablations, and reproduction commands in **[BENCHMARKS.md](BENCHMARKS.md)**.
 
 ---
 
-## How It Was Trained
+## How It Works
 
-Lacuna `v1.1.2` (`Model v8`) uses **`mmBERT-base`** (`112M` active non-embedding parameters) with an exact-FP32 UTF-8 `Char-CNN`, a learned Linear-Chain CRF, a sub-token byte-boundary head, and outlier-safe cross-CPU INT8 quantization (keeping heads and extreme activation-outlier `mlp/Wo` projections in exact FP32 for ARM64 and x86_64 AVX2/VNNI parity). We trained it on a single Mac across **17 iterative rounds + cross-CPU LwF-QAT micro-polish**, combining deterministic corpus de-poisoning (removing 1,512 upstream mislabeled negative rows), span-exact online invariance augmentation (trailing newlines/whitespace & symbol-leading secrets), exact 7-bit `reduce_range=True` QAT, decoupled L2-SP polish, and same-basin model souping (strictly separated from every eval suite with `0` SHA-256 overlap).
-
-Read the full breakdown in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
+Lacuna runs a single **308 MB quantized ONNX model** (`mmBERT-base` + UTF-8 byte `Char-CNN` + Linear-Chain CRF + byte-boundary head) with zero PyTorch and zero regex heuristics. For model internals, cross-CPU quantization, and training details, see **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
 ---
 
@@ -132,14 +108,14 @@ Read the full breakdown in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
 | Guide | What's inside |
 | :--- | :--- |
-| **[Claude Code Plugin](plugins/claude-code/README.md)** | Native Claude Code mod with interactive editor prompts (`ask` / `redact` / `block`), warm worker & `/lacuna` |
-| **[OpenAI Codex Plugin](plugins/codex/README.md)** | Native Codex plugin with warm stdio MCP worker, `UserPromptSubmit`/`PostToolUse` hooks & interactive elicitation |
-| **[OpenCode Plugin](plugins/opencode/README.md)** | Native OpenCode v2 plugin (Server + CLI TUI + Desktop GUI + RPC) with warm worker & interactive dialogs |
-| **[Usage & Integrations](docs/USAGE.md)** | Pre-inference pipes & hooks, warm Python harness SDK + reversible vault, CLI flags, Docker, Homebrew |
-| **[Full 18-Suite Benchmarks](BENCHMARKS.md)** | All 18 suites, X9 chat/IDs & X10 contrastive pairs, syntax checks, ablations, and `make gate` |
-| **[Architecture & Training](docs/ARCHITECTURE.md)** | `mmBERT-base` design, UTF-8 byte-boundary head, 7-bit INT8 QAT, and 17-round training history |
+| **[Usage & Integrations](docs/USAGE.md)** | Install methods (binary, Python, Docker, Homebrew), CLI reference, Python SDK + `RedactionVault`, env vars |
+| **[Claude Code Plugin](plugins/claude-code/README.md)** | Interactive prompt & tool-output guard, warm worker, `/lacuna` controls, headless fallback |
+| **[OpenAI Codex Plugin](plugins/codex/README.md)** | Warm stdio MCP server, `UserPromptSubmit`/`PostToolUse` hooks, interactive elicitation, `$lacuna` skill |
+| **[OpenCode Plugin](plugins/opencode/README.md)** | Unified OpenCode v2 Server + CLI TUI + Desktop GUI plugin with warm worker and interactive dialogs |
+| **[Benchmarks](BENCHMARKS.md)** | All 18 locked suites, TruffleHog comparisons, retain/drop ablations, and `make gate` |
+| **[Architecture & Training](docs/ARCHITECTURE.md)** | Model design, UTF-8 byte-boundary head, cross-CPU INT8 export, training rounds, repo layout |
 | **[Security](SECURITY.md)** | Zero-egress guarantees, fail-fast defaults, and vulnerability reporting |
-| **[Contributing](CONTRIBUTING.md)** | Dev setup, 156-test zero-xfail suite, pure-neural rules, and running local training rounds |
+| **[Contributing](CONTRIBUTING.md)** | Local setup, test suite, pure-neural rules, and running training rounds |
 
 ---
 

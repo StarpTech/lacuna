@@ -23,7 +23,7 @@ import threading
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 SERVER_NAME = "lacuna"
-SERVER_VERSION = "1.1.2"
+SERVER_VERSION = "1.2.0"
 SUPPORTED_PROTOCOL_VERSION = "2025-06-18"
 
 MIN_SCAN_LENGTH = 4
