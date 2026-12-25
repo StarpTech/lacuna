@@ -7,7 +7,6 @@ Native Codex plugin (Agent Plugins v1.0.0 + bundled stdio MCP server + lifecycle
 ### 1. Warm `~6–15 ms` Local Engine (No Cold Starts)
 Codex launches the plugin's bundled zero-dependency stdio MCP server (`lacuna`) **once per session**. On startup, it pre-warms a single persistent **`lacuna --serve`** child process in RAM so every `UserPromptSubmit` and `PostToolUse` hook scans in `~6–15 ms` instead of paying a `~480–600 ms` ONNX cold start per call.
 - Zero npm/PyPI dependencies (uses standard-library Python 3 + your local `lacuna` binary).
-- Automatic fallback to one-shot `lacuna --redact --json` if an older `lacuna` binary without `--serve` is installed.
 - Closes cleanly when Codex ends the session (zero orphan processes).
 
 ### 2. Interactive Confirmation in the Editor (`elicitation/create`)
@@ -28,7 +27,7 @@ Raw secret values are never shown in elicitation dialogs, block reasons, or stat
 ## Prerequisites
 
 1. **OpenAI Codex CLI / Codex Desktop** with plugins and hooks enabled
-2. **Local `lacuna` binary** (`v1.3.0+` recommended for warm `lacuna --serve` + Bash command context disambiguation):
+2. **Local `lacuna` binary** (`v1.3.0+` with warm `lacuna --serve` + Bash command context):
    ```bash
    curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh
    ```

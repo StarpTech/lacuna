@@ -146,33 +146,6 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Optionally package v9 ONNX model bundle from HF Hub
-        env:
-          HF_MODEL_REPO: ${{ vars.HF_MODEL_REPO }}
-          HF_MODEL_REV: ${{ vars.HF_MODEL_REVISION || 'main' }}
-        run: |
-          if [ -n "${HF_MODEL_REPO}" ]; then
-            echo "Fetching v9 ONNX model bundle from ${HF_MODEL_REPO}@${HF_MODEL_REV}..."
-            mkdir -p model-stage
-            for f in config.json crf_params.json crf_params.npz tokenizer.json model_int8.onnx; do
-              curl -fsSL --retry 3 "https://huggingface.co/${HF_MODEL_REPO}/resolve/${HF_MODEL_REV}/${f}" -o "model-stage/${f}"
-            done
-            python3 - <<'PY'
-          import hashlib, json
-          from pathlib import Path
-          cfg = json.loads(Path("model-stage/config.json").read_text())
-          expected = cfg.get("files", {}).get("model_int8.onnx", {}).get("sha256")
-          if expected:
-              actual = hashlib.sha256(Path("model-stage/model_int8.onnx").read_bytes()).hexdigest()
-              assert actual == expected, f"SHA-256 mismatch: {actual} != {expected}"
-              print(f"Verified model_int8.onnx SHA-256: {actual}")
-          PY
-            tar -czf release-assets/lacuna-model-v9.tar.gz -C model-stage .
-            (cd release-assets && sha256sum lacuna-model-v9.tar.gz > lacuna-model-v9.tar.gz.sha256)
-          else
-            echo "Using hosted model-v9 GitHub Release asset for model weights."
-          fi
-
       - name: Generate unified checksums.txt
         run: |
           (cd release-assets && sha256sum *.tar.gz | sort -k2 > checksums.txt)

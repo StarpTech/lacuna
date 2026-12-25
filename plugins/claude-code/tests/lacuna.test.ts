@@ -21,14 +21,12 @@ function stubBase(
   {
     lacunaJson,
     askAnswer = 'Redact & send',
-    warmSupported = true,
-    legacyBinaryNoServe = false,
+    serveHandshakeFail = false,
     toolCallHandler,
   }: {
     lacunaJson?: unknown
     askAnswer?: string | Error
-    warmSupported?: boolean
-    legacyBinaryNoServe?: boolean
+    serveHandshakeFail?: boolean
     toolCallHandler?: ($: any, e: any, askedQuestions: string[]) => any
   } = {},
 ) {
@@ -39,7 +37,6 @@ function stubBase(
     openCount: 0,
     sendCount: 0,
     closeCount: 0,
-    oneShotScanCount: 0,
     sentModes: [] as string[],
     sentContexts: [] as Array<string | undefined>,
   }
@@ -50,9 +47,9 @@ function stubBase(
   function ensureQueue(key: unknown) {
     let q = queues.get(key)
     if (!q) {
-      q = legacyBinaryNoServe
+      q = serveHandshakeFail
         ? [{ exit: { code: 2, signal: null } }]
-        : [{ stream: 'stdout', text: '{"ready":true,"version":"1.1.2"}\n' }]
+        : [{ stream: 'stdout', text: '{"ready":true,"version":"1.3.0"}\n' }]
       queues.set(key, q)
     }
     return q
@@ -74,9 +71,6 @@ function stubBase(
 
   on('process.open', () => {
     metrics.openCount += 1
-    if (!warmSupported) {
-      return { deny: 'process.open unavailable' }
-    }
     nextPid += 1
     return { value: { pid: nextPid } }
   })
@@ -107,18 +101,9 @@ function stubBase(
 
   on('process.run', ($: any, e: any) => {
     if (e.argv.includes('--version')) {
-      return { value: { exitCode: 0, stdout: 'lacuna 1.1.2\n', stderr: '' } }
+      return { value: { exitCode: 0, stdout: 'lacuna 1.3.0\n', stderr: '' } }
     }
-    metrics.oneShotScanCount += 1
-    const stdin = e.init?.stdin ?? ''
-    const payload = makeScanPayload(lacunaJson, stdin)
-    return {
-      value: {
-        exitCode: 0,
-        stdout: JSON.stringify(payload),
-        stderr: '',
-      },
-    }
+    throw new Error('unexpected one-shot process.run call: ' + e.argv.join(' '))
   })
 
   on('tool.call', ($: any, e: any) => {
@@ -149,7 +134,6 @@ test('clean prompt passes through without asking the user', async ($, on) => {
   expect(res.text).toBe('Explain how linear-chain CRF decoding works.')
   expect(askedQuestions).toHaveLength(0)
   expect(metrics.openCount).toBe(1)
-  expect(metrics.oneShotScanCount).toBe(0)
 })
 
 test('prompt with secret asks in editor and redacts in place when user picks Redact & send', async ($, on) => {
@@ -313,7 +297,6 @@ test('tool output with secret asks user and redacts structured Bash output on Re
   })
   // Reused initialScan for matching stdout leaf -> only 1 warm scan total!
   expect(metrics.sendCount).toBe(1)
-  expect(metrics.oneShotScanCount).toBe(0)
 })
 
 test('tool output withheld cleanly when user picks Withhold from Claude', async ($, on) => {
@@ -604,47 +587,18 @@ test('warm worker stays open once across prompts and tool calls, and closes clea
 
   expect(metrics.openCount).toBe(1)
   expect(metrics.sendCount).toBe(4)
-  expect(metrics.oneShotScanCount).toBe(0)
 
   await $.session.end({ reason: 'other' })
   expect(metrics.closeCount).toBe(1)
 })
 
-test('falls back seamlessly to one-shot $.process.run when older lacuna binary lacks --serve', async ($, on) => {
-  const { metrics } = stubBase(on, {
-    legacyBinaryNoServe: true,
-    askAnswer: 'Redact & send',
-    lacunaJson: {
-      source: '<stdin>',
-      action: 'redact',
-      sanitized_text: 'pw=<REDACTED_GENERIC_PASSWORD_SECRET_1>',
-      latency_ms: 9.5,
-      findings: [
-        {
-          label: 'GENERIC_PASSWORD_SECRET',
-          severity: 'high',
-          start: 3,
-          end: 15,
-          confidence: 0.99,
-          source: 'onnx_crf',
-          encoding: 'raw',
-          secret_sha256_prefix: '0123456789abcdef',
-        },
-      ],
-      redaction_count: 1,
-    },
-  })
+test('fails closed when lacuna binary does not support --serve handshake', async ($, on) => {
+  stubBase(on, { serveHandshakeFail: true })
   on('prompt.submit', ($, e) => ({ text: e.text }))
 
   await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
   const res = await $.prompt.submit({ text: 'pw=LegacySecret9' })
-
-  expect(res.text).toBe('pw=<REDACTED_GENERIC_PASSWORD_SECRET_1>')
-  expect(metrics.openCount).toBe(1)
-  expect(metrics.oneShotScanCount).toBe(1)
-
-  const status = await $.command.run({ command: 'lacuna', args: 'status' })
-  expect(status.text).toContain('one-shot fallback')
+  expect(res.drop).toContain('failed closed')
 })
 
 test('warm worker transparently respawns once if child crashes mid-session', async ($, on) => {

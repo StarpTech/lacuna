@@ -47,9 +47,8 @@ class Lacuna:
         backend: str = "onnx",
         device: str | None = None,
         onnx_file: str | None = None,
-        tier2_checkpoint_dir: Path | str | None = None,
     ) -> None:
-        use_torch = backend == "torch" or (device in ("mps", "cuda")) or (tier2_checkpoint_dir is not None)
+        use_torch = backend == "torch" or (device in ("mps", "cuda"))
         if not use_torch:
             from lacuna.onnx_crf_engine import OnnxCRFEngine
 
@@ -60,8 +59,7 @@ class Lacuna:
             from lacuna.pure_neural_engine import PureNeuralCascadeEngine, default_checkpoint_dir
 
             ckpt = Path(checkpoint_dir) if checkpoint_dir is not None else default_checkpoint_dir()
-            t2 = Path(tier2_checkpoint_dir) if tier2_checkpoint_dir is not None else None
-            self._engine = PureNeuralCascadeEngine(tier1_ckpt=ckpt, tier2_ckpt=t2, device=device)
+            self._engine = PureNeuralCascadeEngine(tier1_ckpt=ckpt, tier2_ckpt=None, device=device)
             self.backend = "torch"
             self.device = str(self._engine.device)
 

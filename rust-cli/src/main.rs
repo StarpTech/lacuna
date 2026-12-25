@@ -250,42 +250,15 @@ fn resolve_model_dir(explicit: Option<&Path>) -> Result<PathBuf, String> {
     }
     if let Ok(cwd) = env::current_dir() {
         cands.push(cwd.join("checkpoints").join("v9_onnx"));
-        cands.push(cwd.join("checkpoints").join("v8_onnx"));
-        cands.push(cwd.join("checkpoints").join("v7_onnx"));
-        cands.push(cwd.join("checkpoints").join("v6_onnx"));
-        cands.push(cwd.join("checkpoints").join("v5_onnx"));
-        cands.push(cwd.join("checkpoints").join("v4_onnx"));
-        cands.push(cwd.join("checkpoints").join("v3_onnx"));
-        cands.push(cwd.join("checkpoints").join("v2_onnx"));
-        cands.push(cwd.join("checkpoints").join("v1_onnx"));
-        cands.push(cwd.join("checkpoints").join("gen_13_onnx"));
     }
     if let Ok(exe) = env::current_exe() {
         if let Some(bin_dir) = exe.parent() {
             if let Some(prefix) = bin_dir.parent() {
                 cands.push(prefix.join("share").join("lacuna").join("v9_onnx"));
-                cands.push(prefix.join("share").join("lacuna").join("v8_onnx"));
-                cands.push(prefix.join("share").join("lacuna").join("v7_onnx"));
-                cands.push(prefix.join("share").join("lacuna").join("v6_onnx"));
-                cands.push(prefix.join("share").join("lacuna").join("v5_onnx"));
-                cands.push(prefix.join("share").join("lacuna").join("v4_onnx"));
-                cands.push(prefix.join("share").join("lacuna").join("v3_onnx"));
-                cands.push(prefix.join("share").join("lacuna").join("v2_onnx"));
-                cands.push(prefix.join("share").join("lacuna").join("v1_onnx"));
-                cands.push(prefix.join("share").join("lacuna").join("gen_13_onnx"));
             }
         }
         if let Some(root) = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()).and_then(|p| p.parent()) {
             cands.push(root.join("checkpoints").join("v9_onnx"));
-            cands.push(root.join("checkpoints").join("v8_onnx"));
-            cands.push(root.join("checkpoints").join("v7_onnx"));
-            cands.push(root.join("checkpoints").join("v6_onnx"));
-            cands.push(root.join("checkpoints").join("v5_onnx"));
-            cands.push(root.join("checkpoints").join("v4_onnx"));
-            cands.push(root.join("checkpoints").join("v3_onnx"));
-            cands.push(root.join("checkpoints").join("v2_onnx"));
-            cands.push(root.join("checkpoints").join("v1_onnx"));
-            cands.push(root.join("checkpoints").join("gen_13_onnx"));
         }
     }
     if let Ok(home) = env::var("HOME") {
@@ -293,15 +266,6 @@ fn resolve_model_dir(explicit: Option<&Path>) -> Result<PathBuf, String> {
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from(home).join(".cache"));
         cands.push(base.join("lacuna").join("v9_onnx"));
-        cands.push(base.join("lacuna").join("v8_onnx"));
-        cands.push(base.join("lacuna").join("v7_onnx"));
-        cands.push(base.join("lacuna").join("v6_onnx"));
-        cands.push(base.join("lacuna").join("v5_onnx"));
-        cands.push(base.join("lacuna").join("v4_onnx"));
-        cands.push(base.join("lacuna").join("v3_onnx"));
-        cands.push(base.join("lacuna").join("v2_onnx"));
-        cands.push(base.join("lacuna").join("v1_onnx"));
-        cands.push(base.join("lacuna").join("gen_13_onnx"));
     }
 
     for c in &cands {
@@ -360,8 +324,6 @@ struct RustOnnxCrfEngine {
     end_transitions: Vec<f32>,
     num_tags: usize,
     max_length: usize,
-    use_char_cnn: bool,
-    use_char_boundary: bool,
     max_token_chars: usize,
 }
 
@@ -497,42 +459,34 @@ fn run_cpu_session_shared(
     session: &Session,
     t_ids: &Tensor<i64>,
     t_mask: &Tensor<i64>,
-    t_chars: Option<&Tensor<i64>>,
-    want_char_logits: bool,
+    t_chars: &Tensor<i64>,
 ) -> Result<OwnedOrtOutputs, String> {
     let api = ort::api();
-    let in_names_3 = [
+    let in_names = [
         c"input_ids".as_ptr(),
         c"attention_mask".as_ptr(),
         c"char_ids".as_ptr(),
     ];
-    let in_ptrs_3 = [
-        t_ids.ptr(),
-        t_mask.ptr(),
-        t_chars.map_or(std::ptr::null(), |t| t.ptr()),
-    ];
-    let in_len = if t_chars.is_some() { 3 } else { 2 };
-
-    let out_names_3 = [
+    let in_ptrs = [t_ids.ptr(), t_mask.ptr(), t_chars.ptr()];
+    let out_names = [
         c"emissions".as_ptr(),
         c"rubric_logits".as_ptr(),
         c"char_logits".as_ptr(),
     ];
-    let out_len = if want_char_logits { 3 } else { 2 };
     let mut out = OwnedOrtOutputs {
         ptrs: [std::ptr::null_mut(); 3],
-        len: out_len,
+        len: 3,
     };
 
     let status = unsafe {
         (api.Run)(
             session.ptr().cast_mut(),
             std::ptr::null(),
-            in_names_3.as_ptr(),
-            in_ptrs_3.as_ptr(),
-            in_len,
-            out_names_3.as_ptr(),
-            out_len,
+            in_names.as_ptr(),
+            in_ptrs.as_ptr(),
+            3,
+            out_names.as_ptr(),
+            3,
             out.ptrs.as_mut_ptr(),
         )
     };
@@ -707,9 +661,6 @@ impl RustOnnxCrfEngine {
             }
         }
 
-        let use_char_cnn = session.inputs().iter().any(|inp| inp.name() == "char_ids");
-        let use_char_boundary = session.outputs().iter().any(|out| out.name() == "char_logits");
-
         Ok(Self {
             _ort_env,
             threads,
@@ -720,8 +671,6 @@ impl RustOnnxCrfEngine {
             end_transitions: crf.end_transitions,
             num_tags,
             max_length: cfg.max_length,
-            use_char_cnn,
-            use_char_boundary,
             max_token_chars: cfg.max_token_chars,
         })
     }
@@ -788,7 +737,7 @@ impl RustOnnxCrfEngine {
         tag_ids: &[usize],
         emissions: &[f32],
         offsets: &[(usize, usize)],
-        char_logits: Option<&[f32]>,
+        cl: &[f32],
     ) -> Vec<DetectedSpan> {
         let half = max_c / 2;
         let mut spans: Vec<DetectedSpan> = Vec::new();
@@ -808,8 +757,7 @@ impl RustOnnxCrfEngine {
                 if *cur_start < *cur_end && *cur_end <= text.len() {
                     let mut rs = *cur_start;
                     let mut re = *cur_end;
-                    if let Some(cl) = char_logits {
-                        if !cur_toks.is_empty() {
+                    if !cur_toks.is_empty() {
                             let mut left: usize = 0;
                             let mut right: usize = cur_toks.len() - 1;
                             let mut valid_span = true;
@@ -985,7 +933,6 @@ impl RustOnnxCrfEngine {
                                 rs = 0;
                                 re = 0;
                             }
-                        }
                     }
 
                     if rs < re && re <= text.len() && text.is_char_boundary(rs) && text.is_char_boundary(re) {
@@ -1067,8 +1014,6 @@ impl RustOnnxCrfEngine {
         end_transitions: &[f32],
         num_tags: usize,
         max_length: usize,
-        use_char_cnn: bool,
-        use_char_boundary: bool,
         max_token_chars: usize,
         text: &str,
         ids_slice: &[u32],
@@ -1085,49 +1030,38 @@ impl RustOnnxCrfEngine {
         let t_mask = Tensor::from_array(([1usize, seq_len], mask_i64))
             .map_err(|e| format!("Tensor attention_mask error: {e}"))?;
 
-        let t_chars = if use_char_cnn {
-            let max_c = max_token_chars;
-            let half = max_c / 2;
-            let mut char_buf = vec![CHAR_PAD_ID; seq_len * max_c];
-            let t_bytes = text.as_bytes();
-            for (i, &(s, e)) in offsets.iter().enumerate() {
-                if e <= s || s >= t_bytes.len() {
-                    continue;
+        let max_c = max_token_chars;
+        let half = max_c / 2;
+        let mut char_buf = vec![CHAR_PAD_ID; seq_len * max_c];
+        let t_bytes = text.as_bytes();
+        for (i, &(s, e)) in offsets.iter().enumerate() {
+            if e <= s || s >= t_bytes.len() {
+                continue;
+            }
+            let raw = &t_bytes[s..e.min(t_bytes.len())];
+            let base = i * max_c;
+            if raw.len() > max_c {
+                for j in 0..half {
+                    char_buf[base + j] = raw[j] as i64;
                 }
-                let raw = &t_bytes[s..e.min(t_bytes.len())];
-                let base = i * max_c;
-                if raw.len() > max_c {
-                    for j in 0..half {
-                        char_buf[base + j] = raw[j] as i64;
-                    }
-                    let tail_n = max_c - half;
-                    let tail_start = raw.len() - tail_n;
-                    for j in 0..tail_n {
-                        char_buf[base + half + j] = raw[tail_start + j] as i64;
-                    }
-                } else {
-                    for (j, &b) in raw.iter().enumerate() {
-                        char_buf[base + j] = b as i64;
-                    }
+                let tail_n = max_c - half;
+                let tail_start = raw.len() - tail_n;
+                for j in 0..tail_n {
+                    char_buf[base + half + j] = raw[tail_start + j] as i64;
+                }
+            } else {
+                for (j, &b) in raw.iter().enumerate() {
+                    char_buf[base + j] = b as i64;
                 }
             }
-            Some(
-                Tensor::from_array(([1usize, seq_len, max_c], char_buf))
-                    .map_err(|e| format!("Tensor char_ids error: {e}"))?,
-            )
-        } else {
-            None
-        };
+        }
+        let t_chars = Tensor::from_array(([1usize, seq_len, max_c], char_buf))
+            .map_err(|e| format!("Tensor char_ids error: {e}"))?;
 
-        let want_cl = use_char_cnn && use_char_boundary;
-        let outputs = run_cpu_session_shared(session, &t_ids, &t_mask, t_chars.as_ref(), want_cl)?;
+        let outputs = run_cpu_session_shared(session, &t_ids, &t_mask, &t_chars)?;
         let em_slice = outputs.extract_f32_slice(0, seq_len * num_tags, "emissions")?;
         let rl_slice = outputs.extract_f32_slice(1, 4, "rubric_logits")?;
-        let cl_opt: Option<&[f32]> = if want_cl {
-            Some(outputs.extract_f32_slice(2, seq_len * max_token_chars, "char_logits")?)
-        } else {
-            None
-        };
+        let cl_slice = outputs.extract_f32_slice(2, seq_len * max_token_chars, "char_logits")?;
 
         let mut rubric = [0.0f32; 4];
         for i in 0..4 {
@@ -1150,7 +1084,7 @@ impl RustOnnxCrfEngine {
             &best_tags,
             em_slice,
             offsets,
-            cl_opt,
+            cl_slice,
         );
 
         let p_real = rubric[0];
@@ -1178,8 +1112,6 @@ impl RustOnnxCrfEngine {
             &self.end_transitions,
             self.num_tags,
             self.max_length,
-            self.use_char_cnn,
-            self.use_char_boundary,
             self.max_token_chars,
             text,
             ids_slice,
@@ -1367,8 +1299,6 @@ impl RustOnnxCrfEngine {
                 let end_transitions = &self.end_transitions;
                 let num_tags = self.num_tags;
                 let max_length = self.max_length;
-                let use_char_cnn = self.use_char_cnn;
-                let use_char_boundary = self.use_char_boundary;
                 let max_token_chars = self.max_token_chars;
 
                 let worker_results: Result<Vec<Vec<(usize, Vec<DetectedSpan>, [f32; 4])>>, String> =
@@ -1392,8 +1322,6 @@ impl RustOnnxCrfEngine {
                                     end_transitions,
                                     num_tags,
                                     max_length,
-                                    use_char_cnn,
-                                    use_char_boundary,
                                     max_token_chars,
                                     chunk,
                                     &c_enc.ids,

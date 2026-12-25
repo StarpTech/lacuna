@@ -39,11 +39,31 @@ from training.synthetic_webdev import (
     load_train_dataset,
     save_train_dataset,
 )
-from training.train import align_spans_to_bio
 from lacuna.crf_model import PureNeuralMMBertCRF
 from lacuna.pure_neural_engine import PureNeuralCascadeEngine
 from lacuna.qwen_verifier import Qwen3RubricVerifier
-from lacuna.taxonomy import PolicyConfig
+from lacuna.taxonomy import BIO_LABEL2ID, PolicyConfig
+
+
+def align_spans_to_bio(
+    offsets: list[tuple[int, int]],
+    spans: Sequence[tuple[int, int, str]],
+) -> list[int]:
+    """Map character-level spans to exact token-level BIO tag IDs."""
+    tags = [0] * len(offsets)  # 0 == 'O'
+    for idx, (ts, te) in enumerate(offsets):
+        if te <= ts:
+            tags[idx] = -100  # special / padding token
+            continue
+        for sp_s, sp_e, label in spans:
+            if te <= sp_s or ts >= sp_e:
+                continue
+            is_begin = (idx == 0) or (
+                tags[idx - 1] not in (BIO_LABEL2ID[f"B-{label}"], BIO_LABEL2ID[f"I-{label}"])
+            )
+            tags[idx] = BIO_LABEL2ID[f"B-{label}"] if is_begin else BIO_LABEL2ID[f"I-{label}"]
+            break
+    return tags
 
 
 def _doc_hash(text: str) -> str:

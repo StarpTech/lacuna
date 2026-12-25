@@ -9,7 +9,6 @@ Instead of paying a `~430–600 ms` ONNX cold start on every prompt or tool call
 - **Pre-warmed at `session.start`:** launches non-blocking (`~2 ms`) in interactive sessions so ONNX Runtime finishes loading in the background while you type your first prompt.
 - **Warm `~6–15 ms` scans:** every subsequent prompt and tool output (`Read`, `Bash`, `Grep`, `WebFetch`, MCP) reuses the loaded model in RAM (~0.07 ms IPC overhead).
 - **Zero sockets, zero ports, zero orphans:** uses private OS pipes only and closes cleanly on `session.end` / plugin unload (transparently respawning once if the child ever exits mid-session).
-- **Backward-compatible fallback:** automatically falls back to one-shot `lacuna --redact --json` on Claude Code `v2.1.287–2.1.335` or older `lacuna` binaries without `--serve`.
 
 ## What It Does
 
@@ -28,8 +27,8 @@ Raw secret values are never printed in dialogs, logs, or status messages—only 
 
 ## Prerequisites
 
-1. **Claude Code `v2.1.287+`** (`claude --version`)
-2. **Local `lacuna` binary** (`v1.3.0+` recommended for warm `lacuna --serve` + Bash command context disambiguation):
+1. **Claude Code `v2.1.336+`** (`claude --version`)
+2. **Local `lacuna` binary** (`v1.3.0+` with warm `lacuna --serve` + Bash command context):
    ```bash
    curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh
    ```

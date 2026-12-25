@@ -338,9 +338,9 @@ def test_codex_mcp_interactive_elicitation_prompt_and_tool_outputs(tmp_path):
     assert len(one_shot_calls) == 0
 
 
-def test_codex_mcp_headless_and_legacy_binary_fallback(tmp_path):
-    """Verify headless fallback (`redact` on PostToolUse, `block` on prompt) and legacy binary without `--serve`."""
-    fake_bin, log_file = _write_fake_lacuna(tmp_path, support_serve=False)
+def test_codex_mcp_headless_mode_and_serve_fail_closed(tmp_path):
+    """Verify headless fallback (`redact` on PostToolUse, `block` on prompt) and fail-closed on unsupported `--serve`."""
+    fake_bin, log_file = _write_fake_lacuna(tmp_path, support_serve=True)
 
     client = McpClientHarness(
         env_overrides={
@@ -367,14 +367,32 @@ def test_codex_mcp_headless_and_legacy_binary_fallback(tmp_path):
         assert len(client.elicitations) == 0
 
         status = client.call_tool("lacuna_status", {})["text"]
-        assert "one-shot fallback" in status
+        assert "warm worker ready" in status
     finally:
         assert client.close() == 0
 
-    invocations = [json.loads(line) for line in log_file.read_text().splitlines() if line.strip()]
-    assert any("--redact" in inv.get("argv", []) for inv in invocations)
-    # Prompt in headless mode uses fail-fast `--json` (without `--redact`)
-    assert any("--json" in inv.get("argv", []) and "--redact" not in inv.get("argv", []) for inv in invocations)
+    modes = [
+        json.loads(line)["serve_mode"]
+        for line in log_file.read_text().splitlines()
+        if "serve_mode" in line
+    ]
+    assert modes == ["block", "redact"]
+
+    # Older binary lacking `--serve` fails closed cleanly instead of silently running one-shot
+    old_dir = tmp_path / "old"
+    old_dir.mkdir()
+    old_bin, _ = _write_fake_lacuna(old_dir, support_serve=False)
+    old_client = McpClientHarness(
+        env_overrides={"LACUNA_BINARY_PATH": str(old_bin)},
+        supports_elicitation=False,
+    )
+    try:
+        old_client.initialize()
+        r_fail = old_client.call_tool("guard_prompt", {"prompt": "hello world", "session_id": "h2"})
+        assert r_fail["decision"] == "block"
+        assert "failed closed" in r_fail["reason"]
+    finally:
+        assert old_client.close() == 0
 
 
 def test_codex_mcp_zero_span_rubric_omits_redact_option(tmp_path):

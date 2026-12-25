@@ -4,7 +4,7 @@
 Zero external dependencies (Python 3.8+ standard library only) and zero secret
 regexes: all detection and redaction comes strictly from the local `lacuna`
 pure-neural CLI binary (keeping a single persistent `lacuna --serve` worker warm
-in RAM for ~6-15 ms scans, with automatic one-shot fallback for older binaries).
+in RAM for ~6-15 ms scans).
 
 Supports interactive in-editor confirmation via MCP `elicitation/create` when
 the Codex client advertises elicitation support, with per-session SHA-256
@@ -99,18 +99,16 @@ def resolve_lacuna_binary(configured_path: str = "") -> Optional[Tuple[str, str]
 
 
 class WarmLacunaClient:
-    """Thread-safe persistent `lacuna --serve` client with crash respawn & one-shot fallback."""
+    """Thread-safe persistent `lacuna --serve` client with transparent single-retry crash respawn."""
 
     def __init__(self, configured_binary: str = "") -> None:
         self.configured_binary = configured_binary
         self._lock = threading.Lock()
         self.bin_path: Optional[str] = None
         self.bin_version: str = ""
-        self.serve_supported: bool = True
         self._proc: Optional[subprocess.Popen] = None
         self._next_id: int = 1
         self.warm_scans: int = 0
-        self.cold_scans: int = 0
         self.last_latency_ms: Optional[float] = None
 
     def ensure_binary(self) -> Optional[str]:
@@ -126,8 +124,11 @@ class WarmLacunaClient:
         def _bg() -> None:
             with self._lock:
                 bin_path = self.ensure_binary()
-                if bin_path and self.serve_supported and self._proc is None:
-                    self._start_serve_locked(bin_path)
+                if bin_path and self._proc is None:
+                    try:
+                        self._start_serve_locked(bin_path)
+                    except Exception:
+                        pass
 
         t = threading.Thread(target=_bg, name="lacuna-prewarm", daemon=True)
         t.start()
@@ -154,49 +155,37 @@ class WarmLacunaClient:
                 except Exception:
                     pass
 
-    def _start_serve_locked(self, bin_path: str) -> bool:
+    def _start_serve_locked(self, bin_path: str) -> None:
         if self._proc is not None and self._proc.poll() is None:
-            return True
+            return
         self._close_proc_locked()
-        try:
-            proc = subprocess.Popen(
-                [bin_path, "--serve"],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
-            )
-        except Exception:
-            self.serve_supported = False
-            return False
-
+        proc = subprocess.Popen(
+            [bin_path, "--serve"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
         assert proc.stdout is not None
         ready_line = proc.stdout.readline()
-        if not ready_line:
-            self._proc = proc
-            self._close_proc_locked()
-            self.serve_supported = False
-            return False
-        try:
-            handshake = json.loads(ready_line)
-        except Exception:
-            self._proc = proc
-            self._close_proc_locked()
-            self.serve_supported = False
-            return False
+        handshake = None
+        if ready_line:
+            try:
+                handshake = json.loads(ready_line)
+            except Exception:
+                handshake = None
         if not isinstance(handshake, dict) or handshake.get("ready") is not True:
             self._proc = proc
             self._close_proc_locked()
-            self.serve_supported = False
-            return False
-
+            raise RuntimeError(
+                f"lacuna --serve handshake failed (requires lacuna >= 1.3.0; install via: {INSTALL_CMD})"
+            )
         self._proc = proc
-        return True
 
-    def _normalize(self, parsed: Dict[str, Any], original_text: str, warm: bool) -> Dict[str, Any]:
+    def _normalize(self, parsed: Dict[str, Any], original_text: str) -> Dict[str, Any]:
         findings = parsed.get("findings")
         if not isinstance(findings, list):
             findings = []
@@ -214,7 +203,7 @@ class WarmLacunaClient:
             "sanitized_text": sanitized,
             "findings": findings,
             "latency_ms": latency_f,
-            "warm": warm,
+            "warm": True,
         }
 
     def scan(
@@ -231,63 +220,41 @@ class WarmLacunaClient:
             if not bin_path:
                 return None
 
-            if self.serve_supported:
-                for attempt in range(2):
-                    if self._proc is None or self._proc.poll() is not None:
-                        if not self._start_serve_locked(bin_path):
-                            break
-                    assert self._proc is not None and self._proc.stdin is not None and self._proc.stdout is not None
-                    req_id = self._next_id
-                    self._next_id += 1
-                    try:
-                        req_obj: Dict[str, Any] = {
-                            "id": req_id,
-                            "text": payload,
-                            "mode": scan_mode,
-                        }
-                        if context:
-                            req_obj["context"] = context
-                        req_line = json.dumps(req_obj, ensure_ascii=False)
-                        self._proc.stdin.write(req_line + "\n")
-                        self._proc.stdin.flush()
-                        resp_line = self._proc.stdout.readline()
-                        if not resp_line:
-                            self._close_proc_locked()
-                            if attempt == 0:
-                                continue
-                            raise RuntimeError("lacuna warm worker exited unexpectedly")
-                        parsed = json.loads(resp_line)
-                        if isinstance(parsed, dict) and isinstance(parsed.get("error"), str):
-                            raise RuntimeError("lacuna worker error: " + parsed["error"])
-                        if count_stat:
-                            self.warm_scans += 1
-                        return self._normalize(parsed, text, warm=True)
-                    except Exception:
+            for attempt in range(2):
+                if self._proc is None or self._proc.poll() is not None:
+                    self._start_serve_locked(bin_path)
+                assert self._proc is not None and self._proc.stdin is not None and self._proc.stdout is not None
+                req_id = self._next_id
+                self._next_id += 1
+                try:
+                    req_obj: Dict[str, Any] = {
+                        "id": req_id,
+                        "text": payload,
+                        "mode": scan_mode,
+                    }
+                    if context:
+                        req_obj["context"] = context
+                    req_line = json.dumps(req_obj, ensure_ascii=False)
+                    self._proc.stdin.write(req_line + "\n")
+                    self._proc.stdin.flush()
+                    resp_line = self._proc.stdout.readline()
+                    if not resp_line:
                         self._close_proc_locked()
-                        if attempt == 0 and self.serve_supported:
+                        if attempt == 0:
                             continue
-                        raise
-
-            # Fallback: one-shot CLI invocation for older `lacuna` binaries without `--serve`
-            argv = [bin_path, "--json"] if scan_mode == "block" else [bin_path, "--redact", "--json"]
-            proc = subprocess.run(
-                argv,
-                input=payload,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=25,
-            )
-            if proc.returncode != 0 and not proc.stdout:
-                raise RuntimeError(
-                    f"lacuna exited with code {proc.returncode}: {(proc.stderr or '').strip()}"
-                )
-            parsed = json.loads(proc.stdout)
-            if count_stat:
-                self.cold_scans += 1
-            return self._normalize(parsed, text, warm=False)
+                        raise RuntimeError("lacuna warm worker exited unexpectedly")
+                    parsed = json.loads(resp_line)
+                    if isinstance(parsed, dict) and isinstance(parsed.get("error"), str):
+                        raise RuntimeError("lacuna worker error: " + parsed["error"])
+                    if count_stat:
+                        self.warm_scans += 1
+                    return self._normalize(parsed, text)
+                except Exception:
+                    self._close_proc_locked()
+                    if attempt == 0:
+                        continue
+                    raise
+            raise RuntimeError("lacuna warm worker unavailable")
 
     def status_string(self) -> str:
         with self._lock:
@@ -296,11 +263,6 @@ class WarmLacunaClient:
                 if isinstance(self.last_latency_ms, float)
                 else ""
             )
-            if not self.serve_supported:
-                return (
-                    f"one-shot fallback ({self.cold_scans} scan(s){last}; "
-                    "upgrade lacuna for --serve warm worker)"
-                )
             if self._proc is not None and self._proc.poll() is None:
                 return f"warm worker ready (pid {self._proc.pid}, {self.warm_scans} scan(s){last})"
             return "warm worker (starts on first scan)"

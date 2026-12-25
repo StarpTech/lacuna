@@ -210,8 +210,8 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
     }
   })
 
-  test("headless mode skips UI wait and respects headlessAction, and falls back for legacy binaries", async () => {
-    const fake = createFakeLacuna({ supportServe: false })
+  test("headless mode skips UI wait, respects headlessAction, and throws clearly if binary lacks --serve", async () => {
+    const fake = createFakeLacuna({ supportServe: true })
     const guard = new LacunaGuardController({
       mode: "ask",
       headlessAction: "redact",
@@ -219,15 +219,29 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
     })
 
     try {
-      // No UI clients registered -> headless fallback applies immediately
+      // No UI clients registered -> headless fallback applies immediately over warm --serve
       expect(guard.hasInteractiveUi()).toBe(false)
       const p = await guard.evaluatePrompt("h1", 'pw = "hunter2"')
       expect(p.action).toBe("redact")
       expect(p.text).toBe('pw = "<REDACTED_GENERIC_PASSWORD_SECRET_1>"')
-      expect(guard.getStatus().engine).toContain("one-shot fallback")
+      expect(guard.getStatus().engine).toContain("warm worker ready")
     } finally {
       guard.close()
       fake.cleanup()
+    }
+
+    const legacy = createFakeLacuna({ supportServe: false })
+    const legacyGuard = new LacunaGuardController({
+      mode: "redact",
+      binaryPath: legacy.binPath,
+    })
+    try {
+      await expect(legacyGuard.evaluatePrompt("h2", "hello world")).rejects.toThrow(
+        "lacuna --serve handshake failed",
+      )
+    } finally {
+      legacyGuard.close()
+      legacy.cleanup()
     }
   })
 

@@ -83,7 +83,7 @@ make install-train
 Lacuna ships native pre-inference plugins for **Claude Code**, **OpenAI Codex**, and **OpenCode** (CLI & Desktop), all keeping a single persistent `lacuna --serve` worker warm (`~6–15 ms` per scan), and you can also guard any custom harness with CLI pipes, shell hooks, or the warm in-process Python SDK:
 
 ### 1. Native Claude Code Plugin (Interactive Editor Guard — Warm ~6–15 ms)
-Requires Claude Code `v2.1.287+` (`v2.1.336+` for the persistent warm `lacuna --serve` worker) and the local `lacuna` binary installed above. Works across the **CLI terminal**, **Claude Desktop app (Code tab)**, and **VS Code extension**:
+Requires Claude Code `v2.1.336+` and the local `lacuna` binary (`v1.3.0+`) installed above. Works across the **CLI terminal**, **Claude Desktop app (Code tab)**, and **VS Code extension**:
 ```bash
 claude plugin marketplace add leverage-computer/lacuna
 claude plugin install lacuna@lacuna
@@ -107,7 +107,7 @@ codex plugin add lacuna@lacuna
 Approve the bundled `UserPromptSubmit` and `PostToolUse` hooks once in `/hooks` (CLI) or **Settings → Hooks** (Desktop). When Lacuna detects a secret before inference, Codex asks interactively via MCP elicitation whether to **Block prompt** / **Redact & continue** / **Withhold from Codex** or **Continue (false positive)** (remembering only the 16-char SHA-256 prefix for the session). See [plugins/codex/README.md](../plugins/codex/README.md).
 
 ### 3. Native OpenCode Plugin (CLI TUI & OpenCode Desktop GUI — Warm ~6–15 ms)
-Single unified OpenCode v2 package (`Server` + `TUI` + `Desktop GUI` + `RPC`, with OpenCode V1 fallback) that keeps one persistent `lacuna --serve` worker warm in the OpenCode server and asks interactively right in **OpenCode CLI** (`context.ui.dialog.select`) and **OpenCode Desktop** (`Dialog.SelectAsync` + titlebar status pill, side panel, and Settings page):
+Single unified OpenCode v2 package (`Server` + `TUI` + `Desktop GUI` + `RPC`) that keeps one persistent `lacuna --serve` worker warm in the OpenCode server and asks interactively right in **OpenCode CLI** (`context.ui.dialog.select`) and **OpenCode Desktop** (`Dialog.SelectAsync` + titlebar status pill, side panel, and Settings page):
 ```bash
 opencode plugin add 'github:leverage-computer/lacuna#main::path:plugins/opencode'
 ```

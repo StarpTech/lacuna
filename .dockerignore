@@ -10,13 +10,7 @@ eval/
 tests/
 src/training/
 rust-cli/target/
-checkpoints/gen_*/
-checkpoints/v1_onnx/
-checkpoints/v2_onnx/
-checkpoints/v3_onnx/
-checkpoints/v4_onnx/
-checkpoints/v5_onnx/
-checkpoints/v6_onnx/
-checkpoints/v7_onnx/
-checkpoints/v8_onnx/
+checkpoints/*
+!checkpoints/v9_onnx/
 checkpoints/v9_onnx/model.onnx
+output

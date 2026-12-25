@@ -61,6 +61,7 @@ from training.run_gen6_pure_neural import (
     _LengthGroupedBatchSampler,
     _RubricOnlyDataset,
     _make_qwen_collate,
+    align_spans_to_bio,
 )
 from training.synthetic_webdev import (
     TrainExample,
@@ -70,7 +71,6 @@ from training.synthetic_webdev import (
     load_train_dataset,
     save_train_dataset,
 )
-from training.train import align_spans_to_bio
 from lacuna.crf_model import (
     CHAR_PAD_ID,
     PureNeuralMMBertCRF,

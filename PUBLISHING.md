@@ -28,8 +28,6 @@ DEFAULT_HF_REVISION = os.environ.get("LACUNA_HF_REVISION", "17e755a3c32bfcd91415
 
 1. Update the default `REPO` constant at the top of [install.sh](install.sh) (and `leverage-computer` in [README.md](README.md)) to your real `owner/repo`.
 2. In your GitHub repository **Settings → Secrets and variables → Actions → Variables**, optionally set:
-   * `HF_MODEL_REPO` = `leverage-computer/lacuna` (optional; only needed if you also want [.github/workflows/release.yml](.github/workflows/release.yml) to mirror a `.tar.gz` bundle onto GitHub Releases alongside Hugging Face).
-   * `HF_MODEL_REVISION` = `17e755a3c32bfcd91415d17cbf02279afaa4c1f6` (optional pinned revision; defaults to `main`).
    * `ENABLE_PYPI_PUBLISH` = `true` (optional; enables the PyPI Trusted Publishing job in the same workflow).
 3. Push a version tag to build the Linux binaries (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`) on GitHub Actions, generate `checksums.txt`, and publish the GitHub Release automatically:
 

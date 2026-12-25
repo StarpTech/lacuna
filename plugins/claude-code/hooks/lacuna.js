@@ -16,7 +16,6 @@ const DEFAULT_FALLBACK_PATHS = [
 
 export function createWorkerState() {
   return {
-    supported: true,
     token: null,
     pid: null,
     ready: false,
@@ -24,7 +23,6 @@ export function createWorkerState() {
     nextId: 1,
     lock: Promise.resolve(),
     warmScans: 0,
-    coldScans: 0,
     lastLatencyMs: null,
   }
 }
@@ -70,16 +68,15 @@ export async function resolveLacunaBinary($, configuredPath) {
 }
 
 /**
- * Start a persistent warm `lacuna --serve` worker via `$.process.open` (Claude Code >= 2.1.336).
+ * Start a persistent warm `lacuna --serve` worker via `$.process.open`.
  * Returns immediately (~2 ms) while ONNX Runtime loads asynchronously in the background.
  */
 export async function openWarmWorker($, bin, worker) {
-  if (!worker || !worker.supported) return false
+  if (!worker) return false
   if (worker.token) return true
   try {
     const opened = await $.process.open({ argv: [bin, '--serve'] })
     if (!opened || !opened.token) {
-      worker.supported = false
       return false
     }
     worker.token = opened.token
@@ -88,8 +85,6 @@ export async function openWarmWorker($, bin, worker) {
     worker.stdoutBuf = ''
     return true
   } catch {
-    // Claude Code < 2.1.336 (no $.process.open) or host policy refused open -> one-shot fallback
-    worker.supported = false
     worker.token = null
     worker.pid = null
     worker.ready = false
@@ -163,37 +158,31 @@ function normalizeScanResult(parsed, originalText, warm) {
 }
 
 /**
- * Execute one serialized NDJSON scan over the warm `lacuna --serve` worker.
- * Returns null if `--serve` is unsupported (caller should fall back to `$.process.run`).
- * Throws if an already-ready worker fails even after a single transparent restart.
+ * Execute one serialized NDJSON scan over the persistent warm `lacuna --serve` worker.
+ * Respawns once transparently if the child crashes mid-session; throws if `--serve` cannot start.
  */
 async function scanViaWarmWorker($, bin, payload, originalText, worker, scanMode = 'redact', scanContext = '') {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (!worker.token) {
       const opened = await openWarmWorker($, bin, worker)
-      if (!opened) return null
+      if (!opened) {
+        throw new Error('Failed to start `lacuna --serve` worker (requires lacuna >= 1.3.0)')
+      }
     }
 
     if (!worker.ready) {
       const handshakeLine = await readStdoutLine($, worker)
-      if (!handshakeLine) {
-        // Exited before ready (e.g. older lacuna CLI without --serve) -> disable warm mode & fallback
-        await closeWarmWorker($, worker)
-        worker.supported = false
-        return null
-      }
-      let handshake
-      try {
-        handshake = JSON.parse(handshakeLine)
-      } catch {
-        await closeWarmWorker($, worker)
-        worker.supported = false
-        return null
+      let handshake = null
+      if (handshakeLine) {
+        try {
+          handshake = JSON.parse(handshakeLine)
+        } catch {
+          handshake = null
+        }
       }
       if (!handshake || handshake.ready !== true) {
         await closeWarmWorker($, worker)
-        worker.supported = false
-        return null
+        throw new Error('`lacuna --serve` handshake failed — upgrade lacuna via: ' + INSTALL_CMD)
       }
       worker.ready = true
     }
@@ -225,56 +214,35 @@ async function scanViaWarmWorker($, bin, payload, originalText, worker, scanMode
       return normalizeScanResult(parsed, originalText, true)
     } catch (err) {
       await closeWarmWorker($, worker)
-      if (attempt === 0 && worker.supported) continue
+      if (attempt === 0) continue
       throw err
     }
   }
-  return null
+  throw new Error('lacuna warm worker unavailable')
 }
 
 /**
- * Scan text locally with Lacuna (~6-15 ms over persistent warm `--serve` worker,
- * with automatic one-shot `$.process.run` fallback on older Claude Code / older binaries).
+ * Scan text locally via the persistent warm `lacuna --serve` worker (~6-15 ms).
  * Pass `scanMode = 'block'` to enable multi-chunk fail-fast early-exit when redaction is not needed.
  * Never logs or exposes raw secret text.
  */
 export async function scanWithLacuna($, bin, text, worker, scanMode = 'redact', scanContext = '') {
   const payload = text.length > MAX_SCAN_CHARS ? text.slice(0, MAX_SCAN_CHARS) : text
   const mode = scanMode === 'block' ? 'block' : 'redact'
+  const w = worker || createWorkerState()
 
-  if (worker && worker.supported) {
-    // Serialize pipe access across concurrent tool calls without capturing `$`
-    let release
-    const prev = worker.lock
-    worker.lock = new Promise((resolve) => {
-      release = resolve
-    })
-    await prev
-    try {
-      const warmRes = await scanViaWarmWorker($, bin, payload, text, worker, mode, scanContext)
-      if (warmRes) return warmRes
-    } finally {
-      release()
-    }
-  }
-
-  // Fallback: one-shot process invocation
-  const argv = mode === 'block' ? [bin, '--json'] : [bin, '--redact', '--json']
-  const res = await $.process.run(argv, {
-    stdin: payload,
-    timeoutMs: 25_000,
+  // Serialize pipe access across concurrent tool calls without capturing `$`
+  let release
+  const prev = w.lock
+  w.lock = new Promise((resolve) => {
+    release = resolve
   })
-  if (res.exitCode !== 0 && !res.stdout) {
-    throw new Error('lacuna exited with code ' + res.exitCode + ': ' + (res.stderr || '').trim())
+  await prev
+  try {
+    return await scanViaWarmWorker($, bin, payload, text, w, mode, scanContext)
+  } finally {
+    release()
   }
-  const parsed = JSON.parse(res.stdout)
-  if (worker) {
-    worker.coldScans += 1
-    if (typeof parsed.latency_ms === 'number') {
-      worker.lastLatencyMs = parsed.latency_ms
-    }
-  }
-  return normalizeScanResult(parsed, text, false)
 }
 
 /**
@@ -800,12 +768,9 @@ export async function describeToolTarget(e, $, bin, worker) {
 }
 
 export function formatEngineStatus(worker) {
-  if (!worker) return 'one-shot'
+  if (!worker) return 'warm worker (starts on first scan)'
   const last =
     typeof worker.lastLatencyMs === 'number' ? `, last ${worker.lastLatencyMs.toFixed(1)} ms` : ''
-  if (!worker.supported) {
-    return `one-shot fallback (${worker.coldScans} scan(s)${last}; upgrade lacuna for --serve warm worker)`
-  }
   if (worker.token && worker.ready) {
     const pidPart = worker.pid ? `pid ${worker.pid}, ` : ''
     return `warm worker ready (${pidPart}${worker.warmScans} scan(s)${last})`

@@ -2,7 +2,7 @@ import { Plugin } from "@opencode/plugin"
 import { LacunaGuardController, type ReviewDecision } from "./lacuna.js"
 import { LacunaRpc } from "./rpc.js"
 
-const v2Plugin = Plugin.define({
+export default Plugin.define({
   id: "lacuna",
   async setup(ctx) {
     let emitReview: ((payload: any) => Promise<void>) | undefined
@@ -145,58 +145,3 @@ const v2Plugin = Plugin.define({
     }
   },
 })
-
-// Export BOTH OpenCode V2 (`Plugin.define` -> `id`, `setup`) and OpenCode V1 (`server()`).
-export default {
-  ...v2Plugin,
-  async server() {
-    const guard = new LacunaGuardController({
-      mode: process.env.LACUNA_OPENCODE_MODE || "redact",
-      headlessAction: process.env.LACUNA_OPENCODE_HEADLESS_ACTION || "redact",
-    })
-    guard.client.prewarm()
-
-    const cleanup = () => guard.close()
-    process.once("exit", cleanup)
-    process.once("SIGTERM", cleanup)
-    process.once("SIGINT", cleanup)
-
-    return {
-      "chat.message": async (
-        input: { sessionID?: string },
-        output: { parts?: Array<{ type?: string; text?: string }> },
-      ) => {
-        if (!Array.isArray(output?.parts)) return
-        for (const part of output.parts) {
-          if (part && part.type === "text" && typeof part.text === "string") {
-            const verdict = await guard.evaluatePrompt(String(input?.sessionID || "v1"), part.text)
-            if (verdict.action === "redact") {
-              part.text = verdict.text
-            } else if (verdict.action === "block") {
-              throw new Error(verdict.reason || `Lacuna blocked prompt (${verdict.summary}).`)
-            }
-          }
-        }
-      },
-      "tool.execute.after": async (
-        input: { tool?: string; sessionID?: string; args?: unknown },
-        output: { output?: string },
-      ) => {
-        if (!output || typeof output.output !== "string") return
-        const verdict = await guard.evaluateToolOutput(
-          String(input?.sessionID || "v1"),
-          String(input?.tool || "tool"),
-          input?.args,
-          output.output,
-          false,
-        )
-        if (verdict.action === "redact" && typeof verdict.updatedResult === "string") {
-          output.output = verdict.updatedResult
-        } else if (verdict.action === "block") {
-          output.output =
-            verdict.withholdMessage || `Lacuna withheld tool output (${verdict.summary}).`
-        }
-      },
-    }
-  },
-}

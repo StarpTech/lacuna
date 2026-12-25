@@ -88,9 +88,9 @@ Update every version and default model path in one atomic commit so existing use
   - `.agents/plugins/marketplace.json`, `plugins/codex/plugin.json`, & `plugins/codex/server/lacuna_mcp.py` (`version` / `SERVER_VERSION`)
   - `plugins/opencode/package.json` & `plugins/opencode/gui/plugin.toml` (`version`)
 - **Model Bundle (`leverage-computer/lacuna` @ pinned SHA / `v<N>_onnx`):**
-  - `install.sh` (`DEFAULT_HF_REV`, `DEFAULT_MODEL_INT8_SHA256`, `MODEL_DIR`, `MODEL_TAG`, `MODEL_ARCHIVE`, help text)
-  - `src/lacuna/onnx_crf_engine.py` (`DEFAULT_HF_REVISION`, `DEFAULT_MODEL_RELEASE_TAG`, `DEFAULT_MODEL_ARCHIVE`, `default_cache_dir()`, prepend `v<N>_onnx` in `default_onnx_bundle_dir()`)
-  - `rust-cli/src/main.rs` (prepend `v<N>_onnx` ahead of older fallback dirs in `resolve_model_dir()`)
+  - `install.sh` (`DEFAULT_HF_REV`, `DEFAULT_MODEL_INT8_SHA256`, `MODEL_DIR`, help text)
+  - `src/lacuna/onnx_crf_engine.py` (`DEFAULT_HF_REVISION`, `default_cache_dir()`, `default_onnx_bundle_dir()`)
+  - `rust-cli/src/main.rs` (`v<N>_onnx` in `resolve_model_dir()`)
   - `src/lacuna/cli.py` & `src/lacuna/export_crf_onnx.py`
   - `.github/workflows/ci.yml` (`~/.cache/lacuna/v<N>_onnx` cache key) & `.github/workflows/release.yml` (release body text)
   - `Dockerfile` & `.dockerignore`

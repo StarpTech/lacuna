@@ -25,7 +25,6 @@ set -eu
 
 REPO="${LACUNA_REPO:-leverage-computer/lacuna}"
 VERSION="${LACUNA_VERSION:-latest}"
-MODEL_TAG="${LACUNA_MODEL_TAG:-model-v9}"
 INSTALL_DIR="${LACUNA_INSTALL_DIR:-${HOME}/.local/bin}"
 XDG_CACHE_BASE="${XDG_CACHE_HOME:-${HOME}/.cache}"
 MODEL_DIR="${LACUNA_MODEL_DIR:-${XDG_CACHE_BASE}/lacuna/v9_onnx}"
@@ -39,7 +38,6 @@ FORCE_MODEL="0"
 UNINSTALL="0"
 KEEP_MODEL="0"
 LOCAL_DIST=""
-MODEL_ARCHIVE="lacuna-model-v9.tar.gz"
 
 usage() {
     cat <<'EOF'
@@ -84,7 +82,6 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --repo)        [ $# -ge 2 ] || err "--repo requires a value"; REPO="$2"; shift 2 ;;
         --version)     [ $# -ge 2 ] || err "--version requires a value"; VERSION="$2"; shift 2 ;;
-        --model-tag)   [ $# -ge 2 ] || err "--model-tag requires a value"; MODEL_TAG="$2"; shift 2 ;;
         --install-dir) [ $# -ge 2 ] || err "--install-dir requires a value"; INSTALL_DIR="$2"; shift 2 ;;
         --model-dir)   [ $# -ge 2 ] || err "--model-dir requires a value"; MODEL_DIR="$2"; shift 2 ;;
         --hf-repo)     [ $# -ge 2 ] || err "--hf-repo requires a value"; HF_REPO="$2"; shift 2 ;;
@@ -210,10 +207,6 @@ fetch_with_progress() {
     fi
 }
 
-url_exists() {
-    curl -fsSL --range 0-0 -o /dev/null "$1" 2>/dev/null
-}
-
 resolve_latest_tag() {
     # Resolve latest tag via HTTP redirect (avoids unauthenticated GitHub API rate limits)
     latest_url="https://github.com/${REPO}/releases/latest"
@@ -296,92 +289,40 @@ log "Installed binary -> ${INSTALL_DIR}/lacuna"
 if [ "$INSTALL_MODEL" = "1" ]; then
     if [ "$FORCE_MODEL" != "1" ] && [ -f "${MODEL_DIR}/model_int8.onnx" ] && [ -f "${MODEL_DIR}/crf_params.json" ] && [ -f "${MODEL_DIR}/tokenizer.json" ]; then
         log "Model bundle already present at ${MODEL_DIR} (skipping download; pass --force-model to refresh)."
-    else
+    elif [ -z "$LOCAL_DIST" ]; then
+        [ -n "$HF_REPO" ] || err "Hugging Face repo (--hf-repo / LACUNA_HF_REPO) must be set to download model weights."
         mkdir -p "$MODEL_DIR"
-        if [ -n "$LOCAL_DIST" ] && [ -f "${LOCAL_DIST}/${MODEL_ARCHIVE}" ]; then
-            log "Installing model bundle from local dist (${MODEL_ARCHIVE})..."
-            cp "${LOCAL_DIST}/${MODEL_ARCHIVE}" "${TMP_DIR}/${MODEL_ARCHIVE}"
-            if [ -f "${TMP_DIR}/checksums.txt" ]; then
-                verify_checksum "${TMP_DIR}/checksums.txt" "$MODEL_ARCHIVE" "${TMP_DIR}/${MODEL_ARCHIVE}"
+        HF_STAGE="${TMP_DIR}/hf-model"
+        mkdir -p "$HF_STAGE"
+        HF_BASE="https://huggingface.co/${HF_REPO}/resolve/${HF_REV}"
+        log "Downloading v9 ONNX model bundle (~308 MB) from Hugging Face (${HF_REPO}@${HF_REV})..."
+        for fname in config.json crf_params.json crf_params.npz tokenizer_config.json tokenizer.json model_int8.onnx; do
+            if [ "$fname" = "model_int8.onnx" ] || [ "$fname" = "tokenizer.json" ]; then
+                log "  -> ${fname}"
+                fetch_with_progress "${HF_BASE}/${fname}" "${HF_STAGE}/${fname}" \
+                    || err "Failed downloading ${fname} from ${HF_BASE}"
+            else
+                fetch_file "${HF_BASE}/${fname}" "${HF_STAGE}/${fname}" \
+                    || err "Failed downloading ${fname} from ${HF_BASE}"
             fi
-            tar -xzf "${TMP_DIR}/${MODEL_ARCHIVE}" -C "$MODEL_DIR"
-            log "Installed model bundle -> ${MODEL_DIR}"
-        elif [ -z "$LOCAL_DIST" ]; then
-            hf_ok="0"
-            if [ -n "$HF_REPO" ]; then
-                HF_STAGE="${TMP_DIR}/hf-model"
-                mkdir -p "$HF_STAGE"
-                HF_BASE="https://huggingface.co/${HF_REPO}/resolve/${HF_REV}"
-                log "Downloading ${MODEL_TAG} ONNX model bundle (~308 MB) from Hugging Face (${HF_REPO}@${HF_REV})..."
-                hf_dl_ok="1"
-                for fname in config.json crf_params.json crf_params.npz tokenizer_config.json tokenizer.json model_int8.onnx; do
-                    if [ "$fname" = "model_int8.onnx" ] || [ "$fname" = "tokenizer.json" ]; then
-                        log "  -> ${fname}"
-                        if ! fetch_with_progress "${HF_BASE}/${fname}" "${HF_STAGE}/${fname}"; then
-                            hf_dl_ok="0"
-                            break
-                        fi
-                    else
-                        if ! fetch_file "${HF_BASE}/${fname}" "${HF_STAGE}/${fname}"; then
-                            hf_dl_ok="0"
-                            break
-                        fi
-                    fi
-                done
+        done
 
-                if [ "$hf_dl_ok" = "1" ]; then
-                    if [ "$HF_REPO" = "$DEFAULT_HF_REPO" ] && [ "$HF_REV" = "$DEFAULT_HF_REV" ]; then
-                        actual_int8="$(sha256_file "${HF_STAGE}/model_int8.onnx")"
-                        if [ "$actual_int8" != "$DEFAULT_MODEL_INT8_SHA256" ]; then
-                            err "SHA-256 mismatch for model_int8.onnx! expected=${DEFAULT_MODEL_INT8_SHA256} actual=${actual_int8}"
-                        fi
-                        log "Verified pinned SHA-256 for model_int8.onnx"
-                    fi
-                    if fetch_file "${HF_BASE}/checksums.txt" "${HF_STAGE}/checksums.txt" 2>/dev/null; then
-                        for fname in config.json crf_params.json crf_params.npz tokenizer_config.json tokenizer.json model_int8.onnx; do
-                            verify_checksum "${HF_STAGE}/checksums.txt" "$fname" "${HF_STAGE}/${fname}"
-                        done
-                    fi
-                    for fname in config.json crf_params.json crf_params.npz tokenizer_config.json tokenizer.json model_int8.onnx; do
-                        mv -f "${HF_STAGE}/${fname}" "${MODEL_DIR}/${fname}"
-                    done
-                    log "Installed model bundle -> ${MODEL_DIR}"
-                    hf_ok="1"
-                else
-                    log "Warning: Hugging Face download failed; falling back to GitHub Releases (${MODEL_TAG})..."
-                fi
+        if [ "$HF_REPO" = "$DEFAULT_HF_REPO" ] && [ "$HF_REV" = "$DEFAULT_HF_REV" ]; then
+            actual_int8="$(sha256_file "${HF_STAGE}/model_int8.onnx")"
+            if [ "$actual_int8" != "$DEFAULT_MODEL_INT8_SHA256" ]; then
+                err "SHA-256 mismatch for model_int8.onnx! expected=${DEFAULT_MODEL_INT8_SHA256} actual=${actual_int8}"
             fi
-
-            if [ "$hf_ok" != "1" ]; then
-                MODEL_URL="${BASE_URL}/${MODEL_ARCHIVE}"
-                MODEL_BASE_URL="https://github.com/${REPO}/releases/download/${MODEL_TAG}"
-                log "Downloading v6 ONNX model bundle (~300 MB) from GitHub Releases..."
-                use_release_model="0"
-                if [ -f "${TMP_DIR}/checksums.txt" ]; then
-                    if awk -v f="$MODEL_ARCHIVE" '$2 == f || $2 == ("*" f) {found=1; exit} END {exit !found}' "${TMP_DIR}/checksums.txt"; then
-                        use_release_model="1"
-                    fi
-                elif url_exists "$MODEL_URL"; then
-                    use_release_model="1"
-                fi
-
-                if [ "$use_release_model" = "1" ] && fetch_with_progress "$MODEL_URL" "${TMP_DIR}/${MODEL_ARCHIVE}"; then
-                    if [ -f "${TMP_DIR}/checksums.txt" ]; then
-                        verify_checksum "${TMP_DIR}/checksums.txt" "$MODEL_ARCHIVE" "${TMP_DIR}/${MODEL_ARCHIVE}"
-                    fi
-                    tar -xzf "${TMP_DIR}/${MODEL_ARCHIVE}" -C "$MODEL_DIR"
-                    log "Installed model bundle -> ${MODEL_DIR}"
-                elif fetch_with_progress "${MODEL_BASE_URL}/${MODEL_ARCHIVE}" "${TMP_DIR}/${MODEL_ARCHIVE}"; then
-                    if fetch_file "${MODEL_BASE_URL}/checksums.txt" "${TMP_DIR}/model_checksums.txt" 2>/dev/null; then
-                        verify_checksum "${TMP_DIR}/model_checksums.txt" "$MODEL_ARCHIVE" "${TMP_DIR}/${MODEL_ARCHIVE}"
-                    fi
-                    tar -xzf "${TMP_DIR}/${MODEL_ARCHIVE}" -C "$MODEL_DIR"
-                    log "Installed model bundle -> ${MODEL_DIR}"
-                else
-                    err "Failed downloading v6 model bundle from Hugging Face (${HF_REPO}@${HF_REV}) or GitHub Releases (${MODEL_TAG})."
-                fi
-            fi
+            log "Verified pinned SHA-256 for model_int8.onnx"
         fi
+        if fetch_file "${HF_BASE}/checksums.txt" "${HF_STAGE}/checksums.txt" 2>/dev/null; then
+            for fname in config.json crf_params.json crf_params.npz tokenizer_config.json tokenizer.json model_int8.onnx; do
+                verify_checksum "${HF_STAGE}/checksums.txt" "$fname" "${HF_STAGE}/${fname}"
+            done
+        fi
+        for fname in config.json crf_params.json crf_params.npz tokenizer_config.json tokenizer.json model_int8.onnx; do
+            mv -f "${HF_STAGE}/${fname}" "${MODEL_DIR}/${fname}"
+        done
+        log "Installed model bundle -> ${MODEL_DIR}"
     fi
 fi
 

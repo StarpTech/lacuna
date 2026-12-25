@@ -1,8 +1,7 @@
 // Pure-neural local Lacuna engine client & guard logic for OpenCode.
 // Zero third-party dependencies, zero secret regexes, zero raw secret logging:
 // all detection and redaction comes strictly from the local `lacuna` binary
-// (keeping a single persistent `lacuna --serve` worker warm in RAM for ~6-15 ms scans,
-// with automatic one-shot fallback for older binaries).
+// (keeping a single persistent `lacuna --serve` worker warm in RAM for ~6-15 ms scans).
 
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { existsSync } from "node:fs"
@@ -123,15 +122,13 @@ export function resolveLacunaBinary(configuredPath = ""): { bin: string; version
 
 /**
  * Persistent warm `lacuna --serve` worker over private stdio pipes (~6-15 ms per scan),
- * with serialized concurrency, single-retry crash respawn, and automatic one-shot fallback.
+ * with serialized concurrency and single-retry crash respawn.
  */
 export class WarmLacunaClient {
   private configuredBinary: string
   binPath: string | null = null
   binVersion = ""
-  serveSupported = true
   warmScans = 0
-  coldScans = 0
   lastLatencyMs: number | null = null
 
   private proc: ChildProcessWithoutNullStreams | null = null
@@ -160,7 +157,7 @@ export class WarmLacunaClient {
   prewarm(): void {
     void this.withLock(async () => {
       const bin = this.ensureBinary()
-      if (bin && this.serveSupported && !this.proc) {
+      if (bin && !this.proc) {
         await this.startServeLocked(bin)
       }
     }).catch(() => {
@@ -242,19 +239,13 @@ export class WarmLacunaClient {
     }
   }
 
-  private async startServeLocked(bin: string): Promise<boolean> {
-    if (this.proc && !this.exited) return true
+  private async startServeLocked(bin: string): Promise<void> {
+    if (this.proc && !this.exited) return
     this.closeProcLocked()
 
-    let child: ChildProcessWithoutNullStreams
-    try {
-      child = spawn(bin, ["--serve"], {
-        stdio: ["pipe", "pipe", "ignore"],
-      })
-    } catch {
-      this.serveSupported = false
-      return false
-    }
+    const child = spawn(bin, ["--serve"], {
+      stdio: ["pipe", "pipe", "ignore"],
+    })
 
     this.proc = child
     this.exited = false
@@ -284,27 +275,21 @@ export class WarmLacunaClient {
     child.on("error", onEnd)
 
     const readyLine = await this.readLine(20_000)
-    if (!readyLine) {
-      this.closeProcLocked()
-      this.serveSupported = false
-      return false
-    }
-    try {
-      const handshake = JSON.parse(readyLine)
-      if (!handshake || handshake.ready !== true) {
-        this.closeProcLocked()
-        this.serveSupported = false
-        return false
+    let handshake: Record<string, unknown> | null = null
+    if (readyLine) {
+      try {
+        handshake = JSON.parse(readyLine) as Record<string, unknown>
+      } catch {
+        handshake = null
       }
-    } catch {
-      this.closeProcLocked()
-      this.serveSupported = false
-      return false
     }
-    return true
+    if (!handshake || handshake.ready !== true) {
+      this.closeProcLocked()
+      throw new Error(`lacuna --serve handshake failed (requires lacuna >= 1.3.0; install via: ${INSTALL_CMD})`)
+    }
   }
 
-  private normalize(parsed: Record<string, unknown>, originalText: string, warm: boolean): ScanResult {
+  private normalize(parsed: Record<string, unknown>, originalText: string): ScanResult {
     const findings = Array.isArray(parsed.findings) ? (parsed.findings as AuditFinding[]) : []
     const sanitized =
       typeof parsed.sanitized_text === "string" ? parsed.sanitized_text : originalText
@@ -319,7 +304,7 @@ export class WarmLacunaClient {
       sanitizedText: finalSanitized,
       findings,
       latencyMs,
-      warm,
+      warm: true,
     }
   }
 
@@ -335,67 +320,47 @@ export class WarmLacunaClient {
       const bin = this.ensureBinary()
       if (!bin) return null
 
-      if (this.serveSupported) {
-        for (let attempt = 0; attempt < 2; attempt += 1) {
-          if (!this.proc || this.exited) {
-            const started = await this.startServeLocked(bin)
-            if (!started) break
-          }
-          const reqId = this.nextId
-          this.nextId += 1
-          try {
-            const reqObj: Record<string, unknown> = { id: reqId, text: payload, mode: scanMode }
-            if (context) reqObj.context = context
-            const reqLine = JSON.stringify(reqObj) + "\n"
-            await new Promise<void>((resolve, reject) => {
-              if (!this.proc || this.exited) {
-                reject(new Error("warm worker closed"))
-                return
-              }
-              this.proc.stdin.write(reqLine, "utf8", (err) => (err ? reject(err) : resolve()))
-            })
-            const respLine = await this.readLine(25_000)
-            if (!respLine) {
-              this.closeProcLocked()
-              if (attempt === 0) continue
-              throw new Error("lacuna warm worker exited unexpectedly")
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (!this.proc || this.exited) {
+          await this.startServeLocked(bin)
+        }
+        const reqId = this.nextId
+        this.nextId += 1
+        try {
+          const reqObj: Record<string, unknown> = { id: reqId, text: payload, mode: scanMode }
+          if (context) reqObj.context = context
+          const reqLine = JSON.stringify(reqObj) + "\n"
+          await new Promise<void>((resolve, reject) => {
+            if (!this.proc || this.exited) {
+              reject(new Error("warm worker closed"))
+              return
             }
-            const parsed = JSON.parse(respLine) as Record<string, unknown>
-            if (typeof parsed.error === "string") {
-              throw new Error("lacuna worker error: " + parsed.error)
-            }
-            if (countStat) this.warmScans += 1
-            return this.normalize(parsed, text, true)
-          } catch (err) {
+            this.proc.stdin.write(reqLine, "utf8", (err) => (err ? reject(err) : resolve()))
+          })
+          const respLine = await this.readLine(25_000)
+          if (!respLine) {
             this.closeProcLocked()
-            if (attempt === 0 && this.serveSupported) continue
-            throw err
+            if (attempt === 0) continue
+            throw new Error("lacuna warm worker exited unexpectedly")
           }
+          const parsed = JSON.parse(respLine) as Record<string, unknown>
+          if (typeof parsed.error === "string") {
+            throw new Error("lacuna worker error: " + parsed.error)
+          }
+          if (countStat) this.warmScans += 1
+          return this.normalize(parsed, text)
+        } catch (err) {
+          this.closeProcLocked()
+          if (attempt === 0) continue
+          throw err
         }
       }
-
-      // One-shot fallback for older `lacuna` binaries without `--serve`
-      const argv = scanMode === "block" ? ["--json"] : ["--redact", "--json"]
-      const res = spawnSync(bin, argv, {
-        input: payload,
-        encoding: "utf8",
-        timeout: 25_000,
-        maxBuffer: 16 * 1024 * 1024,
-      })
-      if (res.status !== 0 && !res.stdout) {
-        throw new Error(`lacuna exited with code ${res.status}: ${(res.stderr || "").trim()}`)
-      }
-      const parsed = JSON.parse(res.stdout) as Record<string, unknown>
-      if (countStat) this.coldScans += 1
-      return this.normalize(parsed, text, false)
+      throw new Error("lacuna warm worker unavailable")
     })
   }
 
   engineStatus(): string {
     const last = this.lastLatencyMs !== null ? `, last ${this.lastLatencyMs.toFixed(1)} ms` : ""
-    if (!this.serveSupported) {
-      return `one-shot fallback (${this.coldScans} scan(s)${last}; upgrade lacuna for --serve)`
-    }
     if (this.proc && !this.exited) {
       const pidPart = typeof this.proc.pid === "number" ? `pid ${this.proc.pid}, ` : ""
       return `warm worker ready (${pidPart}${this.warmScans} scan(s)${last})`
@@ -839,7 +804,7 @@ export interface LacunaGuardOptions {
 
 /**
  * Stateful, session-scoped Lacuna pre-inference guard controller used by the
- * OpenCode V2 server plugin, RPC handlers, and V1 compatibility adapter.
+ * OpenCode v2 server plugin and RPC handlers.
  */
 export class LacunaGuardController {
   enabled = true

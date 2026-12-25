@@ -334,7 +334,6 @@ def run_cli(argv: list[str] | None = None) -> dict[str, Any]:
     parser.add_argument("--device", default="auto", choices=["auto", "mps", "cuda", "cpu"])
     parser.add_argument("--onnx-file", default=None, help="Optional ONNX filename (model_int8.onnx or model.onnx).")
     parser.add_argument("--checkpoint", type=Path, default=None, help="Path to model/checkpoint directory.")
-    parser.add_argument("--tier2-checkpoint", type=Path, default=None, help="Optional Tier-2 checkpoint (disabled by default).")
     parser.add_argument("--json-out", type=Path, default=None, help="Optional path to save full JSON report.")
     parser.add_argument("--check-leakage", action="store_true", help="Run SHA-256 zero-leakage & manifest audit and exit.")
     parser.add_argument("--train-file", type=Path, default=None, help="Training JSONL path for --check-leakage.")
@@ -355,7 +354,6 @@ def run_cli(argv: list[str] | None = None) -> dict[str, Any]:
         backend=args.backend,
         device=args.device,
         onnx_file=args.onnx_file,
-        tier2_checkpoint_dir=args.tier2_checkpoint,
     )
     model_tag = f"Lacuna ({engine.backend}, {engine.device})"
 

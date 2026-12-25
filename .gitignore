@@ -19,6 +19,9 @@ eval/*.jsonl
 *.pt
 *.safetensors
 
+# Local generated output (PDFs, zips, reviews)
+/output/
+
 # OS / Editor / Local Agent State
 .DS_Store
 .vscode/
