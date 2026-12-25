@@ -330,12 +330,99 @@ export function summarizeFindings(findings) {
 }
 
 /**
+ * Build safe, zero-raw-secret line previews showing WHERE each finding sits so the user
+ * can immediately distinguish real secrets from false positives without ever displaying
+ * any raw secret characters (even when multiple secrets appear on the same line).
+ */
+export function formatFindingPreviews(text, allFindings, activeFindings) {
+  if (typeof text !== 'string' || !text || !Array.isArray(activeFindings) || activeFindings.length === 0) {
+    return ''
+  }
+  const chars = Array.from(text)
+  const validAll = (Array.isArray(allFindings) ? allFindings : activeFindings)
+    .filter((f) => f && typeof f.start === 'number' && typeof f.end === 'number' && f.start >= 0 && f.end > f.start)
+    .slice()
+    .sort((a, b) => a.start - b.start)
+
+  const lines = []
+  const shown = activeFindings.slice(0, 3)
+  for (const f of shown) {
+    if (typeof f.start !== 'number' || typeof f.end !== 'number' || f.start < 0 || f.end <= f.start) {
+      continue
+    }
+    const start = Math.min(f.start, chars.length)
+    let lineNo = 1
+    let lineStart = 0
+    for (let i = 0; i < start; i += 1) {
+      if (chars[i] === '\n') {
+        lineNo += 1
+        lineStart = i + 1
+      }
+    }
+    let lineEnd = chars.length
+    for (let i = start; i < chars.length; i += 1) {
+      if (chars[i] === '\n') {
+        lineEnd = i
+        break
+      }
+    }
+
+    // Mask EVERY finding overlapping this line so zero raw secret characters can leak
+    let masked = ''
+    let cursor = lineStart
+    let focusPos = -1
+    for (const other of validAll) {
+      const os = Math.max(other.start, lineStart)
+      const oe = Math.min(other.end, lineEnd)
+      if (oe <= lineStart || os >= lineEnd || os >= oe) continue
+      if (os > cursor) {
+        masked += chars.slice(cursor, os).join('')
+      }
+      if (other.start === f.start && focusPos === -1) {
+        focusPos = masked.length
+      }
+      const olbl = typeof other.label === 'string' && other.label ? other.label : 'SECRET'
+      masked += `<REDACTED_${olbl}>`
+      cursor = Math.max(cursor, oe)
+    }
+    if (cursor < lineEnd) {
+      masked += chars.slice(cursor, lineEnd).join('')
+    }
+
+    const clean = masked.replace(/[\r\t]+/g, ' ').trim()
+    let snippet = clean
+    if (clean.length > 96) {
+      const center = focusPos >= 0 ? focusPos : 0
+      const winStart = Math.max(0, center - 32)
+      const winEnd = Math.min(clean.length, winStart + 96)
+      snippet =
+        (winStart > 0 ? '…' : '') +
+        clean.slice(winStart, winEnd).trim() +
+        (winEnd < clean.length ? '…' : '')
+    }
+
+    const lbl = typeof f.label === 'string' && f.label ? f.label : 'SECRET'
+    const h = typeof f.secret_sha256_prefix === 'string' ? f.secret_sha256_prefix.slice(0, 8) : ''
+    const tag = h ? `${lbl} · sha256:${h}` : lbl
+    lines.push(`• Line ${lineNo} [${tag}]: ${snippet}`)
+  }
+  if (activeFindings.length > 3) {
+    lines.push(`• (+${activeFindings.length - 3} more finding(s))`)
+  }
+  return lines.join('\n')
+}
+
+/**
  * Format the interactive confirmation question shown via $.ui.ask().
  */
-export function buildAskQuestion(targetDesc, findings) {
+export function buildAskQuestion(targetDesc, findings, text = '', allFindings = findings) {
   const count = findings.length
   const noun = count === 1 ? '1 secret' : count > 1 ? `${count} secrets` : 'a suspected secret'
   const summary = summarizeFindings(findings)
+  const previews = formatFindingPreviews(text, allFindings, findings)
+  if (previews) {
+    return `Lacuna detected ${noun} in ${targetDesc} before sending to Claude:\n${previews}\nHow would you like to proceed?`
+  }
   return `Lacuna detected ${noun} in ${targetDesc} (${summary}) before sending to Claude. How would you like to proceed?`
 }
 

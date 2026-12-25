@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+PATH="${PATH:-/usr/bin:/bin}:${HOME:-}/.local/bin:${HOME:-}/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+export PATH
+
+for py in \
+  "$(command -v python3 2>/dev/null || true)" \
+  /opt/homebrew/bin/python3 \
+  /usr/local/bin/python3 \
+  /usr/bin/python3
+do
+  if [ -n "$py" ] && [ -x "$py" ]; then
+    exec "$py" -u "${SCRIPT_DIR}/lacuna_mcp.py" "$@"
+  fi
+done
+
+printf '%s\n' '[lacuna-codex] python3 not found on PATH.' >&2
+exit 127

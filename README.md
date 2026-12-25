@@ -75,16 +75,29 @@ git diff | lacuna --redact | claude -p "Review my changes"
 cat debug.log | lacuna --redact | llm "Explain why auth failed"
 ```
 
-### Native Claude Code Plugin
+### Native Plugins (Claude Code, OpenAI Codex & OpenCode)
 
-Install Lacuna's native Claude Code plugin (`claude >= 2.1.287`, works in CLI terminal, Claude Desktop, and VS Code):
+Install Lacuna's native plugin for **Claude Code** (`claude >= 2.1.287`; CLI terminal, Claude Desktop Code tab, and VS Code):
 
 ```bash
 claude plugin marketplace add leverage-computer/lacuna
 claude plugin install lacuna@lacuna
 ```
 
-When Lacuna detects a secret in a prompt or tool output (`Read`, `Bash`, `Grep`, `WebFetch`, or MCP) before inference, Claude Code asks right in the editor whether to **Redact & send / continue**, mark it **Continue (false positive)** for the session, or **Cancel / Withhold from Claude**. It keeps a single persistent `lacuna --serve` worker warm per session (`~6-15 ms` per scan, no cold-start penalty on every tool call) and lets you switch modes live with `/lacuna` (`status`, `mode ask|redact|block`, `on`, `off`, `reset`). See **[plugins/claude-code/README.md](plugins/claude-code/README.md)**. Native plugins for **Codex** and **OpenCode** are coming soon.
+Install Lacuna's native plugin for **OpenAI Codex** (Codex CLI & Codex Desktop; approve the bundled hooks once in `/hooks` or **Settings > Hooks**):
+
+```bash
+codex plugin marketplace add leverage-computer/lacuna
+codex plugin add lacuna@lacuna
+```
+
+Install Lacuna's native plugin for **OpenCode** (OpenCode CLI TUI & OpenCode Desktop GUI):
+
+```bash
+opencode plugin add 'github:leverage-computer/lacuna#main::path:plugins/opencode'
+```
+
+When Lacuna detects a secret in a prompt or tool output before inference, all three plugins ask right in the editor whether to **redact & continue**, mark it **Continue (false positive)** for the session, or **block / withhold** before anything leaves for the inference provider, while keeping a single persistent `lacuna --serve` worker warm per session (`~6-15 ms` per scan). See **[plugins/claude-code/README.md](plugins/claude-code/README.md)**, **[plugins/codex/README.md](plugins/codex/README.md)**, and **[plugins/opencode/README.md](plugins/opencode/README.md)**.
 
 > Integrating into a custom **agent harness** (warm in-process Python SDK + reversible redaction vault), older Claude Code `UserPromptSubmit` hooks, **Docker**, or **Homebrew**? See **[docs/USAGE.md](docs/USAGE.md)**.
 
@@ -119,12 +132,14 @@ Read the full breakdown in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
 | Guide | What's inside |
 | :--- | :--- |
-| **[Claude Code Plugin](plugins/claude-code/README.md)** | Native pre-inference plugin with interactive editor prompts (`ask` / `redact` / `block`) and `/lacuna` |
+| **[Claude Code Plugin](plugins/claude-code/README.md)** | Native Claude Code mod with interactive editor prompts (`ask` / `redact` / `block`), warm worker & `/lacuna` |
+| **[OpenAI Codex Plugin](plugins/codex/README.md)** | Native Codex plugin with warm stdio MCP worker, `UserPromptSubmit`/`PostToolUse` hooks & interactive elicitation |
+| **[OpenCode Plugin](plugins/opencode/README.md)** | Native OpenCode v2 plugin (Server + CLI TUI + Desktop GUI + RPC) with warm worker & interactive dialogs |
 | **[Usage & Integrations](docs/USAGE.md)** | Pre-inference pipes & hooks, warm Python harness SDK + reversible vault, CLI flags, Docker, Homebrew |
 | **[Full 18-Suite Benchmarks](BENCHMARKS.md)** | All 18 suites, X9 chat/IDs & X10 contrastive pairs, syntax checks, ablations, and `make gate` |
 | **[Architecture & Training](docs/ARCHITECTURE.md)** | `mmBERT-base` design, UTF-8 byte-boundary head, 7-bit INT8 QAT, and 17-round training history |
 | **[Security](SECURITY.md)** | Zero-egress guarantees, fail-fast defaults, and vulnerability reporting |
-| **[Contributing](CONTRIBUTING.md)** | Dev setup, 150-test zero-xfail suite, pure-neural rules, and running local training rounds |
+| **[Contributing](CONTRIBUTING.md)** | Dev setup, 156-test zero-xfail suite, pure-neural rules, and running local training rounds |
 
 ---
 

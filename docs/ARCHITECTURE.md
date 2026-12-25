@@ -74,7 +74,7 @@ Rather than hand-writing regex patches whenever a failure appeared, we ran **17 
 │   └── training/                 # Clean mmBERT-base pipeline, OnlineInvarianceAugmentor & iterative training scripts
 ├── rust-cli/                     # Standalone 21 MB native Rust CLI (`lacuna`, mmap `.ort` + `LTOK` cache, exact Python parity)
 ├── eval/                         # 18 locked zero-leakage eval suites, suite_manifest.json, regression_gate.py & runners
-├── tests/                        # 150 zero-xfail tests: unit, real-parser syntax preservation, 40+ hard negs, newline invariance, symbol contrastives, 10-class contrastive pairs, FP32/INT8 & per-tensor cross-CPU parity, fail-fast block, SDPA graph cleanup, clean-codebase sweep, 20 KB seams, gate, installer & Rust parity
+├── tests/                        # 156 zero-xfail tests: unit, real-parser syntax preservation, 40+ hard negs, newline invariance, symbol contrastives, 10-class contrastive pairs, FP32/INT8 & per-tensor cross-CPU parity, fail-fast block, SDPA graph cleanup, clean-codebase sweep, 20 KB seams, gate, installer & Rust parity
 ├── website/                      # Static landing page (https://getlacuna.dev/)
 ├── checkpoints/v8_onnx/          # Exported v8 mmBERT-base outlier-safe QAT INT8 ONNX model bundle (308.4 MB, gitignored)
 ├── docs/                         # Detailed usage & architecture guides

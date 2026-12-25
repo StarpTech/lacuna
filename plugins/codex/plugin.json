@@ -1,0 +1,45 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "lacuna",
+  "version": "1.1.2",
+  "description": "Pre-inference secret guard for Codex: scans prompts and tool outputs locally in ~6-15 ms and asks interactively whether to redact, block, or continue (false positive) before inference.",
+  "author": {
+    "name": "Leverage",
+    "url": "https://leverage.computer/"
+  },
+  "homepage": "https://getlacuna.dev/",
+  "repository": "https://github.com/leverage-computer/lacuna",
+  "license": "Apache-2.0",
+  "keywords": [
+    "security",
+    "secrets",
+    "dlp",
+    "redaction",
+    "pre-inference",
+    "privacy"
+  ],
+  "extensions": {
+    "com.openai": {
+      "hooks": "./hooks/hooks.json",
+      "interface": {
+        "displayName": "Lacuna",
+        "shortDescription": "Local pre-inference secret guard for Codex prompts and tool outputs",
+        "longDescription": "Keeps a single warm local Lacuna pure-neural model (~6-15 ms, zero regex, zero network egress) running per session to detect secrets in UserPromptSubmit and PostToolUse before inference, with interactive in-editor confirmation via MCP elicitation.",
+        "developerName": "Leverage",
+        "category": "Security",
+        "capabilities": [
+          "Read",
+          "Interactive"
+        ],
+        "websiteURL": "https://getlacuna.dev/",
+        "brandColor": "#1a35c8",
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/icon.png",
+        "defaultPrompt": [
+          "Check Lacuna pre-inference guard status",
+          "Switch Lacuna mode to redact for this session"
+        ]
+      }
+    }
+  }
+}

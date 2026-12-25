@@ -1,0 +1,42 @@
+{
+  "description": "Lacuna pre-inference secret guard for Codex prompts and tool outputs (warm local ~6-15 ms worker).",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "lacuna",
+            "tool": "guard_prompt",
+            "input": {
+              "prompt": "${prompt}",
+              "session_id": "${session_id}"
+            },
+            "timeout": 30,
+            "statusMessage": "Lacuna scanning prompt before inference"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "lacuna",
+            "tool": "guard_tool_output",
+            "input": {
+              "tool_name": "${tool_name}",
+              "tool_input": "${tool_input}",
+              "tool_response": "${tool_response}",
+              "session_id": "${session_id}"
+            },
+            "timeout": 30,
+            "statusMessage": "Lacuna scanning tool output before inference"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "name": "@lacuna/opencode-plugin",
+  "version": "1.1.2",
+  "description": "Pre-inference secret guard for OpenCode CLI (TUI) and OpenCode Desktop (GUI): keeps a warm local Lacuna pure-neural worker (~6-15 ms) running per session with interactive in-editor confirmation.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "homepage": "https://getlacuna.dev/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/leverage-computer/lacuna.git",
+    "directory": "plugins/opencode"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "security",
+    "secrets",
+    "dlp",
+    "redaction",
+    "pre-inference"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./tui": "./src/tui.ts",
+    "./gui-experimental": "./gui/plugin.toml",
+    "./rpc": "./src/rpc.ts"
+  },
+  "files": [
+    "src",
+    "gui",
+    "README.md"
+  ],
+  "peerDependencies": {
+    "@opencode/plugin": "*"
+  }
+}

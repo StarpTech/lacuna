@@ -63,7 +63,7 @@ make gate-run
 
 ## Pull Request Checklist
 
-- [ ] `make test` passes (all 150 zero-xfail unit, syntax-preservation, hard-negative, newline-invariance, symbol-contrastive, 10-class contrastive-pair, FP32/INT8 & per-tensor cross-CPU parity, fail-fast block, SDPA graph cleanup, clean-codebase, adversarial, regression-gate, installer & Rust parity tests)
+- [ ] `make test` passes (all 156 zero-xfail unit, syntax-preservation, hard-negative, newline-invariance, symbol-contrastive, 10-class contrastive-pair, FP32/INT8 & per-tensor cross-CPU parity, fail-fast block, SDPA graph cleanup, clean-codebase, adversarial, regression-gate, installer & Rust parity tests)
 - [ ] `make benchmark-fast` and `make benchmark-x9` (or `make gate` for model changes) show no accuracy, syntax, or latency regressions
 - [ ] `make check-leakage` passes (`0 overlaps` + valid `eval/suite_manifest.json`) if any training data or eval suite was modified
 - [ ] No real secrets, credentials, or large checkpoint/dataset blobs are committed (check `git status`)

@@ -714,3 +714,68 @@ test('warm worker transparently respawns once if child crashes mid-session', asy
   expect(r2.text).toBe('Second clean prompt after crash')
   expect(openCount).toBe(2)
 })
+
+test('dialog and block messages identify exact line & safe redacted context with zero raw secret leakage even with two secrets on one line', async ($, on) => {
+  const doc = 'HOST=db.internal\nDB_PASS=FirstSecret11! API_KEY=SecondSecret22!\nPORT=5432\n'
+  const idx1 = doc.indexOf('FirstSecret11!')
+  const idx2 = doc.indexOf('SecondSecret22!')
+
+  const { askedQuestions } = stubBase(on, {
+    lacunaJson: {
+      source: '<stdin>',
+      action: 'redact',
+      sanitized_text:
+        'HOST=db.internal\nDB_PASS=<REDACTED_GENERIC_PASSWORD_SECRET_1> API_KEY=<REDACTED_API_KEY_2>\nPORT=5432\n',
+      latency_ms: 8.2,
+      findings: [
+        {
+          label: 'GENERIC_PASSWORD_SECRET',
+          severity: 'high',
+          start: idx1,
+          end: idx1 + 'FirstSecret11!'.length,
+          confidence: 0.99,
+          source: 'onnx_crf',
+          encoding: 'raw',
+          secret_sha256_prefix: '11111111aaaaaaaa',
+        },
+        {
+          label: 'API_KEY',
+          severity: 'high',
+          start: idx2,
+          end: idx2 + 'SecondSecret22!'.length,
+          confidence: 0.99,
+          source: 'onnx_crf',
+          encoding: 'raw',
+          secret_sha256_prefix: '22222222bbbbbbbb',
+        },
+      ],
+      redaction_count: 2,
+    },
+    toolCallHandler: ($, e, asked) => {
+      if (e.tool === 'AskUserQuestion') {
+        const q = e.questions?.[0]?.question ?? ''
+        asked.push(q)
+        return { result: { answers: { [q]: 'Withhold from Claude' } } }
+      }
+      return {
+        result: { type: 'text', file: { filePath: '/work/.env', content: doc } },
+        text: doc,
+      }
+    },
+  })
+
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  const out = await $.tool.call({ tool: 'Read', file_path: '/work/.env' })
+
+  expect(askedQuestions).toHaveLength(1)
+  expect(askedQuestions[0]).toContain('Line 2')
+  expect(askedQuestions[0]).toContain('DB_PASS=<REDACTED_GENERIC_PASSWORD_SECRET>')
+  expect(askedQuestions[0]).toContain('API_KEY=<REDACTED_API_KEY>')
+  expect(askedQuestions[0]).not.toContain('FirstSecret11!')
+  expect(askedQuestions[0]).not.toContain('SecondSecret22!')
+
+  expect(out.deny).toContain('Line 2')
+  expect(out.deny).toContain('DB_PASS=<REDACTED_GENERIC_PASSWORD_SECRET>')
+  expect(out.deny).not.toContain('FirstSecret11!')
+  expect(out.deny).not.toContain('SecondSecret22!')
+})

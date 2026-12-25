@@ -80,10 +80,10 @@ make install-train
 
 ## Guarding Agent Sessions Before Inference
 
-Lacuna's native **Claude Code** plugin is available now (native plugins for **Codex** and **OpenCode** are coming soon), and you can also guard any harness with CLI pipes, shell hooks, or the warm in-process Python SDK:
+Lacuna ships native pre-inference plugins for **Claude Code**, **OpenAI Codex**, and **OpenCode** (CLI & Desktop), all keeping a single persistent `lacuna --serve` worker warm (`~6–15 ms` per scan), and you can also guard any custom harness with CLI pipes, shell hooks, or the warm in-process Python SDK:
 
 ### 1. Native Claude Code Plugin (Interactive Editor Guard — Warm ~6–15 ms)
-Requires Claude Code `v2.1.287+` (`v2.1.336+` for the persistent warm `lacuna --serve` worker) and the local `lacuna` binary installed above. Works across the **CLI terminal**, **Claude Desktop app**, and **VS Code extension**:
+Requires Claude Code `v2.1.287+` (`v2.1.336+` for the persistent warm `lacuna --serve` worker) and the local `lacuna` binary installed above. Works across the **CLI terminal**, **Claude Desktop app (Code tab)**, and **VS Code extension**:
 ```bash
 claude plugin marketplace add leverage-computer/lacuna
 claude plugin install lacuna@lacuna
@@ -98,7 +98,22 @@ When Lacuna detects a secret in a prompt (`prompt.submit`) or tool output (`Read
 
 Switch modes live with `/lacuna status`, `/lacuna mode ask|redact|block`, `/lacuna on|off`, or `/lacuna reset` (display-only, never sent to Claude). See [plugins/claude-code/README.md](../plugins/claude-code/README.md) for all options including headless (`claude -p`) fallback.
 
-### 2. Pipe Context Directly Into an Agent
+### 2. Native OpenAI Codex Plugin (Interactive Elicitation Guard — Warm ~6–15 ms)
+Works in both **Codex CLI** and **Codex Desktop** using Agent Plugins v1.0.0 with a bundled zero-dependency stdio MCP server (`lacuna`) keeping `lacuna --serve` warm per session:
+```bash
+codex plugin marketplace add leverage-computer/lacuna
+codex plugin add lacuna@lacuna
+```
+Approve the bundled `UserPromptSubmit` and `PostToolUse` hooks once in `/hooks` (CLI) or **Settings → Hooks** (Desktop). When Lacuna detects a secret before inference, Codex asks interactively via MCP elicitation whether to **Block prompt** / **Redact & continue** / **Withhold from Codex** or **Continue (false positive)** (remembering only the 16-char SHA-256 prefix for the session). See [plugins/codex/README.md](../plugins/codex/README.md).
+
+### 3. Native OpenCode Plugin (CLI TUI & OpenCode Desktop GUI — Warm ~6–15 ms)
+Single unified OpenCode v2 package (`Server` + `TUI` + `Desktop GUI` + `RPC`, with OpenCode V1 fallback) that keeps one persistent `lacuna --serve` worker warm in the OpenCode server and asks interactively right in **OpenCode CLI** (`context.ui.dialog.select`) and **OpenCode Desktop** (`Dialog.SelectAsync` + titlebar status pill, side panel, and Settings page):
+```bash
+opencode plugin add 'github:leverage-computer/lacuna#main::path:plugins/opencode'
+```
+See [plugins/opencode/README.md](../plugins/opencode/README.md) for `opencode.jsonc` options, local checkout loading, and Desktop approval.
+
+### 4. Pipe Context Directly Into an Agent
 ```bash
 # Block before sending if any secret is present
 cat prompt.txt | lacuna && claude -p "$(cat prompt.txt)"
@@ -108,7 +123,7 @@ git diff | lacuna --redact | claude -p "Review my changes"
 cat debug.log | lacuna --redact | llm "Explain why auth failed"
 ```
 
-### 3. Shell Settings Hooks (Older Claude Code `<2.1.287` / Custom Runners)
+### 5. Shell Settings Hooks (Older Claude Code `<2.1.287` / Custom Runners)
 Claude Code blocks a settings hook on exit code `2`. Add `|| exit 2` so secrets are stopped before entering the model context (requires `jq`):
 ```bash
 # Guard every submitted prompt before it reaches the inference provider
@@ -118,7 +133,7 @@ jq -r .prompt | lacuna -q || exit 2
 jq -r '.tool_response | tostring' | lacuna -q || exit 2
 ```
 
-### 4. Custom Agent Harness Middleware (In-Process ~6–15 ms + Reversible Vault)
+### 6. Custom Agent Harness Middleware (In-Process ~6–15 ms + Reversible Vault)
 For custom agent harnesses, MCP wrappers, or tight multi-turn loops, keep one `Lacuna` instance warm in memory so every prompt and tool result is checked in `~6–15 ms` before calling the inference provider—and optionally restore placeholders locally with `RedactionVault`:
 
 ```python

@@ -8,6 +8,7 @@ import {
   extractToolOutputText,
   filterSessionAllowed,
   formatEngineStatus,
+  formatFindingPreviews,
   openWarmWorker,
   redactToolOutput,
   rememberAllowedFindings,
@@ -122,10 +123,13 @@ export function register(on, options = {}) {
           : [OPT_CANCEL, OPT_FALSE_POSITIVE]
         let answer = OPT_CANCEL
         try {
-          answer = await $.ui.ask(buildAskQuestion('your prompt', activeFindings), {
-            header: 'Lacuna',
-            options: choices,
-          })
+          answer = await $.ui.ask(
+            buildAskQuestion('your prompt', activeFindings, text, scan.findings),
+            {
+              header: 'Lacuna',
+              options: choices,
+            },
+          )
         } catch {
           // Dismissed (Esc) or non-interactive host -> fail safe
           answer = OPT_CANCEL
@@ -155,8 +159,12 @@ export function register(on, options = {}) {
     }
 
     stats.blocked += 1
+    const promptPreviews = formatFindingPreviews(text, scan.findings, activeFindings)
+    const promptDetail = promptPreviews
+      ? ` — ${promptPreviews.split('\n').map((l) => l.replace(/^•\s*/, '')).join(' | ')}. `
+      : ` (${summary}). `
     return {
-      drop: `Lacuna blocked your prompt before inference (${summary}). Edit the prompt or run /lacuna mode ask to review interactively.`,
+      drop: `Lacuna blocked your prompt before inference${promptDetail}Edit the prompt or run /lacuna mode ask to review interactively.`,
     }
   }).catch(async ($, e, next) => {
     if (next.called) return next(e)
@@ -201,10 +209,13 @@ export function register(on, options = {}) {
           : [OPT_WITHHOLD, OPT_FALSE_POSITIVE]
         let answer = OPT_WITHHOLD
         try {
-          answer = await $.ui.ask(buildAskQuestion(targetDesc, activeFindings), {
-            header: 'Lacuna',
-            options: choices,
-          })
+          answer = await $.ui.ask(
+            buildAskQuestion(targetDesc, activeFindings, outputText, scan.findings),
+            {
+              header: 'Lacuna',
+              options: choices,
+            },
+          )
         } catch {
           answer = OPT_WITHHOLD
         }
@@ -258,8 +269,12 @@ export function register(on, options = {}) {
     }
 
     stats.blocked += 1
+    const toolPreviews = formatFindingPreviews(outputText, scan.findings, activeFindings)
+    const toolDetail = toolPreviews
+      ? ` — ${toolPreviews.split('\n').map((l) => l.replace(/^•\s*/, '')).join(' | ')}.`
+      : ` (${summary}).`
     return {
-      deny: `Lacuna withheld ${targetDesc} before inference because it contained a detected secret (${summary}).`,
+      deny: `Lacuna withheld ${targetDesc} before inference because it contained a detected secret${toolDetail}`,
     }
   }).catch(async ($, e, next) => {
     if (next.called) {

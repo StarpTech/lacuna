@@ -59,35 +59,66 @@ h2 { margin-bottom: clamp(20px, 2vw, 32px); font-size: clamp(34px, 4vw, 64px); l
 .cmd { display: flex; align-items: center; gap: 20px; padding: 10px 10px 10px clamp(18px, 2vw, 32px); border-radius: 16px; background: #12141d; }
 /* One line everywhere. Where it does not fit, it fades out and can be scrolled. */
 .cmd code { flex: 1; padding-block: 14px; font: clamp(14px, calc((90vw - 210px) / 54), 21px)/1.4 var(--mono); white-space: nowrap; overflow-x: auto; scrollbar-width: none; mask: linear-gradient(90deg, #000 calc(100% - 28px), #0000); }
-#copy { flex: none; min-width: 112px; min-height: 52px; padding: 0 22px; border-radius: 10px; background: #3d56e8; color: #fff; font-weight: 500; }
-#copy:hover { background: #5068f2; }
-.demo { padding: clamp(64px, 7vw, 120px) var(--pad); }
-/* The Claude Code plugin's own dialog, set as text so it stays sharp and wraps on phones. */
-.term { overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: #0d1017; font: clamp(14px, 1.25vw, 20px)/1.6 var(--mono); overflow-wrap: anywhere; }
+#copy, .copy { flex: none; min-width: 112px; min-height: 52px; padding: 0 22px; border-radius: 10px; background: #3d56e8; color: #fff; font-weight: 500; }
+#copy:hover, .copy:hover { background: #5068f2; }
+.demo { padding: clamp(64px, 7vw, 120px) var(--pad) clamp(72px, 9vw, 150px); }
+.where { margin: calc(-.4 * clamp(20px, 2vw, 32px)) 0 clamp(32px, 3.5vw, 52px); color: var(--soft); font-size: clamp(18px, 1.9vw, 30px); line-height: 1.35; letter-spacing: -.015em; text-wrap: pretty; }
+.where b { color: var(--ink); font-weight: 500; }
+.tabs { display: flex; flex-wrap: wrap; gap: 16px clamp(28px, 4.5vw, 72px); margin-bottom: 22px; }
+.tabs button { display: flex; align-items: center; gap: 14px; padding: 0 0 12px; border-bottom: 2px solid transparent; background: none; color: var(--soft); font-size: clamp(20px, 1.9vw, 30px); letter-spacing: -.02em; transition: color .15s, border-color .15s; }
+.tabs button:hover { color: var(--ink); }
+.tabs button[aria-selected="true"] { color: var(--ink); border-color: var(--accent); }
+.tabs img { object-fit: contain; opacity: .65; transition: opacity .15s; }
+.tabs button:hover img, .tabs button[aria-selected="true"] img { opacity: 1; }
+.mono { filter: invert(1); }
+
+/* Each agent's own dialog, set as text so it stays sharp, clickable, and wraps on phones. */
+.term { display: flex; flex-direction: column; justify-content: space-between; min-height: clamp(390px, 34vw, 490px); overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: #0d1017; font: clamp(14px, 1.25vw, 20px)/1.6 var(--mono); overflow-wrap: anywhere; }
+.term[hidden] { display: none; }
 .bar { display: flex; align-items: center; gap: 8px; padding: 14px 20px; font: 500 15px/1.5 "Libre Franklin", "Helvetica Neue", Arial, sans-serif; }
 .bar i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; }
 .bar i:nth-child(2) { background: #febc2e; }
 .bar i:nth-child(3) { background: #28c840; }
 .bar span { display: flex; align-items: center; gap: 8px; margin-left: 12px; }
 .typed { padding: 4px 20px; background: #2b2d34; }
-.dialog { margin: clamp(48px, 7vw, 120px) 20px 0; padding: 16px 0 20px; border-top: 1px solid #7f8499; }
-.question { margin-block: 1.2em .4em; padding-left: 1.5ch; border-left: 1px solid #7f8499; }
+.dialog { margin: clamp(28px, 4vw, 56px) 20px 0; padding: 16px 0 20px; border-top: 1px solid #7f8499; }
+.question { margin-block: 1em .5em; padding-left: 1.5ch; border-left: 1px solid #7f8499; }
+.preview { margin-top: .45em; font-size: .88em; }
 .term ol { padding: 0; list-style: none; counter-reset: n; }
-.term li { position: relative; padding-left: 5ch; counter-increment: n; }
-.term li::before { content: counter(n) "."; position: absolute; left: 2ch; color: var(--soft); }
-.term .on { color: var(--accent); }
-.term .on::after { content: "❯"; position: absolute; left: 0; }
-.keys { margin-top: 1.2em; }
+.term ol li { position: relative; padding-left: 5ch; counter-increment: n; }
+.term ol li::before { content: counter(n) "."; position: absolute; left: 2ch; color: var(--soft); }
+.term ol li button { display: block; width: 100%; padding: 1px 0; background: none; color: inherit; text-align: left; }
+.term ol li:hover button { color: var(--accent); }
+.term ol .on { color: var(--accent); }
+.term ol .on::after { content: "❯"; position: absolute; left: 0; top: 1px; }
+.term-codex ol .on::after { content: "›"; }
+
+/* OpenCode TUI dialog.select aesthetic */
+.oc-typed { display: flex; align-items: center; gap: 10px; background: #161923; }
+.oc-bar { color: var(--accent); font-weight: 700; }
+.oc-modal { margin: clamp(20px, 3vw, 40px) 20px 20px; padding: 16px 18px 14px; border: 1px solid #2b2f42; border-radius: 10px; background: #131620; }
+.oc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+.oc-sub { margin-block: .55em .85em; font-size: .86em; }
+.oc-list { padding: 0; list-style: none; display: grid; gap: 4px; }
+.oc-list li button { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; width: 100%; padding: 6px 10px; border-radius: 6px; background: none; color: var(--ink); text-align: left; transition: background .12s; }
+.oc-list li button:hover { background: #1a1f30; }
+.oc-list li.on button { background: #1e2540; }
+.oc-list li.on span { color: var(--accent); font-weight: 500; }
+.oc-list small { color: var(--soft); font-size: .8em; }
+
+.keys { margin-top: 1em; font-size: .86em; }
 .dim { color: var(--soft); }
 
-.plug { padding: 0 var(--pad) clamp(72px, 9vw, 150px); }
-.plug h2 span { color: #7f8499; }
-.plug ul { display: flex; flex-wrap: wrap; gap: 20px clamp(32px, 5vw, 88px); padding: 0; list-style: none; font-size: clamp(20px, 1.9vw, 30px); letter-spacing: -.02em; }
-.plug li, .plug a { display: flex; align-items: center; gap: 14px; text-decoration: none; }
-.plug .soon { color: var(--soft); }
-.plug .soon span { color: #7f8499; font-size: .58em; letter-spacing: 0; }
-.plug img { object-fit: contain; }
-.mono { filter: invert(1); }
+/* Interactive click feedback bar inside the mock (hidden until a choice is clicked) */
+.outcome { display: flex; align-items: baseline; gap: 10px; padding: 12px 20px; border-top: 1px solid var(--line); background: #111524; font-size: .86em; color: var(--ink); }
+.outcome[hidden] { display: none; }
+.outcome::before { content: "●"; font-size: .75em; flex: none; color: var(--accent); }
+.outcome[data-state="allow"]::before { color: #6ee7b7; }
+.outcome[data-state="block"]::before { color: #f87171; }
+
+.plug-install { margin-top: clamp(40px, 4.5vw, 72px); }
+.plug-install h3 { margin-bottom: clamp(16px, 1.5vw, 24px); font-size: clamp(22px, 2.3vw, 36px); line-height: 1.15; letter-spacing: -.03em; text-wrap: balance; }
+.plug-install .cmd code { padding-right: 28px; font-size: clamp(14px, calc((90vw - 210px) / 57), 21px); }
 
 footer { display: flex; flex-wrap: wrap; gap: 4px 28px; padding: 28px var(--pad); border-top: 1px solid var(--line); color: var(--soft); font-size: 16px; }
 footer a { padding-block: 8px; }
@@ -105,9 +136,11 @@ footer a { padding-block: 8px; }
   .words { display: grid; grid-template-columns: repeat(4, auto); font-size: min(3.6vw, 17px); gap: 6px 8px; white-space: nowrap; }
   .claim strong { font-size: min(5.8vw, 24px); line-height: 1.3; }
 
-  .proof, .install, .demo, .plug { padding-top: 64px; }
-  .proof, .plug { padding-bottom: 64px; }
-  .plug { padding-top: 0; }
+  .proof, .install, .demo { padding-top: 64px; }
+  .proof, .demo { padding-bottom: 64px; }
+  .term { min-height: 0; }
+  .dialog { margin: 24px 16px 0; }
+  .oc-modal { margin: 18px 14px 16px; padding: 14px; }
   .under p, .src { text-wrap: pretty; }
   h2 { font-size: 38px; }
   .score { gap: 20px; }
@@ -115,8 +148,10 @@ footer a { padding-block: 8px; }
   .them b { font-size: 19vw; }
   .score span { max-width: 9.5em; font-size: 16px; }
   .cmd { gap: 8px; padding: 8px 8px 8px 16px; }
-  #copy { min-width: 84px; padding: 0 16px; }
-  .plug ul { display: grid; gap: 18px; }
+  #copy, .copy { min-width: 84px; padding: 0 16px; }
+  .tabs { gap: 8px 18px; margin-bottom: 16px; }
+  .tabs button { gap: 7px; padding-block: 6px 8px; font-size: 15.5px; }
+  .tabs img { width: 19px; height: 19px; }
   footer { gap: 0 24px; }
   footer a { padding-block: 11px; }
 }
