@@ -4,6 +4,15 @@ import ui from "@opencode/ui"
 type GuardMode = "ask" | "redact" | "block"
 type ReviewDecision = "redact" | "allow" | "block"
 
+interface GuardStats {
+  promptsScanned: number
+  toolsScanned: number
+  secretsDetected: number
+  redacted: number
+  blocked: number
+  falsePositivesAllowed: number
+}
+
 interface GuardStatus {
   enabled: boolean
   mode: GuardMode
@@ -11,16 +20,10 @@ interface GuardStatus {
   guardToolOutputs: boolean
   binary: string
   engine: string
+  engineError?: string
   interactiveClients: number
   fpAllowlistCount: number
-  stats: {
-    promptsScanned: number
-    toolsScanned: number
-    secretsDetected: number
-    redacted: number
-    blocked: number
-    falsePositivesAllowed: number
-  }
+  stats: GuardStats
 }
 
 interface ReviewRequest {
@@ -33,88 +36,172 @@ interface ReviewRequest {
   hasSpans: boolean
 }
 
-export default plugin.defineWindow((ctx: any) => {
+interface RpcTarget {
+  server?: string
+  directory?: string
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+function unwrapRpcOutput<T>(json: unknown): T | null {
+  const rec = asRecord(json)
+  if (!rec) return null
+  if (Object.prototype.hasOwnProperty.call(rec, "output")) {
+    return (rec.output as T) ?? null
+  }
+  const nested = asRecord(rec.data)
+  if (nested && Object.prototype.hasOwnProperty.call(nested, "output")) {
+    return (nested.output as T) ?? null
+  }
+  return rec as T
+}
+
+function unwrapEventPayload<T>(ev: unknown): T | null {
+  const rec = asRecord(ev)
+  if (!rec) return null
+  const first = asRecord(rec.data)
+  if (!first) return null
+  const second = asRecord(first.data)
+  if (
+    second &&
+    typeof first.enabled !== "boolean" &&
+    typeof first.requestId !== "string"
+  ) {
+    return second as T
+  }
+  return first as T
+}
+
+function num(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback
+}
+
+function normalizeStatus(raw: unknown): GuardStatus | null {
+  const rec = asRecord(unwrapRpcOutput(raw))
+  if (!rec || typeof rec.enabled !== "boolean" || typeof rec.mode !== "string") {
+    return null
+  }
+  const mode: GuardMode =
+    rec.mode === "ask" || rec.mode === "redact" || rec.mode === "block" ? rec.mode : "ask"
+  const headlessAction: "block" | "redact" =
+    rec.headlessAction === "redact" ? "redact" : "block"
+  const rawStats = asRecord(rec.stats)
+  const engineError = typeof rec.engineError === "string" && rec.engineError.trim() ? rec.engineError.trim() : undefined
+
+  return {
+    enabled: rec.enabled,
+    mode,
+    headlessAction,
+    guardToolOutputs: typeof rec.guardToolOutputs === "boolean" ? rec.guardToolOutputs : true,
+    binary: typeof rec.binary === "string" ? rec.binary : "unknown",
+    engine: typeof rec.engine === "string" ? rec.engine : "unknown",
+    ...(engineError ? { engineError } : {}),
+    interactiveClients: num(rec.interactiveClients),
+    fpAllowlistCount: num(rec.fpAllowlistCount),
+    stats: {
+      promptsScanned: num(rawStats?.promptsScanned),
+      toolsScanned: num(rawStats?.toolsScanned),
+      secretsDetected: num(rawStats?.secretsDetected),
+      redacted: num(rawStats?.redacted),
+      blocked: num(rawStats?.blocked),
+      falsePositivesAllowed: num(rawStats?.falsePositivesAllowed),
+    },
+  }
+}
+
+function normalizeReviewRequest(raw: unknown): ReviewRequest | null {
+  const rec = asRecord(raw)
+  if (!rec || typeof rec.requestId !== "string" || !rec.requestId) return null
+  return {
+    requestId: rec.requestId,
+    sessionID: typeof rec.sessionID === "string" ? rec.sessionID : "",
+    kind: rec.kind === "tool" ? "tool" : "prompt",
+    target: typeof rec.target === "string" && rec.target ? rec.target : "content",
+    summary: typeof rec.summary === "string" && rec.summary ? rec.summary : "suspected secret",
+    message: typeof rec.message === "string" ? rec.message : "Lacuna detected a suspected secret.",
+    hasSpans: Boolean(rec.hasSpans),
+  }
+}
+
+function targetKey(target: RpcTarget): string {
+  return `${target.server || ""}\n${target.directory || ""}`
+}
+
+function rpcOptions(target: RpcTarget): ServerRequestOptions | undefined {
+  const opts: ServerRequestOptions = {}
+  if (target.server) opts.server = target.server
+  if (target.directory) opts.directory = target.directory
+  return opts.server || opts.directory ? opts : undefined
+}
+
+function extractRpcError(res: ServerResponse<unknown>, fallback: string): string {
+  if (typeof res.error === "string" && res.error.trim()) return res.error.trim()
+  const rec = asRecord(res.json)
+  if (rec && typeof rec.message === "string" && rec.message.trim()) return rec.message.trim()
+  return fallback
+}
+
+export default plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server")
   const Dialog = ctx.GetService("Dialog")
   const Toast = ctx.GetService("Toast")
   const Layout = ctx.GetService("Layout")
+  const Sessions = ctx.GetService("Sessions")
+  const Composer = ctx.GetService("Composer")
   const changed = ctx.CreateSignal()
 
   const clientId = `desktop-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   let status: GuardStatus | null = null
   let errorMsg = ""
   let reviewQueue: Promise<void> = Promise.resolve()
+  let lastEngineErrorToast = ""
+  const registeredTargets = new Map<string, RpcTarget>()
+  const handledReviews = new Set<string>()
+  let titlebarContribution: Contribution | null = null
+
+  function activeTarget(): RpcTarget {
+    const routed = Sessions?.Routed?.()
+    if (routed && (routed.directory || routed.serverId)) {
+      return {
+        server: routed.serverId || undefined,
+        directory: routed.directory || undefined,
+      }
+    }
+    const dir = Composer?.Directory?.()
+    if (typeof dir === "string" && dir.trim()) {
+      return { directory: dir.trim() }
+    }
+    return {}
+  }
 
   function applyStatus(next: GuardStatus | null, err = "") {
     status = next
     errorMsg = err
+    if (next?.engineError && next.engineError !== lastEngineErrorToast) {
+      lastEngineErrorToast = next.engineError
+      Toast.Error("Lacuna", next.engineError)
+    } else if (next && !next.engineError) {
+      lastEngineErrorToast = ""
+    }
     changed.Fire()
+    titlebarContribution?.Refresh()
   }
 
-  function registerAndSync() {
-    if (!Server.IsLive()) return
-    task.spawn(async () => {
-      const res = await Server.RpcAsync("lacuna", "registerUi", {
-        clientId,
-        surface: "desktop",
-      })
-      if (res.ok && res.json) {
-        applyStatus(res.json as GuardStatus)
-      } else {
-        applyStatus(status, res.error || "Lacuna server plugin not active")
-      }
-    })
-  }
-
-  function refreshStatus() {
-    if (!Server.IsLive()) {
-      applyStatus(null, "Server offline")
-      return
+  function enqueueReview(req: ReviewRequest, target: RpcTarget) {
+    if (handledReviews.has(req.requestId)) return
+    handledReviews.add(req.requestId)
+    if (handledReviews.size > 256) {
+      const oldest = handledReviews.values().next().value
+      if (oldest) handledReviews.delete(oldest)
     }
-    task.spawn(async () => {
-      const res = await Server.RpcAsync("lacuna", "status", {})
-      if (res.ok && res.json) {
-        applyStatus(res.json as GuardStatus)
-      } else {
-        applyStatus(status, res.error || "Unable to query Lacuna status")
-      }
-    })
-  }
-
-  function updateConfig(patch: Record<string, unknown>, toastMsg?: string) {
-    task.spawn(async () => {
-      const res = await Server.RpcAsync("lacuna", "configure", patch)
-      if (res.ok && res.json) {
-        applyStatus(res.json as GuardStatus)
-        if (toastMsg) Toast.Success("Lacuna", toastMsg)
-      } else {
-        Toast.Error("Lacuna", res.error || "Failed to update settings")
-      }
-    })
-  }
-
-  // Subscribe to live status updates & interactive secret review prompts from the server
-  Server.Connected.Connect((connected: boolean) => {
-    if (connected) {
-      registerAndSync()
-    } else {
-      applyStatus(null, "Server disconnected")
-    }
-  })
-
-  Server.OnEvent("rpc.lacuna.statusChanged").Connect((ev: { data?: GuardStatus }) => {
-    if (ev && ev.data) {
-      applyStatus(ev.data)
-    }
-  })
-
-  Server.OnEvent("rpc.lacuna.reviewRequested").Connect((ev: { data?: ReviewRequest }) => {
-    const req = ev?.data
-    if (!req || !req.requestId) return
 
     reviewQueue = reviewQueue
       .then(async () => {
-        const options: Array<{ value: ReviewDecision; label: string; description: string }> = []
+        const options: DialogSelectOption[] = []
         if (req.hasSpans) {
           options.push({
             value: "redact",
@@ -146,10 +233,15 @@ export default plugin.defineWindow((ctx: any) => {
         const decision: ReviewDecision =
           picked === "redact" || picked === "allow" || picked === "block" ? picked : "block"
 
-        await Server.RpcAsync("lacuna", "resolveReview", {
-          requestId: req.requestId,
-          decision,
-        })
+        await Server.RpcAsync(
+          "lacuna",
+          "resolveReview",
+          {
+            requestId: req.requestId,
+            decision,
+          },
+          rpcOptions(target),
+        )
 
         if (decision === "redact") {
           Toast.Success("Lacuna", `Redacted secret in ${req.target} (${req.summary})`)
@@ -158,31 +250,184 @@ export default plugin.defineWindow((ctx: any) => {
         } else {
           Toast.Info("Lacuna", `Blocked ${req.target} before inference (${req.summary})`)
         }
-        refreshStatus()
+        refreshStatus(target)
       })
       .catch(async () => {
-        await Server.RpcAsync("lacuna", "resolveReview", {
-          requestId: req.requestId,
-          decision: "block",
-        }).catch(() => {})
+        await Server.RpcAsync(
+          "lacuna",
+          "resolveReview",
+          {
+            requestId: req.requestId,
+            decision: "block",
+          },
+          rpcOptions(target),
+        ).catch(() => {})
       })
+  }
+
+  function syncPendingReviews(target: RpcTarget) {
+    task.spawn(async () => {
+      const res = await Server.RpcAsync("lacuna", "listPending", {}, rpcOptions(target))
+      if (!res.ok) return
+      const out = asRecord(unwrapRpcOutput(res.json))
+      const items = Array.isArray(out?.items) ? out.items : []
+      for (const item of items) {
+        const req = normalizeReviewRequest(item)
+        if (req) enqueueReview(req, target)
+      }
+    })
+  }
+
+  function registerBackgroundOpenSessions(activeKey: string) {
+    const open = Sessions?.Open?.()
+    if (!Array.isArray(open)) return
+    const seen = new Set<string>([activeKey])
+    for (const s of open) {
+      if (!s || (!s.directory && !s.serverId)) continue
+      const t: RpcTarget = {
+        server: s.serverId || undefined,
+        directory: s.directory || undefined,
+      }
+      const key = targetKey(t)
+      if (seen.has(key)) continue
+      seen.add(key)
+      registeredTargets.set(key, t)
+      task.spawn(async () => {
+        const res = await Server.RpcAsync(
+          "lacuna",
+          "registerUi",
+          { clientId, surface: "desktop" },
+          rpcOptions(t),
+        )
+        if (res.ok) syncPendingReviews(t)
+      })
+    }
+  }
+
+  function registerAndSync(target: RpcTarget = activeTarget()) {
+    if (!Server.IsLive()) return
+    const key = targetKey(target)
+    registeredTargets.set(key, target)
+    registerBackgroundOpenSessions(key)
+    task.spawn(async () => {
+      const res = await Server.RpcAsync(
+        "lacuna",
+        "registerUi",
+        {
+          clientId,
+          surface: "desktop",
+        },
+        rpcOptions(target),
+      )
+      const parsed = res.ok ? normalizeStatus(res.json) : null
+      if (parsed) {
+        applyStatus(parsed)
+        syncPendingReviews(target)
+      } else {
+        applyStatus(
+          status,
+          extractRpcError(res, "Lacuna server plugin not active in this workspace"),
+        )
+      }
+    })
+  }
+
+  function refreshStatus(target: RpcTarget = activeTarget()) {
+    if (!Server.IsLive()) {
+      applyStatus(null, "Server offline")
+      return
+    }
+    task.spawn(async () => {
+      const res = await Server.RpcAsync("lacuna", "status", {}, rpcOptions(target))
+      const parsed = res.ok ? normalizeStatus(res.json) : null
+      if (parsed) {
+        applyStatus(parsed)
+      } else {
+        applyStatus(status, extractRpcError(res, "Unable to query Lacuna status"))
+      }
+    })
+  }
+
+  function updateConfig(patch: Record<string, unknown>, toastMsg?: string) {
+    const target = activeTarget()
+    task.spawn(async () => {
+      const res = await Server.RpcAsync("lacuna", "configure", patch, rpcOptions(target))
+      const parsed = res.ok ? normalizeStatus(res.json) : null
+      if (parsed) {
+        applyStatus(parsed)
+        if (toastMsg) Toast.Success("Lacuna", toastMsg)
+      } else {
+        Toast.Error("Lacuna", extractRpcError(res, "Failed to update settings"))
+      }
+    })
+  }
+
+  // Subscribe to connection & routed-session changes so every workspace directory gets registered
+  Server.Connected.Connect((connected) => {
+    if (connected) {
+      registerAndSync(activeTarget())
+    } else {
+      applyStatus(null, "Server disconnected")
+    }
+  })
+
+  Sessions?.RoutedChanged?.Connect((session) => {
+    if (!Server.IsLive()) return
+    const target: RpcTarget = session
+      ? { server: session.serverId || undefined, directory: session.directory || undefined }
+      : activeTarget()
+    registerAndSync(target)
+  })
+
+  Server.OnEvent("rpc.lacuna.statusChanged", { allServers: true }).Connect((ev) => {
+    const parsed = normalizeStatus(unwrapEventPayload(ev))
+    if (!parsed) return
+    const current = activeTarget()
+    if (
+      !status ||
+      !ev?.directory ||
+      !current.directory ||
+      ev.directory === current.directory
+    ) {
+      applyStatus(parsed)
+    }
+  })
+
+  Server.OnEvent("rpc.lacuna.reviewRequested", { allServers: true }).Connect((ev) => {
+    const req = normalizeReviewRequest(unwrapEventPayload(ev))
+    if (!req) return
+    const target: RpcTarget = {
+      server: typeof ev?.serverId === "string" && ev.serverId ? ev.serverId : undefined,
+      directory: typeof ev?.directory === "string" && ev.directory ? ev.directory : undefined,
+    }
+    enqueueReview(req, target)
   })
 
   ctx.Disposing.Connect(() => {
+    const targets = [...registeredTargets.values()]
+    registeredTargets.clear()
     task.spawn(async () => {
-      await Server.RpcAsync("lacuna", "unregisterUi", { clientId }).catch(() => {})
+      for (const target of targets) {
+        await Server.RpcAsync("lacuna", "unregisterUi", { clientId }, rpcOptions(target)).catch(
+          () => {},
+        )
+      }
     })
   })
 
   registerAndSync()
 
   // Titlebar pill showing live mode
-  ctx.AddTitlebarItem({
+  titlebarContribution = ctx.AddTitlebarItem({
     id: "status-pill",
     alwaysInTitlebar: true,
     show: () => {
-      const label = status ? `Lacuna · ${status.enabled ? status.mode : "paused"}` : "Lacuna"
-      return { icon: "lacuna:lacuna", label }
+      const label = !status
+        ? "Lacuna"
+        : status.engineError
+          ? "Lacuna · update needed"
+          : `Lacuna · ${status.enabled ? status.mode : "paused"}`
+      return { icon: "lacuna", label }
     },
     run: () => Layout.TogglePanel("main"),
   })
@@ -195,7 +440,7 @@ export default plugin.defineWindow((ctx: any) => {
     run: () => Layout.TogglePanel("main"),
   })
 
-  function renderControls(view: any, keyPrefix: string) {
+  function renderControls(view: View, keyPrefix: string) {
     const live = Server.IsLive()
     const version = `${live}:${changed.Version()}`
     return view.Memo(keyPrefix, version, () => {
@@ -216,31 +461,57 @@ export default plugin.defineWindow((ctx: any) => {
       }
 
       const s = status
+      const stats = s.stats
+      const badgeText = s.engineError ? "ERROR" : s.enabled ? s.mode.toUpperCase() : "PAUSED"
+      const badgeVariant = s.engineError ? "warning" : s.enabled ? "accent" : "neutral"
+
       return ui.col({ w: "full", pad: 16, gap: 14 }, [
         ui.row({ align: "center", justify: "between" }, [
           ui.text("Lacuna Pre-Inference Guard", { size: 15, weight: "semibold" }),
           ui.badge({
-            text: s.enabled ? s.mode.toUpperCase() : "PAUSED",
-            variant: s.enabled ? "accent" : "default",
+            text: badgeText,
+            variant: badgeVariant,
           }),
         ]),
         ui.text(
           "Scans prompts and tool outputs locally (~6-15 ms warm, zero regex, zero network egress) before inference.",
-          { size: 12, color: "text-weak" },
+          { size: 12, color: "text-weak", wrap: true },
         ),
+        s.engineError
+          ? ui.frame(
+              {
+                direction: "col",
+                w: "full",
+                pad: 10,
+                gap: 4,
+                fill: "status-warning-bg",
+                border: "status-warning",
+                borderWidth: 1,
+                radius: 6,
+              },
+              [
+                ui.text("Lacuna CLI update required", {
+                  size: 12,
+                  weight: "semibold",
+                  color: "status-warning",
+                }),
+                ui.text(s.engineError, { size: 12, color: "text-base", wrap: true, selectable: true }),
+              ],
+            )
+          : null,
         ui.col({ gap: 6 }, [
           ui.text("Detection mode", { size: 12, weight: "medium" }),
           ui.row({ gap: 8 }, [
             ui.button({
               text: "Ask",
               size: "small",
-              variant: s.mode === "ask" ? "primary" : "secondary",
+              variant: s.mode === "ask" ? "primary" : "neutral",
               onPress: view.Handler(() => updateConfig({ mode: "ask", enabled: true }, "Mode: ask")),
             }),
             ui.button({
               text: "Redact",
               size: "small",
-              variant: s.mode === "redact" ? "primary" : "secondary",
+              variant: s.mode === "redact" ? "primary" : "neutral",
               onPress: view.Handler(() =>
                 updateConfig({ mode: "redact", enabled: true }, "Mode: auto-redact"),
               ),
@@ -248,17 +519,18 @@ export default plugin.defineWindow((ctx: any) => {
             ui.button({
               text: "Block",
               size: "small",
-              variant: s.mode === "block" ? "primary" : "secondary",
+              variant: s.mode === "block" ? "primary" : "neutral",
               onPress: view.Handler(() =>
                 updateConfig({ mode: "block", enabled: true }, "Mode: auto-block"),
               ),
             }),
           ]),
         ]),
-        ui.row({ gap: 8 }, [
+        ui.row({ gap: 8, wrap: true }, [
           ui.button({
             text: s.enabled ? "Pause guard" : "Resume guard",
             size: "small",
+            variant: "neutral",
             onPress: view.Handler(() =>
               updateConfig(
                 { enabled: !s.enabled },
@@ -269,6 +541,7 @@ export default plugin.defineWindow((ctx: any) => {
           ui.button({
             text: `Reset FP allowlist (${s.fpAllowlistCount})`,
             size: "small",
+            variant: "neutral",
             disabled: s.fpAllowlistCount === 0,
             onPress: view.Handler(() =>
               updateConfig({ resetFalsePositives: true }, "Cleared session FP SHA-256 allowlist"),
@@ -277,19 +550,20 @@ export default plugin.defineWindow((ctx: any) => {
           ui.button({
             text: "Refresh",
             size: "small",
+            variant: "neutral",
             onPress: view.Handler(() => refreshStatus()),
           }),
         ]),
-        ui.frame({ direction: "col", w: "full", pad: 12, gap: 6, fill: "surface-1" }, [
-          ui.text(`Binary: ${s.binary}`, { size: 12 }),
-          ui.text(`Engine: ${s.engine}`, { size: 12 }),
+        ui.frame({ direction: "col", w: "full", pad: 12, gap: 6, fill: "surface-1", radius: 6 }, [
+          ui.text(`Binary: ${s.binary}`, { size: 12, wrap: true }),
+          ui.text(`Engine: ${s.engine}`, { size: 12, wrap: true }),
           ui.text(
-            `Session: ${s.stats.promptsScanned} prompts, ${s.stats.toolsScanned} tools scanned`,
+            `Session: ${stats.promptsScanned} prompts, ${stats.toolsScanned} tools scanned`,
             { size: 12 },
           ),
           ui.text(
-            `Detected: ${s.stats.secretsDetected} (${s.stats.redacted} redacted · ${s.stats.blocked} withheld · ${s.stats.falsePositivesAllowed} FP allowed)`,
-            { size: 12, color: "text-weak" },
+            `Detected: ${stats.secretsDetected} (${stats.redacted} redacted · ${stats.blocked} withheld · ${stats.falsePositivesAllowed} FP allowed)`,
+            { size: 12, color: "text-weak", wrap: true },
           ),
         ]),
       ])
@@ -300,15 +574,15 @@ export default plugin.defineWindow((ctx: any) => {
   ctx.AddPanel({
     id: "main",
     title: "Lacuna",
-    icon: "lacuna:lacuna",
-    render: (view: any) => renderControls(view, "lacuna-panel"),
+    icon: "lacuna",
+    render: (view) => renderControls(view, "lacuna-panel"),
   })
 
   ctx.AddSettingsPage({
     id: "lacuna-settings",
     title: "Lacuna",
     description: "Pre-inference pure-neural secret guard (~6-15 ms warm local worker)",
-    icon: "lacuna:lacuna",
-    render: (view: any) => renderControls(view, "lacuna-settings"),
+    icon: "lacuna",
+    render: (view) => renderControls(view, "lacuna-settings"),
   })
 })

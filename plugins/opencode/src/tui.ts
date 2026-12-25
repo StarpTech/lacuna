@@ -46,11 +46,15 @@ export default Plugin.define({
     const clientId = `tui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     let activeReview = Promise.resolve()
 
+    let initialStatus: GuardStatusPayload | null = null
     try {
-      await lacuna.registerUi({ clientId, surface: "tui" })
+      initialStatus = (await lacuna.registerUi({ clientId, surface: "tui" })) as GuardStatusPayload
     } catch {
       // Server part may not be active on a remote server without Lacuna installed
       return
+    }
+    if (initialStatus?.engineError) {
+      context.ui.toast.show({ message: `Lacuna: ${initialStatus.engineError}` })
     }
 
     const handleReview = (req: ReviewRequestPayload) => {
@@ -110,6 +114,17 @@ export default Plugin.define({
     const unsub = lacuna.events.on("reviewRequested", (event) => {
       handleReview(event.data as ReviewRequestPayload)
     })
+
+    // Recover any pending reviews emitted before this TUI client registered
+    void lacuna
+      .listPending({})
+      .then((res) => {
+        const items = Array.isArray((res as { items?: unknown }).items)
+          ? ((res as { items: ReviewRequestPayload[] }).items)
+          : []
+        for (const req of items) handleReview(req)
+      })
+      .catch(() => {})
 
     // Register `/lacuna` slash command & command palette actions in OpenCode CLI
     context.keymap.layer(() => ({

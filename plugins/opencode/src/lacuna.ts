@@ -63,6 +63,7 @@ export interface GuardStatusPayload {
   guardToolOutputs: boolean
   binary: string
   engine: string
+  engineError?: string
   interactiveClients: number
   fpAllowlistCount: number
   stats: GuardStats
@@ -130,6 +131,7 @@ export class WarmLacunaClient {
   binVersion = ""
   warmScans = 0
   lastLatencyMs: number | null = null
+  lastError = ""
 
   private proc: ChildProcessWithoutNullStreams | null = null
   private stdoutBuf = ""
@@ -154,14 +156,14 @@ export class WarmLacunaClient {
     return null
   }
 
-  prewarm(): void {
-    void this.withLock(async () => {
+  prewarm(): Promise<void> {
+    return this.withLock(async () => {
       const bin = this.ensureBinary()
       if (bin && !this.proc) {
         await this.startServeLocked(bin)
       }
     }).catch(() => {
-      // Errors handled lazily on scan
+      // Handshake error recorded in this.lastError and surfaced via getStatus()
     })
   }
 
@@ -285,8 +287,13 @@ export class WarmLacunaClient {
     }
     if (!handshake || handshake.ready !== true) {
       this.closeProcLocked()
-      throw new Error(`lacuna --serve handshake failed (requires lacuna >= 1.3.0; install via: ${INSTALL_CMD})`)
+      const ver = this.binVersion ? ` (${this.binVersion})` : ""
+      this.binPath = null
+      const msg = `lacuna --serve handshake failed${ver} — requires lacuna >= 1.3.0; install via: ${INSTALL_CMD}`
+      this.lastError = msg
+      throw new Error(msg)
     }
+    this.lastError = ""
   }
 
   private normalize(parsed: Record<string, unknown>, originalText: string): ScanResult {
@@ -360,6 +367,9 @@ export class WarmLacunaClient {
   }
 
   engineStatus(): string {
+    if (this.lastError) {
+      return `unavailable (${this.lastError})`
+    }
     const last = this.lastLatencyMs !== null ? `, last ${this.lastLatencyMs.toFixed(1)} ms` : ""
     if (this.proc && !this.exited) {
       const pidPart = typeof this.proc.pid === "number" ? `pid ${this.proc.pid}, ` : ""
@@ -798,9 +808,12 @@ export interface LacunaGuardOptions {
   guard_tool_outputs?: unknown
   binaryPath?: unknown
   binary_path?: unknown
+  reviewTimeoutMs?: number
   onReviewRequested?: (req: ReviewRequestPayload) => void | Promise<void>
   onStatusChanged?: (status: GuardStatusPayload) => void | Promise<void>
 }
+
+export const DEFAULT_REVIEW_TIMEOUT_MS = 120_000
 
 /**
  * Stateful, session-scoped Lacuna pre-inference guard controller used by the
@@ -817,9 +830,14 @@ export class LacunaGuardController {
   private readonly uiClients = new Map<string, { surface: string; seenAt: number }>()
   private readonly pendingReviews = new Map<
     string,
-    { payload: ReviewRequestPayload; resolve: (decision: ReviewDecision) => void }
+    {
+      payload: ReviewRequestPayload
+      resolve: (decision: ReviewDecision) => void
+      timer?: ReturnType<typeof setTimeout>
+    }
   >()
   private nextReviewId = 1
+  private readonly reviewTimeoutMs: number
   private readonly onReviewRequested?: (req: ReviewRequestPayload) => void | Promise<void>
   private readonly onStatusChanged?: (status: GuardStatusPayload) => void | Promise<void>
 
@@ -847,8 +865,16 @@ export class LacunaGuardController {
           ? opts.binary_path
           : process.env.LACUNA_BINARY_PATH || ""
     this.client = new WarmLacunaClient(binPath)
+    this.reviewTimeoutMs =
+      typeof opts.reviewTimeoutMs === "number" && Number.isFinite(opts.reviewTimeoutMs) && opts.reviewTimeoutMs >= 0
+        ? opts.reviewTimeoutMs
+        : DEFAULT_REVIEW_TIMEOUT_MS
     this.onReviewRequested = opts.onReviewRequested
     this.onStatusChanged = opts.onStatusChanged
+  }
+
+  prewarm(): void {
+    void this.client.prewarm().finally(() => this.emitStatus())
   }
 
   private sessionAllowlist(sessionID: string): Set<string> {
@@ -881,6 +907,7 @@ export class LacunaGuardController {
   resolveReview(requestId: string, decision: ReviewDecision): boolean {
     const entry = this.pendingReviews.get(requestId)
     if (!entry) return false
+    if (entry.timer) clearTimeout(entry.timer)
     this.pendingReviews.delete(requestId)
     entry.resolve(decision)
     return true
@@ -891,11 +918,26 @@ export class LacunaGuardController {
       return this.headlessAction
     }
     const decisionPromise = new Promise<ReviewDecision>((resolve) => {
-      this.pendingReviews.set(payload.requestId, { payload, resolve })
+      const entry: {
+        payload: ReviewRequestPayload
+        resolve: (decision: ReviewDecision) => void
+        timer?: ReturnType<typeof setTimeout>
+      } = { payload, resolve }
+      if (this.reviewTimeoutMs > 0) {
+        entry.timer = setTimeout(() => {
+          if (this.pendingReviews.delete(payload.requestId)) {
+            resolve(this.headlessAction)
+          }
+        }, this.reviewTimeoutMs)
+        if (typeof entry.timer.unref === "function") entry.timer.unref()
+      }
+      this.pendingReviews.set(payload.requestId, entry)
     })
     try {
       await this.onReviewRequested(payload)
     } catch {
+      const entry = this.pendingReviews.get(payload.requestId)
+      if (entry?.timer) clearTimeout(entry.timer)
       this.pendingReviews.delete(payload.requestId)
       return "block"
     }
@@ -912,6 +954,9 @@ export class LacunaGuardController {
     const bin = this.client.ensureBinary()
     let fpCount = 0
     for (const s of this.allowedBySession.values()) fpCount += s.size
+    const engineError = !bin
+      ? `lacuna CLI not found — install via: ${INSTALL_CMD}`
+      : this.client.lastError || undefined
     return {
       enabled: this.enabled,
       mode: this.mode,
@@ -919,6 +964,7 @@ export class LacunaGuardController {
       guardToolOutputs: this.guardToolOutputs,
       binary: bin ? `${this.client.binVersion} (${bin})` : `NOT FOUND — install via: ${INSTALL_CMD}`,
       engine: this.client.engineStatus(),
+      ...(engineError ? { engineError } : {}),
       interactiveClients: this.uiClients.size,
       fpAllowlistCount: fpCount,
       stats: { ...this.stats },
@@ -977,7 +1023,13 @@ export class LacunaGuardController {
       (this.mode === "ask" && !this.hasInteractiveUi() && this.headlessAction === "block")
         ? "block"
         : "redact"
-    let scan = await this.client.scan(text, true, scanMode)
+    let scan: ScanResult | null
+    try {
+      scan = await this.client.scan(text, true, scanMode)
+    } catch {
+      this.emitStatus()
+      return { action: "allow", text, summary: "" }
+    }
     if (!scan) {
       return { action: "allow", text, summary: "" }
     }
@@ -1067,7 +1119,13 @@ export class LacunaGuardController {
         ? "block"
         : "redact"
     const shellCtx = extractShellContext(input)
-    let scan = await this.client.scan(outputText, true, scanMode, shellCtx)
+    let scan: ScanResult | null
+    try {
+      scan = await this.client.scan(outputText, true, scanMode, shellCtx)
+    } catch {
+      this.emitStatus()
+      return { action: "allow", summary: "" }
+    }
     if (!scan) {
       return { action: "allow", summary: "" }
     }
@@ -1151,6 +1209,7 @@ export class LacunaGuardController {
 
   close(): void {
     for (const entry of this.pendingReviews.values()) {
+      if (entry.timer) clearTimeout(entry.timer)
       entry.resolve("block")
     }
     this.pendingReviews.clear()

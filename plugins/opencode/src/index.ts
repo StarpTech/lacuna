@@ -19,7 +19,11 @@ export default Plugin.define({
     })
 
     // Pre-warm single persistent `lacuna --serve` child so even prompt #1 runs in ~6-15 ms.
-    guard.client.prewarm()
+    guard.prewarm()
+
+    // Sessions whose most recent prompt was blocked by Lacuna; interrupted in the
+    // `context` hook before any HTTP request is dispatched to the inference provider.
+    const blockedSessions = new Map<string, number>()
 
     const rpcReg = await ctx.rpc.register(LacunaRpc, {
       status: async () => guard.getStatus(),
@@ -53,10 +57,26 @@ export default Plugin.define({
         return
       }
       if (verdict.action === "block") {
-        // Throwing during prompt admission prevents OpenCode from admitting or sending the prompt.
-        throw new Error(
-          verdict.reason || `Lacuna blocked your prompt before inference (${verdict.summary}).`,
-        )
+        // OpenCode's prompt hook wraps handlers in Effect.promise (throwing returns HTTP 500,
+        // which causes OpenCode Desktop's outbox to retry "Waiting to send..." indefinitely).
+        // Instead, overwrite the prompt text so zero raw secrets are ever stored or sent,
+        // and interrupt the session turn inside the `context` hook before model dispatch.
+        const sid = String(event.sessionID)
+        event.prompt.text =
+          verdict.reason ||
+          `Lacuna blocked your prompt before inference (${verdict.summary}). No secret was sent.`
+        blockedSessions.set(sid, Date.now() + 15_000)
+      }
+    })
+
+    // 1b. Interrupt turns for blocked prompts BEFORE any LLM HTTP request leaves the machine
+    const contextHook = await ctx.session.hook("context", async (event) => {
+      const sid = String(event.sessionID)
+      const expiresAt = blockedSessions.get(sid)
+      if (expiresAt === undefined) return
+      blockedSessions.delete(sid)
+      if (Date.now() <= expiresAt) {
+        await ctx.session.interrupt({ sessionID: sid }).catch(() => {})
       }
     })
 
@@ -138,6 +158,7 @@ export default Plugin.define({
 
     return async () => {
       await promptHook.dispose().catch(() => {})
+      await contextHook.dispose().catch(() => {})
       await toolHook.dispose().catch(() => {})
       await cmdReg.dispose().catch(() => {})
       await rpcReg.dispose().catch(() => {})

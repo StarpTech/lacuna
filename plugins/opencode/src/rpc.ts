@@ -9,6 +9,7 @@ const statusOutputSchema = {
     guardToolOutputs: { type: "boolean" },
     binary: { type: "string" },
     engine: { type: "string" },
+    engineError: { type: "string" },
     interactiveClients: { type: "number" },
     fpAllowlistCount: { type: "number" },
     stats: {

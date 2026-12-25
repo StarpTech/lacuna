@@ -1,9 +1,10 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, mock, test } from "bun:test"
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import {
   LacunaGuardController,
+  type GuardStatusPayload,
   type ReviewDecision,
   type ReviewRequestPayload,
 } from "../src/lacuna.js"
@@ -105,7 +106,13 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
     expect(toml).toContain('contract = "1.22"')
     expect(toml).toContain('entry = "init.ts"')
     expect(toml).toContain('capabilities = ["server-rpc"]')
-    expect(existsSync(join(PLUGIN_ROOT, "gui", "icons", "lacuna.svg"))).toBe(true)
+    const svgPath = join(PLUGIN_ROOT, "gui", "icons", "lacuna.svg")
+    expect(existsSync(svgPath)).toBe(true)
+    const svg = readFileSync(svgPath, "utf8")
+    expect(svg).toContain('fill="currentColor"')
+    expect(svg).not.toContain("<clipPath")
+    expect(svg).not.toContain("url(#")
+    expect(svg.length).toBeLessThan(1024)
   })
 
   test("interactive review flow works across TUI/Desktop clients with warm worker reuse and SHA-256 FP memory", async () => {
@@ -210,7 +217,7 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
     }
   })
 
-  test("headless mode skips UI wait, respects headlessAction, and throws clearly if binary lacks --serve", async () => {
+  test("headless mode skips UI wait, respects headlessAction, and surfaces legacy binary error without crashing prompts", async () => {
     const fake = createFakeLacuna({ supportServe: true })
     const guard = new LacunaGuardController({
       mode: "ask",
@@ -225,23 +232,390 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
       expect(p.action).toBe("redact")
       expect(p.text).toBe('pw = "<REDACTED_GENERIC_PASSWORD_SECRET_1>"')
       expect(guard.getStatus().engine).toContain("warm worker ready")
+      expect(guard.getStatus().engineError).toBeUndefined()
     } finally {
       guard.close()
       fake.cleanup()
     }
 
     const legacy = createFakeLacuna({ supportServe: false })
+    const statusUpdates: GuardStatusPayload[] = []
     const legacyGuard = new LacunaGuardController({
       mode: "redact",
       binaryPath: legacy.binPath,
+      onStatusChanged: (s) => {
+        statusUpdates.push(s)
+      },
     })
     try {
-      await expect(legacyGuard.evaluatePrompt("h2", "hello world")).rejects.toThrow(
+      // Direct client.scan() surfaces the clear handshake error
+      await expect(legacyGuard.client.scan("hello world")).rejects.toThrow(
         "lacuna --serve handshake failed",
       )
+      // evaluatePrompt() must NOT throw HTTP 500 into OpenCode Desktop's infinite retry outbox
+      const res = await legacyGuard.evaluatePrompt("h2", "hello world")
+      expect(res.action).toBe("allow")
+      const st = legacyGuard.getStatus()
+      expect(st.engineError).toContain("lacuna --serve handshake failed")
+      expect(st.engineError).toContain("requires lacuna >= 1.3.0")
+      expect(statusUpdates.some((s) => Boolean(s.engineError))).toBe(true)
     } finally {
       legacyGuard.close()
       legacy.cleanup()
+    }
+  })
+
+  test("askInteractiveUi times out safely to headlessAction if registered UI never responds", async () => {
+    const fake = createFakeLacuna({ supportServe: true })
+    const guard = new LacunaGuardController({
+      mode: "ask",
+      headlessAction: "block",
+      binaryPath: fake.binPath,
+      reviewTimeoutMs: 40,
+      onReviewRequested: () => {
+        // Deliberately never call resolveReview (simulates crashed/disconnected UI)
+      },
+    })
+
+    try {
+      guard.registerUi("stale-desktop", "desktop")
+      const res = await guard.evaluatePrompt("t1", 'password = "hunter2"')
+      expect(res.action).toBe("block")
+      expect(guard.listPendingReviews()).toHaveLength(0)
+    } finally {
+      guard.close()
+      fake.cleanup()
+    }
+  })
+
+  test("OpenCode Desktop GUI unwraps { output } RPC envelopes, routes multi-workspace reviews, and never crashes on partial status", async () => {
+    const rpcCalls: Array<{
+      rpcId: string
+      method: string
+      input: unknown
+      options?: Record<string, unknown>
+    }> = []
+    const eventHandlers = new Map<string, Array<(ev: unknown) => void>>()
+    const routedHandlers: Array<(session: unknown) => void> = []
+    const connectedHandlers: Array<(connected: boolean) => void> = []
+    const disposingHandlers: Array<() => void> = []
+    const dialogPrompts: Array<Record<string, unknown>> = []
+    const toasts: Array<{ kind: string; title: string; msg?: string }> = []
+    let panelSpec: any = null
+    let titlebarSpec: any = null
+    let currentRouted: { serverId: string; directory: string } | null = {
+      serverId: "local",
+      directory: "/work/default-project",
+    }
+
+    const baseStatus: GuardStatusPayload = {
+      enabled: true,
+      mode: "ask",
+      headlessAction: "block",
+      guardToolOutputs: true,
+      binary: "lacuna 1.3.0 (/usr/local/bin/lacuna)",
+      engine: "warm worker ready (pid 42, 0 scan(s))",
+      interactiveClients: 1,
+      fpAllowlistCount: 0,
+      stats: {
+        promptsScanned: 2,
+        toolsScanned: 5,
+        secretsDetected: 1,
+        redacted: 1,
+        blocked: 0,
+        falsePositivesAllowed: 0,
+      },
+    }
+
+    let pendingItems: ReviewRequestPayload[] = []
+    let nextStatusPayload: unknown = { output: baseStatus }
+    let nextDialogDecision: string | null = "redact"
+
+    const prevTask = (globalThis as Record<string, unknown>).task
+    ;(globalThis as Record<string, unknown>).task = {
+      spawn(fn: () => Promise<void> | void) {
+        void Promise.resolve().then(fn)
+        return { cancel() {} }
+      },
+    }
+
+    let capturedWindowFactory: ((ctx: any) => void) | null = null
+    mock.module("@opencode/plugin", () => ({
+      default: {
+        defineWindow(fn: (ctx: any) => void) {
+          capturedWindowFactory = fn
+          return fn
+        },
+      },
+    }))
+    mock.module("@opencode/ui", () => ({
+      default: {
+        col: (props: any, children?: any) => ({ kind: "col", props, children }),
+        row: (props: any, children?: any) => ({ kind: "row", props, children }),
+        frame: (props: any, children?: any) => ({ kind: "frame", props, children }),
+        text: (text: string, props?: any) => ({ kind: "text", text, props }),
+        badge: (props: any) => ({ kind: "badge", props }),
+        button: (props: any) => ({ kind: "button", props }),
+      },
+    }))
+
+    try {
+      await import(`../gui/init.ts?test=${Date.now()}`)
+      expect(capturedWindowFactory).not.toBeNull()
+
+      let signalVersion = 0
+      const fakeCtx = {
+        GetService(name: string) {
+          if (name === "Server") {
+            return {
+              IsLive: () => true,
+              Connected: { Connect: (cb: (c: boolean) => void) => connectedHandlers.push(cb) },
+              OnEvent: (prefix: string) => ({
+                Connect: (cb: (ev: unknown) => void) => {
+                  const list = eventHandlers.get(prefix) || []
+                  list.push(cb)
+                  eventHandlers.set(prefix, list)
+                },
+              }),
+              RpcAsync: async (
+                rpcId: string,
+                method: string,
+                input?: unknown,
+                options?: Record<string, unknown>,
+              ) => {
+                rpcCalls.push({ rpcId, method, input, options })
+                if (method === "registerUi" || method === "status" || method === "configure") {
+                  return { ok: true, status: 200, json: nextStatusPayload, text: "" }
+                }
+                if (method === "listPending") {
+                  const items = pendingItems.slice()
+                  pendingItems = []
+                  return { ok: true, status: 200, json: { output: { items } }, text: "" }
+                }
+                if (method === "resolveReview") {
+                  return { ok: true, status: 200, json: { output: { resolved: true } }, text: "" }
+                }
+                return { ok: true, status: 200, json: { output: { ok: true } }, text: "" }
+              },
+            }
+          }
+          if (name === "Dialog") {
+            return {
+              SelectAsync: async (opts: Record<string, unknown>) => {
+                dialogPrompts.push(opts)
+                return nextDialogDecision
+              },
+            }
+          }
+          if (name === "Toast") {
+            return {
+              Success: (title: string, msg?: string) => toasts.push({ kind: "success", title, msg }),
+              Info: (title: string, msg?: string) => toasts.push({ kind: "info", title, msg }),
+              Error: (title: string, msg?: string) => toasts.push({ kind: "error", title, msg }),
+            }
+          }
+          if (name === "Layout") {
+            return { TogglePanel: () => {} }
+          }
+          if (name === "Sessions") {
+            return {
+              Routed: () => currentRouted,
+              RoutedChanged: { Connect: (cb: (s: unknown) => void) => routedHandlers.push(cb) },
+            }
+          }
+          if (name === "Composer") {
+            return { Directory: () => currentRouted?.directory || "" }
+          }
+          return {}
+        },
+        CreateSignal: () => ({
+          Fire: () => {
+            signalVersion += 1
+          },
+          Version: () => signalVersion,
+        }),
+        Disposing: { Connect: (cb: () => void) => disposingHandlers.push(cb) },
+        AddTitlebarItem: (spec: any) => {
+          titlebarSpec = spec
+          return { Refresh: () => {}, Withdraw: () => {} }
+        },
+        AddCommand: () => ({ Refresh: () => {}, Withdraw: () => {} }),
+        AddPanel: (spec: any) => {
+          panelSpec = spec
+          return { Refresh: () => {}, Withdraw: () => {} }
+        },
+        AddSettingsPage: () => ({ Refresh: () => {}, Withdraw: () => {} }),
+      }
+
+      const fakeView = {
+        Memo: (_k: string, _v: unknown, build: () => unknown) => build(),
+        Handler: (fn: unknown) => fn,
+      }
+
+      capturedWindowFactory!(fakeCtx)
+      await new Promise((r) => setTimeout(r, 20))
+
+      // 1. registerUi sent with active routed workspace directory and { output } unwrapped cleanly
+      expect(rpcCalls[0].method).toBe("registerUi")
+      expect(rpcCalls[0].options).toEqual({
+        server: "local",
+        directory: "/work/default-project",
+      })
+      expect(titlebarSpec.show()).toEqual({ icon: "lacuna", label: "Lacuna · ask" })
+
+      // 2. Panel renders without throwing and displays session counters (regression for init.ts:287)
+      const tree = JSON.stringify(panelSpec.render(fakeView))
+      expect(tree).toContain("Session: 2 prompts, 5 tools scanned")
+      expect(tree).not.toContain('"variant":"secondary"')
+      expect(tree).not.toContain('"variant":"default"')
+
+      // 3. Partial / missing-stats RPC output never crashes render
+      nextStatusPayload = { output: { enabled: true, mode: "redact" } }
+      for (const cb of connectedHandlers) cb(true)
+      await new Promise((r) => setTimeout(r, 20))
+      expect(titlebarSpec.show()).toEqual({ icon: "lacuna", label: "Lacuna · redact" })
+      expect(JSON.stringify(panelSpec.render(fakeView))).toContain("Session: 0 prompts, 0 tools scanned")
+
+      // 4. Doubly-nested event payload + workspace routing for reviewRequested
+      const reviewReq: ReviewRequestPayload = {
+        requestId: "lacuna-req-99",
+        sessionID: "ses_1",
+        kind: "prompt",
+        target: "your prompt",
+        summary: "generic password secret",
+        message: "Lacuna found 1 secret in your prompt",
+        hasSpans: true,
+      }
+      for (const cb of eventHandlers.get("rpc.lacuna.reviewRequested") || []) {
+        cb({
+          type: "rpc.lacuna.reviewRequested",
+          serverId: "local",
+          directory: "/work/other-project",
+          data: { data: reviewReq },
+        })
+      }
+      await new Promise((r) => setTimeout(r, 20))
+      expect(dialogPrompts).toHaveLength(1)
+      const resolveCall = rpcCalls.find((c) => c.method === "resolveReview")
+      expect(resolveCall?.input).toEqual({ requestId: "lacuna-req-99", decision: "redact" })
+      expect(resolveCall?.options).toEqual({
+        server: "local",
+        directory: "/work/other-project",
+      })
+
+      // 5. Switching routed session registers the new workspace & recovers queued pending reviews
+      pendingItems = [
+        {
+          requestId: "lacuna-req-100",
+          sessionID: "ses_2",
+          kind: "tool",
+          target: "read (.env)",
+          summary: "db connection uri",
+          message: "Lacuna found 1 secret in read (.env)",
+          hasSpans: true,
+        },
+      ]
+      nextStatusPayload = {
+        output: { ...baseStatus, engineError: "lacuna 1.1.2 too old — requires lacuna >= 1.3.0" },
+      }
+      nextDialogDecision = "block"
+      currentRouted = { serverId: "local", directory: "/work/repo-b" }
+      for (const cb of routedHandlers) cb(currentRouted)
+      await new Promise((r) => setTimeout(r, 25))
+      expect(titlebarSpec.show()).toEqual({ icon: "lacuna", label: "Lacuna · update needed" })
+      expect(JSON.stringify(panelSpec.render(fakeView))).toContain("Lacuna CLI update required")
+      expect(dialogPrompts).toHaveLength(2)
+
+      // 6. Dispose unregisters all registered workspaces
+      for (const cb of disposingHandlers) cb()
+      await new Promise((r) => setTimeout(r, 20))
+      const unregs = rpcCalls.filter((c) => c.method === "unregisterUi")
+      expect(unregs.length).toBeGreaterThanOrEqual(2)
+    } finally {
+      if (prevTask === undefined) delete (globalThis as Record<string, unknown>).task
+      else (globalThis as Record<string, unknown>).task = prevTask
+    }
+  })
+
+  test("server plugin prompt block rewrites secret-bearing text and interrupts in context hook without throwing HTTP 500", async () => {
+    const fake = createFakeLacuna({ supportServe: true })
+    const hooks = new Map<string, (ev: any) => Promise<void> | void>()
+    const interrupted: string[] = []
+
+    mock.module("@opencode/plugin", () => ({
+      Plugin: {
+        define: (def: any) => def,
+      },
+      default: {
+        defineWindow: (fn: any) => fn,
+      },
+    }))
+    mock.module("@opencode/plugin/rpc", () => ({
+      Rpc: {
+        define: (spec: any) => spec,
+      },
+    }))
+
+    let disposePlugin: (() => Promise<void>) | undefined
+    try {
+      const mod = await import(`../src/index.ts?test=${Date.now()}`)
+      const pluginDef = mod.default
+      disposePlugin = await pluginDef.setup({
+        options: { mode: "block", binaryPath: fake.binPath },
+        rpc: {
+          register: async () => ({
+            events: { emit: async () => {} },
+            dispose: async () => {},
+          }),
+        },
+        session: {
+          hook: async (name: string, cb: (ev: any) => Promise<void> | void) => {
+            hooks.set(name, cb)
+            return { dispose: async () => {} }
+          },
+          interrupt: async ({ sessionID }: { sessionID: string }) => {
+            interrupted.push(sessionID)
+          },
+          synthetic: async () => {},
+        },
+        tool: {
+          hook: async () => ({ dispose: async () => {} }),
+        },
+        command: {
+          transform: async () => ({ dispose: async () => {} }),
+        },
+      })
+
+      const promptHook = hooks.get("prompt")
+      const contextHook = hooks.get("context")
+      expect(promptHook).toBeDefined()
+      expect(contextHook).toBeDefined()
+
+      // Secret prompt in block mode must NOT throw (throwing returns HTTP 500 -> Desktop infinite retry)
+      const blockedEv = {
+        sessionID: "ses-block-1",
+        prompt: { text: 'My password is "hunter2"' },
+      }
+      await promptHook!(blockedEv)
+      expect(blockedEv.prompt.text).toContain("Lacuna blocked your prompt before inference")
+      expect(blockedEv.prompt.text).not.toContain("hunter2")
+
+      // Next context hook interrupts before any LLM HTTP call leaves the machine
+      await contextHook!({ sessionID: "ses-block-1" })
+      expect(interrupted).toEqual(["ses-block-1"])
+
+      // Subsequent clean prompt is NOT interrupted
+      const cleanEv = {
+        sessionID: "ses-block-1",
+        prompt: { text: "Explain CRF decoding." },
+      }
+      await promptHook!(cleanEv)
+      expect(cleanEv.prompt.text).toBe("Explain CRF decoding.")
+      await contextHook!({ sessionID: "ses-block-1" })
+      expect(interrupted).toEqual(["ses-block-1"])
+    } finally {
+      if (disposePlugin) await disposePlugin()
+      fake.cleanup()
     }
   })
 
@@ -369,6 +743,25 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
       expect(hero.text).toContain("The branch is blue-falcon,")
       expect(hero.text).toContain("the password is <REDACTED_")
       expect(dtMs).toBeLessThan(250)
+
+      // Bash benign `$ <cmd>` disambiguation & header-bleed protection end-to-end
+      const bashClean = await guard.evaluateToolOutput(
+        "live",
+        "bash",
+        { command: "uuidgen" },
+        { content: "550e8400-e29b-41d4-a716-446655440000\n" },
+        false,
+      )
+      expect(bashClean.action).toBe("allow")
+
+      const noBleed = await guard.evaluateToolOutput(
+        "live",
+        "bash",
+        { command: "curl -u admin:VelvetProd99! https://api.example.com/health" },
+        { content: '{"status":"ok","uptime":412}\n' },
+        false,
+      )
+      expect(noBleed.action).toBe("allow")
 
       guard.configure({ mode: "block" })
       const blk = await guard.evaluateToolOutput(
