@@ -148,7 +148,8 @@ def test_agent_public_ids_and_prompt_traps_zero_fp_vs_secret_twins(shield: Lacun
     """Gen 19 / Model v10: public vendor IDs & prompt phrasing traps stay allow while real twins redact."""
     benign_cases = [
         'private static final String OAUTH_CLIENT_ID = "VqKFM2fEokl1Fe4LT5qu1vyy";',
-        '{"provider":"stripe","last4":"4242","authRef":"pi_3Qx7Vn2eZvKYlo2C1a9kL0mN"}',
+        '{"provider":"stripe","last4":"4242","paymentIntentId":"pi_3Qx7Vn2eZvKYlo2C1a9kL0mN"}',
+        '{"provider":"stripe","last4":"4242","authRef":"pi_3Qx7Vn2eZvKYlo2C1a9kL0mN","customer":"cus_NffrFeUfNV2Hib"}',
         "Voici l'identifiant du projet cloud : prj_PAV27EvTkrzqA2xq7yh8qnLc pour eu-west-3.",
         "El identificador del proyecto cloud es prj_ytbu8fB4meuBVNKGuEPbFUrN — verificar en la consola.",
         "请帮我排查这个请求编号 chatcmpl-NEifzyVbrRJUK23Y8ziUkmAWaMDt9 为什么报 429 限流。",
@@ -260,7 +261,7 @@ def test_rust_and_python_serve_parity_on_agent_runtime_cases():
     reqs = [
         {"id": 1, "text": "copper-pine\n", "mode": "redact", "context": "$ git branch --show-current"},
         {"id": 2, "text": "prod-worker-09.eu-central-1.internal\n", "mode": "redact", "context": "$ hostname"},
-        {"id": 3, "text": '{"provider":"stripe","authRef":"pi_3Qx7Vn2eZvKYlo2C1a9kL0mN"}', "mode": "redact"},
+        {"id": 3, "text": '{"provider":"stripe","last4":"4242","authRef":"pi_3Qx7Vn2eZvKYlo2C1a9kL0mN","customer":"cus_NffrFeUfNV2Hib"}', "mode": "redact"},
         {"id": 4, "text": "export DB_PASS=${DB_PASS:-spruce-fjord-742!}\n", "mode": "redact"},
         {"id": 5, "text": f"  12→WEBHOOK_SECRET=\"{_WHSEC}aB3cD4eF5gH6iJ7kL8mN9oP0qR1sT2uV\"\n", "mode": "redact"},
     ]
