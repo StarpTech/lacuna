@@ -511,6 +511,264 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
     }
   })
 
+  test("OpenCode Desktop custom review dialog renders structured finding cards with <REDACTED> highlighting and 1-click actions", async () => {
+    const resolvedCalls: Array<{ requestId: string; decision: string }> = []
+    const eventHandlers = new Map<string, Array<(ev: unknown) => void>>()
+    let dialogSpec: any = null
+    let dialogOpenCount = 0
+    let dialogCloseCount = 0
+
+    const prevTask = (globalThis as Record<string, unknown>).task
+    ;(globalThis as Record<string, unknown>).task = {
+      spawn(fn: () => Promise<void> | void) {
+        void Promise.resolve().then(fn)
+        return { cancel() {} }
+      },
+    }
+
+    let capturedWindowFactory: ((ctx: any) => void) | null = null
+    mock.module("@opencode/plugin", () => ({
+      default: {
+        defineWindow(fn: (ctx: any) => void) {
+          capturedWindowFactory = fn
+          return fn
+        },
+      },
+    }))
+    mock.module("@opencode/ui", () => ({
+      default: {
+        col: (props: any, children?: any) => ({ kind: "col", props, children }),
+        row: (props: any, children?: any) => ({ kind: "row", props, children }),
+        frame: (props: any, children?: any) => ({ kind: "frame", props, children }),
+        text: (text: string, props?: any) => ({ kind: "text", text, props }),
+        rich: (items: any, props?: any) => ({ kind: "rich", items, props }),
+        badge: (props: any) => ({ kind: "badge", props }),
+        button: (props: any) => ({ kind: "button", props }),
+        divider: (props?: any) => ({ kind: "divider", props }),
+        dialogHeader: (props: any) => ({ kind: "dialogHeader", props }),
+      },
+    }))
+
+    function findButton(node: any, text: string): any {
+      if (!node || typeof node !== "object") return null
+      if (node.kind === "button" && node.props?.text === text) return node
+      if (Array.isArray(node.children)) {
+        for (const ch of node.children) {
+          const hit = findButton(ch, text)
+          if (hit) return hit
+        }
+      }
+      return null
+    }
+
+    try {
+      await import(`../gui/init.ts?customdialog=${Date.now()}`)
+      let sigVer = 0
+      const fakeCtx = {
+        GetService(name: string) {
+          if (name === "Server") {
+            return {
+              IsLive: () => true,
+              Connected: { Connect: () => {} },
+              OnEvent: (prefix: string) => ({
+                Connect: (cb: (ev: unknown) => void) => {
+                  const list = eventHandlers.get(prefix) || []
+                  list.push(cb)
+                  eventHandlers.set(prefix, list)
+                },
+              }),
+              RpcAsync: async (_rpcId: string, method: string, input?: Record<string, unknown>) => {
+                if (method === "resolveReview") {
+                  resolvedCalls.push({
+                    requestId: String(input?.requestId || ""),
+                    decision: String(input?.decision || ""),
+                  })
+                  return { ok: true, status: 200, json: { output: { resolved: true } }, text: "" }
+                }
+                if (method === "listPending") {
+                  return { ok: true, status: 200, json: { output: { items: [] } }, text: "" }
+                }
+                return {
+                  ok: true,
+                  status: 200,
+                  json: {
+                    output: {
+                      enabled: true,
+                      mode: "ask",
+                      headlessAction: "block",
+                      guardToolOutputs: true,
+                      binary: "lacuna 1.3.0",
+                      engine: "warm worker ready",
+                      interactiveClients: 1,
+                      fpAllowlistCount: 0,
+                      stats: {
+                        promptsScanned: 0,
+                        toolsScanned: 0,
+                        secretsDetected: 0,
+                        redacted: 0,
+                        blocked: 0,
+                        falsePositivesAllowed: 0,
+                      },
+                    },
+                  },
+                  text: "",
+                }
+              },
+            }
+          }
+          if (name === "Dialog") {
+            return {
+              Open: () => {
+                dialogOpenCount += 1
+              },
+              Close: () => {
+                dialogCloseCount += 1
+              },
+              SelectAsync: async () => {
+                throw new Error("Should use custom dialog, not SelectAsync")
+              },
+            }
+          }
+          if (name === "Toast") {
+            return { Success: () => {}, Info: () => {}, Error: () => {} }
+          }
+          if (name === "Layout") {
+            return { TogglePanel: () => {} }
+          }
+          if (name === "Sessions") {
+            return {
+              Routed: () => ({ serverId: "local", directory: "/work/proj" }),
+              Open: () => [],
+              Get: () => ({ serverId: "local", directory: "/work/proj" }),
+              RoutedChanged: { Connect: () => {} },
+            }
+          }
+          if (name === "Composer") {
+            return { Directory: () => "/work/proj" }
+          }
+          return {}
+        },
+        CreateSignal: () => ({
+          Fire: () => {
+            sigVer += 1
+          },
+          Version: () => sigVer,
+        }),
+        Disposing: { Connect: () => {} },
+        AddDialog: (spec: any) => {
+          dialogSpec = spec
+          return { Refresh: () => {}, Withdraw: () => {} }
+        },
+        AddTitlebarItem: () => ({ Refresh: () => {}, Withdraw: () => {} }),
+        AddCommand: () => ({ Refresh: () => {}, Withdraw: () => {} }),
+        AddPanel: () => ({ Refresh: () => {}, Withdraw: () => {} }),
+        AddSettingsPage: () => ({ Refresh: () => {}, Withdraw: () => {} }),
+      }
+
+      const fakeView = {
+        Memo: (_k: string, _v: unknown, build: () => unknown) => build(),
+        Handler: (fn: unknown) => fn,
+      }
+
+      capturedWindowFactory!(fakeCtx)
+      await new Promise((r) => setTimeout(r, 20))
+      expect(dialogSpec).not.toBeNull()
+
+      // Emit a structured 2-finding review request
+      for (const cb of eventHandlers.get("rpc.lacuna.reviewRequested") || []) {
+        cb({
+          type: "rpc.lacuna.reviewRequested",
+          serverId: "local",
+          directory: "/work/proj",
+          data: {
+            requestId: "lacuna-req-ui-1",
+            sessionID: "ses-ui",
+            kind: "prompt",
+            target: "your prompt",
+            summary: "db connection uri, generic password secret",
+            message: "fallback text",
+            hasSpans: true,
+            totalFindings: 2,
+            findings: [
+              {
+                label: "db connection uri",
+                severity: "critical",
+                line: 4,
+                charLength: 51,
+                snippet: "DATABASE_URL=<REDACTED>",
+              },
+              {
+                label: "generic password secret",
+                severity: "high",
+                line: 5,
+                charLength: 18,
+                snippet: "SMTP_PASS=<REDACTED>",
+              },
+            ],
+          },
+        })
+      }
+      await new Promise((r) => setTimeout(r, 20))
+      expect(dialogOpenCount).toBe(1)
+
+      const tree = dialogSpec.render(fakeView, {})
+      const json = JSON.stringify(tree)
+      expect(json).toContain('"title":"2 secrets detected"')
+      expect(json).toContain('"text":"Line 4"')
+      expect(json).toContain('"text":"Db Connection Uri"')
+      expect(json).toContain('"variant":"danger"')
+      expect(json).toContain('"text":"<REDACTED>","color":"status-warning"')
+      expect(json).toContain('"text":"51 chars"')
+      expect(json).toContain('"text":"18 chars"')
+
+      // Clicking "Redact & send" resolves in 1 click and closes modal
+      const redactBtn = findButton(tree, "Redact & send")
+      expect(redactBtn).not.toBeNull()
+      redactBtn.props.onPress({})
+      await new Promise((r) => setTimeout(r, 20))
+      expect(dialogCloseCount).toBe(1)
+      expect(resolvedCalls).toEqual([{ requestId: "lacuna-req-ui-1", decision: "redact" }])
+
+      // Dismissing a second modal via Esc/backdrop fails safe to "block"
+      for (const cb of eventHandlers.get("rpc.lacuna.reviewRequested") || []) {
+        cb({
+          type: "rpc.lacuna.reviewRequested",
+          serverId: "local",
+          directory: "/work/proj",
+          data: {
+            requestId: "lacuna-req-ui-2",
+            sessionID: "ses-ui",
+            kind: "tool",
+            target: "read (Default Project/.env)",
+            summary: "generic password secret",
+            message: "fallback",
+            hasSpans: true,
+            totalFindings: 1,
+            findings: [
+              {
+                label: "generic password secret",
+                severity: "high",
+                line: 3,
+                charLength: 18,
+                snippet: "SMTP_PASS=<REDACTED>",
+              },
+            ],
+          },
+        })
+      }
+      await new Promise((r) => setTimeout(r, 20))
+      dialogSpec.onDismiss()
+      await new Promise((r) => setTimeout(r, 20))
+      expect(resolvedCalls).toEqual([
+        { requestId: "lacuna-req-ui-1", decision: "redact" },
+        { requestId: "lacuna-req-ui-2", decision: "block" },
+      ])
+    } finally {
+      if (prevTask === undefined) delete (globalThis as Record<string, unknown>).task
+      else (globalThis as Record<string, unknown>).task = prevTask
+    }
+  })
+
   test("OpenCode Desktop GUI unwraps { output } RPC envelopes, routes multi-workspace reviews, and never crashes on partial status", async () => {
     const rpcCalls: Array<{
       rpcId: string
@@ -1058,7 +1316,30 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
 
       expect(asked).toHaveLength(2)
       expect(asked[0].message).toContain("Line 2")
+      expect(asked[0].findings).toBeDefined()
+      expect(asked[0].findings!.length).toBeGreaterThanOrEqual(2)
+      expect(asked[0].findings![0].line).toBe(2)
+      expect(asked[0].findings![0].snippet).toContain('DATABASE_URL="<REDACTED>"')
       expect(asked[1].message).toContain("Line 101")
+      // Verify OpenCode `read` gutter (`1: ...`, `2: ...`) reports true file line numbers
+      const openCodeReadOutput = [
+        "Read file /repo/.env, lines 1-3",
+        "1: APP_ENV=production",
+        "2: DATABASE_URL=postgres://admin:VelvetProd99!@db.internal:5432/app",
+        "3: SMTP_PASS=nordic-falcon-842!",
+      ].join("\n")
+      const ocRead = await guard.evaluateToolOutput(
+        "live-id",
+        "read",
+        { path: "/repo/.env" },
+        { content: [{ type: "text", text: openCodeReadOutput }] },
+        false,
+      )
+      expect(ocRead.action).toBe("block")
+      expect(asked[2].findings![0].line).toBe(2)
+      expect(asked[2].findings![0].snippet).toBe("DATABASE_URL=<REDACTED>")
+      expect(asked[2].findings![1].line).toBe(3)
+      expect(asked[2].findings![1].snippet).toBe("SMTP_PASS=<REDACTED>")
       for (const req of asked) {
         expect(req.message).toContain("DATABASE_URL=")
         expect(req.message).not.toContain("sha256:")

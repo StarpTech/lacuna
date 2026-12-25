@@ -46,6 +46,15 @@ export interface GuardStats {
   falsePositivesAllowed: number
 }
 
+export interface ReviewFindingPreview {
+  label: string
+  severity: string
+  line?: number
+  charLength: number
+  snippet: string
+  afterHint?: string
+}
+
 export interface ReviewRequestPayload {
   requestId: string
   sessionID: string
@@ -54,6 +63,8 @@ export interface ReviewRequestPayload {
   summary: string
   message: string
   hasSpans: boolean
+  findings?: ReviewFindingPreview[]
+  totalFindings?: number
 }
 
 export interface GuardStatusPayload {
@@ -426,8 +437,14 @@ export function summarizeFindings(findings: AuditFinding[]): string {
   return labels.slice(0, 3).join(", ") + (labels.length > 3 ? ` +${labels.length - 3}` : "")
 }
 
-function stripReadGutter(s: string): { text: string; gutterLine: number | null; strippedChars: number } {
-  const m = s.match(/^\s*(\d+)(?:→|\|\s|\t)(.*)$/)
+function stripReadGutter(
+  s: string,
+  allowColonGutter = false,
+): { text: string; gutterLine: number | null; strippedChars: number } {
+  const re = allowColonGutter
+    ? /^\s*(\d+)(?:→|\|\s|:\s|\t)(.*)$/
+    : /^\s*(\d+)(?:→|\|\s|\t)(.*)$/
+  const m = s.match(re)
   if (!m) return { text: s, gutterLine: null, strippedChars: 0 }
   const line = Number.parseInt(m[1], 10)
   return {
@@ -443,6 +460,7 @@ function maskLineSlice(
   lineEnd: number,
   validAll: AuditFinding[],
   focusStart: number | null,
+  allowColonGutter = false,
 ): { clean: string; gutterLine: number | null; focusPos: number } {
   let masked = ""
   let cursor = lineStart
@@ -459,19 +477,22 @@ function maskLineSlice(
     cursor = Math.max(cursor, oe)
   }
   if (cursor < lineEnd) masked += chars.slice(cursor, lineEnd).join("")
-  const { text: withoutGutter, gutterLine, strippedChars } = stripReadGutter(masked)
+  const { text: withoutGutter, gutterLine, strippedChars } = stripReadGutter(
+    masked,
+    allowColonGutter,
+  )
   const adjFocus = focusPos >= 0 ? Math.max(0, focusPos - strippedChars) : -1
   const clean = withoutGutter.replace(/[\r\t]+/g, " ").trim()
   return { clean, gutterLine, focusPos: adjFocus }
 }
 
-export function formatFindingPreviews(
+export function buildFindingPreviews(
   text: string,
   allFindings: AuditFinding[],
   activeFindings: AuditFinding[],
-  opts: { baseLine?: number; alwaysShowLine?: boolean } = {},
-): string {
-  if (!text || !Array.isArray(activeFindings) || activeFindings.length === 0) return ""
+  opts: { baseLine?: number; alwaysShowLine?: boolean; maxItems?: number } = {},
+): ReviewFindingPreview[] {
+  if (!text || !Array.isArray(activeFindings) || activeFindings.length === 0) return []
   const chars = Array.from(text)
   const validAll = (Array.isArray(allFindings) ? allFindings : activeFindings)
     .filter(
@@ -482,9 +503,11 @@ export function formatFindingPreviews(
 
   const baseLine = typeof opts.baseLine === "number" && opts.baseLine >= 1 ? Math.floor(opts.baseLine) : 1
   const showLine = Boolean(opts.alwaysShowLine) || text.includes("\n") || baseLine > 1
+  const allowColonGutter = Boolean(opts.alwaysShowLine) || /^Read file .*, lines \d+/i.test(text)
+  const maxItems = typeof opts.maxItems === "number" && opts.maxItems >= 1 ? opts.maxItems : 5
 
-  const lines: string[] = []
-  for (const f of activeFindings.slice(0, 3)) {
+  const items: ReviewFindingPreview[] = []
+  for (const f of activeFindings.slice(0, maxItems)) {
     if (typeof f.start !== "number" || typeof f.end !== "number" || f.start < 0 || f.end <= f.start) {
       continue
     }
@@ -505,7 +528,14 @@ export function formatFindingPreviews(
       }
     }
 
-    const { clean, gutterLine, focusPos } = maskLineSlice(chars, lineStart, lineEnd, validAll, f.start)
+    const { clean, gutterLine, focusPos } = maskLineSlice(
+      chars,
+      lineStart,
+      lineEnd,
+      validAll,
+      f.start,
+      allowColonGutter,
+    )
     let snippet = clean
     if (clean.length > 84) {
       const center = focusPos >= 0 ? focusPos : 0
@@ -518,28 +548,57 @@ export function formatFindingPreviews(
     }
 
     const nonSecret = clean.replace(/<REDACTED>/g, "").replace(/[^a-zA-Z0-9]/g, "")
-    let afterHint = ""
+    let afterHint: string | undefined
     if (nonSecret.length < 6 && lineStart > 0) {
       let scanEnd = lineStart - 1
       for (let lookback = 0; lookback < 2 && scanEnd > 0; lookback += 1) {
         let prevStart = scanEnd
         while (prevStart > 0 && chars[prevStart - 1] !== "\n") prevStart -= 1
-        const prevClean = maskLineSlice(chars, prevStart, scanEnd, validAll, null).clean
+        const prevClean = maskLineSlice(
+          chars,
+          prevStart,
+          scanEnd,
+          validAll,
+          null,
+          allowColonGutter,
+        ).clean
         if (prevClean.length > 0) {
-          const shortPrev = prevClean.length > 36 ? prevClean.slice(0, 35).trimEnd() + "…" : prevClean
-          afterHint = ` (after: ${shortPrev})`
+          afterHint = prevClean.length > 36 ? prevClean.slice(0, 35).trimEnd() + "…" : prevClean
           break
         }
         scanEnd = prevStart > 0 ? prevStart - 1 : 0
       }
     }
 
-    const lbl = formatLabel(f.label)
-    const spanLen = Math.max(1, f.end - f.start)
     const lineNo = gutterLine !== null ? gutterLine : baseLine + relLine
-    const meta = showLine ? `Line ${lineNo} (${lbl}, ${spanLen} chars)` : `${lbl} (${spanLen} chars)`
-    lines.push(`• ${meta}: ${snippet}${afterHint}`)
+    items.push({
+      label: formatLabel(f.label),
+      severity: typeof f.severity === "string" && f.severity.trim() ? f.severity.trim().toLowerCase() : "high",
+      ...(showLine ? { line: lineNo } : {}),
+      charLength: Math.max(1, f.end - f.start),
+      snippet,
+      ...(afterHint ? { afterHint } : {}),
+    })
   }
+  return items
+}
+
+export function formatFindingPreviews(
+  text: string,
+  allFindings: AuditFinding[],
+  activeFindings: AuditFinding[],
+  opts: { baseLine?: number; alwaysShowLine?: boolean } = {},
+): string {
+  const previews = buildFindingPreviews(text, allFindings, activeFindings, { ...opts, maxItems: 3 })
+  if (previews.length === 0) return ""
+  const lines = previews.map((p) => {
+    const meta =
+      p.line !== undefined
+        ? `Line ${p.line} (${p.label}, ${p.charLength} chars)`
+        : `${p.label} (${p.charLength} chars)`
+    const suffix = p.afterHint ? ` (after: ${p.afterHint})` : ""
+    return `• ${meta}: ${p.snippet}${suffix}`
+  })
   if (activeFindings.length > 3) {
     lines.push(`• (+${activeFindings.length - 3} more)`)
   }
@@ -1120,6 +1179,7 @@ export class LacunaGuardController {
     let decision: ReviewDecision = this.mode === "ask" ? this.headlessAction : this.mode
     if (this.mode === "ask" && this.hasInteractiveUi()) {
       const requestId = `lacuna-req-${this.nextReviewId++}`
+      const findings = buildFindingPreviews(text, scan.findings, activeFindings, { maxItems: 5 })
       decision = await this.askInteractiveUi(
         {
           requestId,
@@ -1129,6 +1189,8 @@ export class LacunaGuardController {
           summary,
           message: buildReviewMessage("your prompt", activeFindings, text, scan.findings),
           hasSpans,
+          findings,
+          totalFindings: Math.max(activeFindings.length, findings.length),
         },
         messageKey,
       )
@@ -1222,6 +1284,10 @@ export class LacunaGuardController {
     let decision: ReviewDecision = this.mode === "ask" ? this.headlessAction : this.mode
     if (this.mode === "ask" && this.hasInteractiveUi()) {
       const requestId = `lacuna-req-${this.nextReviewId++}`
+      const findings = buildFindingPreviews(outputText, scan.findings, activeFindings, {
+        ...previewOpts,
+        maxItems: 5,
+      })
       decision = await this.askInteractiveUi({
         requestId,
         sessionID,
@@ -1230,6 +1296,8 @@ export class LacunaGuardController {
         summary,
         message: buildReviewMessage(target, activeFindings, outputText, scan.findings, previewOpts),
         hasSpans,
+        findings,
+        totalFindings: Math.max(activeFindings.length, findings.length),
       })
     }
 

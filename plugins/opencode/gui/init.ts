@@ -26,6 +26,15 @@ interface GuardStatus {
   stats: GuardStats
 }
 
+interface ReviewFinding {
+  label: string
+  severity: string
+  line?: number
+  charLength: number
+  snippet: string
+  afterHint?: string
+}
+
 interface ReviewRequest {
   requestId: string
   sessionID: string
@@ -34,11 +43,18 @@ interface ReviewRequest {
   summary: string
   message: string
   hasSpans: boolean
+  findings: ReviewFinding[]
+  totalFindings: number
 }
 
 interface RpcTarget {
   server?: string
   directory?: string
+}
+
+interface ActiveReviewState {
+  req: ReviewRequest
+  resolve: (decision: ReviewDecision) => void
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -90,7 +106,8 @@ function normalizeStatus(raw: unknown): GuardStatus | null {
   const headlessAction: "block" | "redact" =
     rec.headlessAction === "redact" ? "redact" : "block"
   const rawStats = asRecord(rec.stats)
-  const engineError = typeof rec.engineError === "string" && rec.engineError.trim() ? rec.engineError.trim() : undefined
+  const engineError =
+    typeof rec.engineError === "string" && rec.engineError.trim() ? rec.engineError.trim() : undefined
 
   return {
     enabled: rec.enabled,
@@ -113,9 +130,39 @@ function normalizeStatus(raw: unknown): GuardStatus | null {
   }
 }
 
+function normalizeFinding(raw: unknown): ReviewFinding | null {
+  const rec = asRecord(raw)
+  if (!rec || typeof rec.snippet !== "string") return null
+  const line =
+    typeof rec.line === "number" && Number.isFinite(rec.line) && rec.line >= 1
+      ? Math.floor(rec.line)
+      : undefined
+  const afterHint =
+    typeof rec.afterHint === "string" && rec.afterHint.trim() ? rec.afterHint.trim() : undefined
+  return {
+    label: typeof rec.label === "string" && rec.label.trim() ? rec.label.trim() : "secret",
+    severity:
+      typeof rec.severity === "string" && rec.severity.trim()
+        ? rec.severity.trim().toLowerCase()
+        : "high",
+    ...(line !== undefined ? { line } : {}),
+    charLength: Math.max(1, Math.floor(num(rec.charLength, 1))),
+    snippet: rec.snippet,
+    ...(afterHint ? { afterHint } : {}),
+  }
+}
+
 function normalizeReviewRequest(raw: unknown): ReviewRequest | null {
   const rec = asRecord(raw)
   if (!rec || typeof rec.requestId !== "string" || !rec.requestId) return null
+  const findings: ReviewFinding[] = []
+  if (Array.isArray(rec.findings)) {
+    for (const item of rec.findings) {
+      const parsed = normalizeFinding(item)
+      if (parsed) findings.push(parsed)
+    }
+  }
+  const totalFindings = Math.max(findings.length, Math.floor(num(rec.totalFindings, findings.length)))
   return {
     requestId: rec.requestId,
     sessionID: typeof rec.sessionID === "string" ? rec.sessionID : "",
@@ -124,7 +171,36 @@ function normalizeReviewRequest(raw: unknown): ReviewRequest | null {
     summary: typeof rec.summary === "string" && rec.summary ? rec.summary : "suspected secret",
     message: typeof rec.message === "string" ? rec.message : "Lacuna detected a suspected secret.",
     hasSpans: Boolean(rec.hasSpans),
+    findings,
+    totalFindings,
   }
+}
+
+function formatBadgeLabel(raw: string): string {
+  const words = raw
+    .trim()
+    .split(/[\s_]+/)
+    .filter(Boolean)
+  if (words.length === 0) return "Secret"
+  return words.map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(" ")
+}
+
+function buildMaskedSegments(snippet: string): UiRichItem[] {
+  const token = "<REDACTED>"
+  const parts = snippet.split(token)
+  const items: UiRichItem[] = []
+  for (let i = 0; i < parts.length; i += 1) {
+    if (parts[i]) {
+      items.push({ text: parts[i], color: "text-base", mono: true })
+    }
+    if (i < parts.length - 1) {
+      items.push({ text: token, color: "status-warning", weight: "semibold", mono: true })
+    }
+  }
+  if (items.length === 0) {
+    items.push({ text: token, color: "status-warning", weight: "semibold", mono: true })
+  }
+  return items
 }
 
 function targetKey(target: RpcTarget): string {
@@ -153,15 +229,251 @@ export default plugin.defineWindow((ctx) => {
   const Sessions = ctx.GetService("Sessions")
   const Composer = ctx.GetService("Composer")
   const changed = ctx.CreateSignal()
+  const reviewChanged = ctx.CreateSignal()
 
   const clientId = `desktop-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   let status: GuardStatus | null = null
   let errorMsg = ""
   let reviewQueue: Promise<void> = Promise.resolve()
+  let activeReview: ActiveReviewState | null = null
   let lastEngineErrorToast = ""
   const registeredTargets = new Map<string, RpcTarget>()
   const handledReviews = new Set<string>()
   let titlebarContribution: Contribution | null = null
+
+  const useCustomDialog =
+    typeof ctx.AddDialog === "function" &&
+    typeof Dialog?.Open === "function" &&
+    typeof Dialog?.Close === "function"
+
+  function settleActiveReview(decision: ReviewDecision, closeModal: boolean) {
+    const cur = activeReview
+    if (!cur) return
+    activeReview = null
+    reviewChanged.Fire()
+    if (closeModal) {
+      Dialog.Close()
+    }
+    cur.resolve(decision)
+  }
+
+  function renderFindingCard(f: ReviewFinding, idx: number): UiNode {
+    const severityVariant = f.severity === "critical" ? "danger" : "warning"
+    return ui.frame(
+      {
+        key: `finding-${idx}`,
+        direction: "col",
+        w: "full",
+        pad: 10,
+        gap: 6,
+        fill: "surface-1",
+        border: "border-weak",
+        borderWidth: 1,
+        radius: 8,
+      },
+      [
+        ui.row({ w: "full", align: "center", justify: "between", gap: 8 }, [
+          ui.row({ align: "center", gap: 6 }, [
+            f.line !== undefined
+              ? ui.badge({
+                  text: `Line ${f.line}`,
+                  variant: "neutral",
+                  mono: true,
+                })
+              : null,
+            ui.badge({
+              text: formatBadgeLabel(f.label),
+              variant: severityVariant,
+            }),
+          ]),
+          ui.text(`${f.charLength} chars`, {
+            size: 11,
+            color: "text-weaker",
+            mono: true,
+            tabular: true,
+          }),
+        ]),
+        ui.frame(
+          {
+            direction: "col",
+            w: "full",
+            px: 10,
+            py: 7,
+            gap: 4,
+            fill: "bg-weak",
+            border: "border-weak",
+            borderWidth: 1,
+            radius: 6,
+          },
+          [
+            typeof ui.rich === "function"
+              ? ui.rich(buildMaskedSegments(f.snippet), { size: 12, mono: true, wrap: true })
+              : ui.text(f.snippet, { size: 12, mono: true, wrap: true }),
+            f.afterHint
+              ? ui.text(`After: ${f.afterHint}`, {
+                  size: 11,
+                  color: "text-weaker",
+                  mono: true,
+                  truncate: true,
+                })
+              : null,
+          ],
+        ),
+      ],
+    )
+  }
+
+  function renderReviewDialog(view: View): UiNode | null {
+    const version = `${activeReview?.req.requestId ?? "none"}:${reviewChanged.Version()}`
+    return view.Memo("lacuna-review-dialog", version, () => {
+      const cur = activeReview
+      if (!cur) return null
+      const { req } = cur
+      const count = req.totalFindings > 0 ? req.totalFindings : req.findings.length
+      const heading =
+        count > 1 ? `${count} secrets detected` : "Secret detected"
+      const subtitle =
+        req.kind === "prompt"
+          ? "Intercepted in your prompt before leaving for the model"
+          : `Intercepted in ${req.target} before entering model context`
+      const extraCount = Math.max(0, req.totalFindings - req.findings.length)
+
+      const findingsContent =
+        req.findings.length > 0
+          ? ui.col(
+              {
+                w: "full",
+                gap: 8,
+                scrollY: req.findings.length > 3,
+                maxH: 260,
+              },
+              [
+                ...req.findings.map((f, idx) => renderFindingCard(f, idx)),
+                extraCount > 0
+                  ? ui.text(`+${extraCount} more finding(s) in ${req.target}`, {
+                      size: 11,
+                      color: "text-weaker",
+                    })
+                  : null,
+              ],
+            )
+          : ui.frame(
+              {
+                direction: "col",
+                w: "full",
+                pad: 12,
+                gap: 4,
+                fill: "surface-1",
+                border: "border-weak",
+                borderWidth: 1,
+                radius: 8,
+              },
+              [
+                ui.text(req.summary, { size: 12, weight: "medium", color: "status-warning" }),
+                ui.text(req.message, { size: 12, color: "text-weak", wrap: true }),
+              ],
+            )
+
+      return ui.col({ key: "lacuna-review-root", w: "full" }, [
+        ui.dialogHeader({
+          title: heading,
+          description: subtitle,
+          badge: "Lacuna",
+        }),
+        ui.col({ w: "full", px: 16, pb: 16, gap: 12 }, [
+          findingsContent,
+          ui.text(
+            req.hasSpans
+              ? "Redacting replaces only the secret spans. Allowing remembers only a SHA-256 hash for this session."
+              : "Allowing remembers only a SHA-256 hash for this session.",
+            { size: 11, color: "text-weaker", wrap: true },
+          ),
+          ui.divider(),
+          ui.row({ w: "full", align: "center", justify: "between", gap: 8, wrap: true }, [
+            ui.button({
+              text: "Allow (false positive)",
+              size: "small",
+              variant: "ghost-muted",
+              onPress: view.Handler(() => settleActiveReview("allow", true)),
+            }),
+            ui.row({ align: "center", gap: 8 }, [
+              ui.button({
+                text: req.kind === "prompt" ? "Block prompt" : "Withhold",
+                size: "normal",
+                variant: req.hasSpans ? "outline" : "danger",
+                autofocus: !req.hasSpans,
+                onPress: view.Handler(() => settleActiveReview("block", true)),
+              }),
+              req.hasSpans
+                ? ui.button({
+                    text: req.kind === "prompt" ? "Redact & send" : "Redact & continue",
+                    size: "normal",
+                    variant: "primary",
+                    autofocus: true,
+                    onPress: view.Handler(() => settleActiveReview("redact", true)),
+                  })
+                : null,
+            ]),
+          ]),
+        ]),
+      ])
+    })
+  }
+
+  if (useCustomDialog) {
+    ctx.AddDialog({
+      id: "review",
+      title: "Lacuna Secret Guard",
+      size: "normal",
+      radius: 10,
+      layer: "elevated",
+      render: (view) => renderReviewDialog(view),
+      onDismiss: () => {
+        settleActiveReview("block", false)
+      },
+    })
+  }
+
+  function promptUserForDecision(req: ReviewRequest): Promise<ReviewDecision> {
+    if (useCustomDialog) {
+      return new Promise<ReviewDecision>((resolve) => {
+        activeReview = { req, resolve }
+        reviewChanged.Fire()
+        Dialog.Open("review", { requestId: req.requestId })
+      })
+    }
+
+    const options: DialogSelectOption[] = []
+    if (req.hasSpans) {
+      options.push({
+        value: "redact",
+        label: req.kind === "prompt" ? "Redact & send" : "Redact & continue",
+        description: "Replace only detected secret spans with <REDACTED_LABEL_N> before inference.",
+      })
+    }
+    options.push({
+      value: "block",
+      label: req.kind === "prompt" ? "Block prompt" : "Withhold from model",
+      description:
+        req.kind === "prompt"
+          ? "Stop this prompt before it reaches the inference provider."
+          : "Withhold this tool output from entering model context.",
+    })
+    options.push({
+      value: "allow",
+      label: "Continue (false positive)",
+      description: "Remember only the SHA-256 hash for this session and let content pass.",
+    })
+
+    return Dialog.SelectAsync({
+      title: `Lacuna detected a secret in ${req.target}`,
+      body: req.message,
+      value: req.hasSpans ? "redact" : "block",
+      options,
+    }).then((picked) =>
+      picked === "redact" || picked === "allow" || picked === "block" ? picked : "block",
+    )
+  }
 
   function activeTarget(): RpcTarget {
     const routed = Sessions?.Routed?.()
@@ -191,7 +503,10 @@ export default plugin.defineWindow((ctx) => {
     titlebarContribution?.Refresh()
   }
 
-  function resolveTargetForReview(req: ReviewRequest, ev?: { serverId?: unknown; directory?: unknown }): RpcTarget {
+  function resolveTargetForReview(
+    req: ReviewRequest,
+    ev?: { serverId?: unknown; directory?: unknown },
+  ): RpcTarget {
     const server =
       typeof ev?.serverId === "string" && ev.serverId ? ev.serverId : activeTarget().server
     if (typeof ev?.directory === "string" && ev.directory.trim()) {
@@ -261,37 +576,7 @@ export default plugin.defineWindow((ctx) => {
 
     reviewQueue = reviewQueue
       .then(async () => {
-        const options: DialogSelectOption[] = []
-        if (req.hasSpans) {
-          options.push({
-            value: "redact",
-            label: req.kind === "prompt" ? "Redact & send" : "Redact & continue",
-            description: "Replace only detected secret spans with <REDACTED_LABEL_N> before inference.",
-          })
-        }
-        options.push({
-          value: "block",
-          label: req.kind === "prompt" ? "Block prompt" : "Withhold from model",
-          description:
-            req.kind === "prompt"
-              ? "Stop this prompt before it reaches the inference provider."
-              : "Withhold this tool output from entering model context.",
-        })
-        options.push({
-          value: "allow",
-          label: "Continue (false positive)",
-          description: "Remember only the SHA-256 hash for this session and let content pass.",
-        })
-
-        const picked = await Dialog.SelectAsync({
-          title: `Lacuna detected a secret in ${req.target}`,
-          body: req.message,
-          value: req.hasSpans ? "redact" : "block",
-          options,
-        })
-
-        const decision: ReviewDecision =
-          picked === "redact" || picked === "allow" || picked === "block" ? picked : "block"
+        const decision = await promptUserForDecision(req)
 
         const { resolved, target: resolvedTarget } = await sendResolveReview(
           req.requestId,
@@ -433,12 +718,7 @@ export default plugin.defineWindow((ctx) => {
     const parsed = normalizeStatus(unwrapEventPayload(ev))
     if (!parsed) return
     const current = activeTarget()
-    if (
-      !status ||
-      !ev?.directory ||
-      !current.directory ||
-      ev.directory === current.directory
-    ) {
+    if (!status || !ev?.directory || !current.directory || ev.directory === current.directory) {
       applyStatus(parsed)
     }
   })
@@ -450,6 +730,7 @@ export default plugin.defineWindow((ctx) => {
   })
 
   ctx.Disposing.Connect(() => {
+    settleActiveReview("block", false)
     const targets = [...registeredTargets.values()]
     registeredTargets.clear()
     task.spawn(async () => {
@@ -600,18 +881,30 @@ export default plugin.defineWindow((ctx) => {
             onPress: view.Handler(() => refreshStatus()),
           }),
         ]),
-        ui.frame({ direction: "col", w: "full", pad: 12, gap: 6, fill: "surface-1", radius: 6 }, [
-          ui.text(`Binary: ${s.binary}`, { size: 12, wrap: true }),
-          ui.text(`Engine: ${s.engine}`, { size: 12, wrap: true }),
-          ui.text(
-            `Session: ${stats.promptsScanned} prompts, ${stats.toolsScanned} tools scanned`,
-            { size: 12 },
-          ),
-          ui.text(
-            `Detected: ${stats.secretsDetected} (${stats.redacted} redacted · ${stats.blocked} withheld · ${stats.falsePositivesAllowed} FP allowed)`,
-            { size: 12, color: "text-weak", wrap: true },
-          ),
-        ]),
+        ui.frame(
+          {
+            direction: "col",
+            w: "full",
+            pad: 12,
+            gap: 6,
+            fill: "surface-1",
+            border: "border-weak",
+            borderWidth: 1,
+            radius: 8,
+          },
+          [
+            ui.text(`Binary: ${s.binary}`, { size: 12, wrap: true }),
+            ui.text(`Engine: ${s.engine}`, { size: 12, wrap: true }),
+            ui.text(
+              `Session: ${stats.promptsScanned} prompts, ${stats.toolsScanned} tools scanned`,
+              { size: 12 },
+            ),
+            ui.text(
+              `Detected: ${stats.secretsDetected} (${stats.redacted} redacted · ${stats.blocked} withheld · ${stats.falsePositivesAllowed} FP allowed)`,
+              { size: 12, color: "text-weak", wrap: true },
+            ),
+          ],
+        ),
       ])
     })
   }

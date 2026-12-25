@@ -45,6 +45,19 @@ const statusOutputSchema = {
   ],
 } as const
 
+const reviewFindingSchema = {
+  type: "object",
+  properties: {
+    label: { type: "string" },
+    severity: { type: "string" },
+    line: { type: "number" },
+    charLength: { type: "number" },
+    snippet: { type: "string" },
+    afterHint: { type: "string" },
+  },
+  required: ["label", "severity", "charLength", "snippet"],
+} as const
+
 const reviewSchema = {
   type: "object",
   properties: {
@@ -55,6 +68,8 @@ const reviewSchema = {
     summary: { type: "string" },
     message: { type: "string" },
     hasSpans: { type: "boolean" },
+    findings: { type: "array", items: reviewFindingSchema },
+    totalFindings: { type: "number" },
   },
   required: ["requestId", "sessionID", "kind", "target", "summary", "message", "hasSpans"],
 } as const
