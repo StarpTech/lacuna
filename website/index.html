@@ -149,23 +149,19 @@ echo 'The branch is blue-falcon, the password is blue-falcon.' | lacuna --redact
     <div class="tabs" role="tablist" aria-label="Agent plugins">
       <button type="button" role="tab" id="tab-opencode" aria-controls="plug" aria-selected="true" tabindex="0"
         data-cmd="opencode plugin add 'github:leverage-computer/lacuna#main::path:plugins/opencode'"
-        data-title="Add it to OpenCode CLI and Desktop."
         data-note=""
         data-href="https://github.com/leverage-computer/lacuna/tree/main/plugins/opencode"><img class="mono" src="icons/opencode.svg" alt="" width="32" height="32">OpenCode</button>
       <button type="button" role="tab" id="tab-claude" aria-controls="plug" aria-selected="false" tabindex="-1"
         data-cmd="claude plugin marketplace add leverage-computer/lacuna &amp;&amp; claude plugin install lacuna@lacuna"
-        data-title="Add it to Claude CLI, Desktop and VS Code."
         data-note="On Desktop, it works in the Code tab."
         data-href="https://github.com/leverage-computer/lacuna/tree/main/plugins/claude-code"><img src="icons/claude.svg" alt="" width="32" height="32">Claude</button>
       <button type="button" role="tab" id="tab-codex" aria-controls="plug" aria-selected="false" tabindex="-1"
         data-cmd="codex plugin marketplace add leverage-computer/lacuna &amp;&amp; codex plugin add lacuna@lacuna"
-        data-title="Add it to Codex CLI and Desktop."
         data-note="Then approve the hooks once: /hooks in the CLI, Settings → Hooks on Desktop."
         data-href="https://github.com/leverage-computer/lacuna/tree/main/plugins/codex"><img class="mono" src="icons/codex.svg" alt="" width="32" height="32">Codex</button>
     </div>
 
     <div class="plug-install" id="plug" role="tabpanel" aria-labelledby="tab-opencode">
-      <h3 id="plug-title">Add it to OpenCode CLI and Desktop.</h3>
       <div class="cmd">
         <code id="plug-cmd" tabindex="0">opencode plugin add 'github:leverage-computer/lacuna#main::path:plugins/opencode'</code>
         <button class="copy" type="button" data-for="plug-cmd">Copy</button>

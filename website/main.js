@@ -33,7 +33,6 @@
   const tabs = [...document.querySelectorAll('.tabs [role="tab"]')];
   const panel = document.getElementById('plug');
   const plugCmd = document.getElementById('plug-cmd');
-  const plugTitle = document.getElementById('plug-title');
   const plugNote = document.getElementById('plug-note');
   const plugDocs = document.getElementById('plug-docs');
   const selectTab = (tab) => {
@@ -47,7 +46,6 @@
       plugCmd.textContent = tab.dataset.cmd || '';
       plugCmd.scrollLeft = 0;
     }
-    if (plugTitle) plugTitle.textContent = tab.dataset.title || '';
     if (plugNote) plugNote.textContent = tab.dataset.note || '';
     if (plugDocs) plugDocs.href = tab.dataset.href || '#';
   };
