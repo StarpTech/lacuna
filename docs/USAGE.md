@@ -1,4 +1,6 @@
-# Usage, Installation & Integrations
+# Usage, Installation & Agent Harness Integrations
+
+Lacuna is built to run **before** anything enters an AI agent session or leaves for an inference provider—guarding user prompts, file reads, shell outputs, and MCP tool responses locally with zero network egress.
 
 ## Installation
 
@@ -68,21 +70,68 @@ echo 'DATABASE_URL=postgres://admin:Sup3rS3cret!9@db.prod.io:5432/app' | docker 
 echo 'DATABASE_URL=postgres://admin:Sup3rS3cret!9@db.prod.io:5432/app' | docker run --rm -i lacuna:latest --redact
 ```
 
-### 7. Git `pre-commit` Hook
-Add Lacuna to any repository's `.pre-commit-config.yaml` (backed by [.pre-commit-hooks.yaml](../.pre-commit-hooks.yaml)):
-```yaml
-repos:
-  - repo: https://github.com/leverage-computer/lacuna
-    rev: v1.1.2
-    hooks:
-      - id: lacuna
-```
-
-### 8. Full Apple Silicon Training Setup (Optional)
+### 7. Full Apple Silicon Training Setup (Optional)
 Includes PyTorch MPS + Apple MLX for local adversarial red-teaming, `google/gemma-4-E2B-it` distillation, and LwF-QAT retraining:
 ```bash
 make install-train
 ```
+
+---
+
+## Guarding Agent Sessions Before Inference
+
+Native plugins for **Claude Code**, **Codex**, and **OpenCode** are coming soon. Today you can guard everything entering a session with CLI pipes, shell hooks, or the warm in-process Python SDK:
+
+### 1. Pipe Context Directly Into an Agent
+```bash
+# Block before sending if any secret is present
+cat prompt.txt | lacuna && claude -p "$(cat prompt.txt)"
+
+# Or surgically redact secrets while keeping code/JSON/YAML syntax valid
+git diff | lacuna --redact | claude -p "Review my changes"
+cat debug.log | lacuna --redact | llm "Explain why auth failed"
+```
+
+### 2. Claude Code Hooks (`UserPromptSubmit` & Tool Outputs)
+Claude Code blocks a hook on exit code `2`. Add `|| exit 2` so secrets are stopped before entering the model context (requires `jq`):
+```bash
+# Guard every submitted prompt before it reaches the inference provider
+jq -r .prompt | lacuna -q || exit 2
+
+# Guard shell/tool output payloads in a PostToolUse check
+jq -r '.tool_response | tostring' | lacuna -q || exit 2
+```
+
+### 3. Custom Agent Harness Middleware (In-Process ~6–15 ms + Reversible Vault)
+For custom agent harnesses, MCP wrappers, or tight multi-turn loops, keep one `Lacuna` instance warm in memory so every prompt and tool result is checked in `~6–15 ms` before calling the inference provider—and optionally restore placeholders locally with `RedactionVault`:
+
+```python
+from lacuna import Lacuna, PolicyConfig, ActionMode
+
+# Keep one warm instance per harness process (~308.4 MB zero-PyTorch ONNX + NumPy CRF)
+guard = Lacuna()
+
+def before_inference(content: str):
+    """Sanitize a prompt, file read, or MCP tool output before appending to messages[]."""
+    decision = guard.redact(content)
+    # Inference provider only ever sees <REDACTED_DB_CONNECTION_URI_1>, never the raw secret.
+    return decision.sanitized_text, decision.vault
+
+original = 'DATABASE_URL="postgresql://alice:p%40ssword@db.internal/app"'
+safe_text, vault = before_inference(original)
+print(safe_text)
+# -> DATABASE_URL="<REDACTED_DB_CONNECTION_URI_1>"
+
+# Restore original secrets locally after the model responds (stays strictly in RAM):
+restored = vault.restore(safe_text)
+assert restored == original
+
+# Or fail-fast block instead of redacting:
+blocked = guard.scan(original, PolicyConfig(mode=ActionMode.BLOCK))
+assert blocked.action == "block"
+```
+
+> **Optional Git `pre-commit` Hook:** Lacuna’s focus is pre-inference agent guarding rather than whole-repo commit scanning, though [.pre-commit-hooks.yaml](../.pre-commit-hooks.yaml) remains available if you also want a local `pre-commit` check (`rev: v1.1.2`).
 
 ---
 
@@ -93,7 +142,7 @@ Both `lacuna` (Python) and `lacuna` (native Rust) support the same Unix-pipeable
 | Command | Behavior | Exit Code |
 | :--- | :--- | :---: |
 | `echo '...' \| lacuna` | **Default fail-fast check:** exits immediately if any secret is found (SHA-256 alert to `stderr`, empty `stdout`). Passes clean text to `stdout`. | `0` clean / `1` secret found |
-| `lacuna -q file1.py file2.env` | **Quiet fail-fast file check** (CI / pre-commit): stops on the first secret across files without printing clean file contents. | `0` clean / `1` secret found |
+| `lacuna -q file1.py file2.env` | **Quiet fail-fast check:** stops on the first secret across inputs without printing clean contents. | `0` clean / `1` secret found |
 | `cat huge.log \| lacuna --redact` | **Pipeable redaction (`-r`):** automatically uses overlapping sliding windows on large files (`>512` tokens) and prints surgically redacted text (`<REDACTED_LABEL_N>`) to `stdout`. | `0` |
 | `echo '...' \| lacuna -r --json` | **Structured JSON output:** returns `action`, `sanitized_text`, `latency_ms`, and SHA-256 `findings` (never raw secrets). | `0` (or `1` if blocked without `-r`) |
 | `lacuna -t "inline text" -r` | Scan an inline string directly instead of stdin/files. | `0` |
@@ -106,33 +155,6 @@ Both `lacuna` (Python) and `lacuna` (native Rust) support the same Unix-pipeable
 * `LACUNA_MODEL_DIR` — Custom path to an ONNX + CRF model bundle directory.
 * `LACUNA_ONNX_FILE` — Override ONNX filename (`model_int8.onnx` or `model.onnx`).
 * `LACUNA_HF_REPO` / `LACUNA_HF_REVISION` — Hugging Face Hub repo & pinned revision SHA for auto-download.
-
----
-
-## Python Library (In-Process ~6–15 ms on Apple M5 Pro + Reversible Vault)
-
-For tight AI agent loops — especially on smaller containers where cold CLI startup takes longer — keep one `Lacuna` instance warm in memory to avoid reloading ONNX Runtime and the tokenizer on every prompt:
-
-```python
-from lacuna import Lacuna, PolicyConfig, ActionMode
-
-shield = Lacuna()  # Zero-PyTorch QAT INT8 mmBERT-base ONNX + Char-CNN + NumPy CRF (~308.4 MB)
-
-# 1. Surgical reversible redaction
-original = 'DATABASE_URL="postgresql://alice:p%40ssword@db.internal/app"'
-decision = shield.redact(original)
-
-print(decision.sanitized_text)
-# -> DATABASE_URL="<REDACTED_DB_CONNECTION_URI_1>"
-
-# Restore original secrets locally after the LLM responds:
-restored = decision.vault.restore(decision.sanitized_text)
-assert restored == original
-
-# 2. Hard block or passive SHA-256 audit
-blocked = shield.scan(original, PolicyConfig(mode=ActionMode.BLOCK))
-assert blocked.action == "block"
-```
 
 ---
 

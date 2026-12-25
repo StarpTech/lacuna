@@ -5,9 +5,9 @@
   <img src="docs/assets/logo-light.svg" alt="Lacuna" height="64">
 </picture>
 
-### A fast local model that keeps secrets out of your AI agents.
+### A fast local guard that keeps secrets out of your AI sessions.
 
-Block or surgically redact secrets in **~6-15 ms on Apple Silicon CPU**. Fully offline, zero regex, zero allowlists.
+Block or surgically redact secrets in prompts, file reads, shell outputs, and tool responses **before they leave for your inference provider**. **~6-15 ms on Apple Silicon CPU**, fully offline, zero regex, zero allowlists.
 
 <a href="https://leverage.computer/"><img src="https://leverage.computer/icon.svg" alt="" height="20" align="texttop"></a>&nbsp; Made by the team at **[Leverage](https://leverage.computer/)**, the AI-native operating system for startups
 
@@ -25,18 +25,18 @@ Block or surgically redact secrets in **~6-15 ms on Apple Silicon CPU**. Fully o
 
 ## The Problem
 
-Developers paste configs, stack traces, and credentials into AI coding agents every day.
+By the time a pre-commit hook runs, an AI coding agent has already read `.env`, inspected `env` or `curl -v` output, or received a pasted stack trace, sending those secrets straight to the inference provider and session logs.
 
-Traditional secret scanners rely on hundreds of hand-written regexes and entropy thresholds. That forces a bad trade-off: turn rules up and drown in false alarms on lockfiles, hashes, UUIDs, and placeholders; turn them down and miss plain passwords, non-English messages, and secrets buried in natural text.
+Traditional repo scanners rely on hundreds of regexes and entropy thresholds built for static commits. Put them in front of a live agent session and they break down: turn rules up and they drown sessions in false alarms on trace IDs, UUIDs, commit SHAs, and placeholders; turn them down and they miss plain passwords, non-English messages, and secrets buried in natural prose or tool outputs.
 
 ## Why Lacuna
 
-Lacuna replaces every regex and allowlist with a single **308 MB neural model** (`mmBERT-base`, `112M` active parameters) trained to read context instead of matching prefixes.
+Lacuna sits at the **pre-inference boundary** (before prompts, file reads, or tool outputs enter the session sent to an LLM provider), replacing every regex and allowlist with a single **308 MB neural model** (`mmBERT-base`, `112M` active parameters) trained to read context.
 
 * **Catches what pattern matching misses:** Plain passwords (including symbol-leading secrets like `!GH&&dwedwe`), API keys, connection URIs, private keys, and financial PII across **8+ languages** (`EN, DE, FR, ES, PT, JA, ZH, KO`), invariant to piped trailing newlines (`echo '...' | lacuna`).
 * **Ignores lookalikes automatically:** Leaves `${ENV_VAR}` templates, `package-lock.json` checksums, password hashes (`bcrypt`, `argon2`, `PBKDF2`, LDAP `{SSHA}`), Stripe test cards, boolean/shell expressions, password-reset notices, Kubernetes `ConfigMap` base64 payloads, SaaS `APP_ID` / `we_` / `evt_` IDs, generic JSON `"id"` fields (UUIDs, 40-hex Git SHAs, 32-char IDs), SQL `INSERT` UUIDs, Markdown checklist UUIDs, abbreviated tags (`cus:`, `org:`), share/profile URLs, `<@...>` mentions, and multilingual entity/commit prose untouched, hitting **0.0% false alarms** on Betterleaks' edge cases, **0.0%** on hard lookalikes (`X7`), and **0.4%** on real GitHub code (`CredData`). Completely bare single tokens with zero surrounding context can still be flagged conservatively.
 * **Redacts without breaking your code:** A learned byte-boundary head trims secrets to the exact byte while keeping quotes, commas, semicolons, and brackets intact (**100.0%** valid JSON, YAML, TOML, Python, XML, and SQL across 140 files after redaction, **100.0% Span F1 / 98.0% Exact Span F1**).
-* **Fast, native, and 100% offline:** Runs warm in **~6-15 ms** on Apple M5 Pro (`11.4 ms` Core-4 median) via a **21 MB** standalone binary (macOS & Linux) or lightweight Python library (keep the Python library warm in-process for tight agent loops). No GPU, no cloud calls, and raw secrets never reach logs.
+* **Built for agent harnesses & sessions, 100% offline:** Runs warm in **~6-15 ms** on Apple M5 Pro (`11.4 ms` Core-4 median, effectively invisible next to a multi-second LLM turn) via a **21 MB** standalone binary (macOS & Linux) or in-process Python SDK with a reversible `RedactionVault`. No GPU, no cloud calls, and raw secrets never reach logs.
 
 ---
 
@@ -67,20 +67,21 @@ echo '{"password": "nordic-falcon-842!", "host": "db.internal"}' | lacuna --reda
 # stdout -> {"password": "<REDACTED_GENERIC_PASSWORD_SECRET_1>", "host": "db.internal"}
 ```
 
-Drop it straight into agent prompts, shell pipes, or hooks:
+Drop it right in front of your inference calls, shell pipes, or agent hooks:
 
 ```bash
 cat prompt.txt | lacuna && run-my-agent prompt.txt
-cat debug.log  | lacuna --redact | llm "Explain why auth failed"
+git diff | lacuna --redact | claude -p "Review my changes"
+cat debug.log | lacuna --redact | llm "Explain why auth failed"
 ```
 
-Claude Code hooks only block on exit code `2`, so add `|| exit 2`. For example, as a `UserPromptSubmit` hook (needs `jq`):
+Native plugins for **Claude Code**, **Codex**, and **OpenCode** are coming soon. Today you can guard prompts immediately with a Claude Code `UserPromptSubmit` hook (Claude Code blocks on exit code `2`, so add `|| exit 2`; needs `jq`):
 
 ```bash
 jq -r .prompt | lacuna -q || exit 2
 ```
 
-> Using **Python**, **Docker**, **Homebrew**, or **`pre-commit`**? See **[docs/USAGE.md](docs/USAGE.md)** for the warm in-process Python SDK (with reversible redaction vault) and all integrations.
+> Integrating into a custom **agent harness** (warm in-process Python SDK + reversible redaction vault), **Docker**, or **Homebrew**? See **[docs/USAGE.md](docs/USAGE.md)**.
 
 ---
 
@@ -113,7 +114,7 @@ Read the full breakdown in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
 | Guide | What's inside |
 | :--- | :--- |
-| **[Usage & Integrations](docs/USAGE.md)** | CLI flags, in-process Python SDK + reversible vault, Docker, Homebrew, `pre-commit` |
+| **[Usage & Integrations](docs/USAGE.md)** | Pre-inference pipes & hooks, warm Python harness SDK + reversible vault, CLI flags, Docker, Homebrew |
 | **[Full 18-Suite Benchmarks](BENCHMARKS.md)** | All 18 suites, X9 chat/IDs & X10 contrastive pairs, syntax checks, ablations, and `make gate` |
 | **[Architecture & Training](docs/ARCHITECTURE.md)** | `mmBERT-base` design, UTF-8 byte-boundary head, 7-bit INT8 QAT, and 17-round training history |
 | **[Security](SECURITY.md)** | Zero-egress guarantees, fail-fast defaults, and vulnerability reporting |

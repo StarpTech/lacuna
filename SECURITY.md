@@ -2,7 +2,7 @@
 
 ## Security Guarantees by Design
 
-Lacuna is built to guard sensitive developer prompts, code snippets, logs, and AI agent pipelines with the smallest possible attack surface:
+Lacuna sits at the pre-inference boundary to guard prompts, file reads, shell outputs, and tool responses before they enter an AI agent session or reach an inference provider, with the smallest possible attack surface:
 
 1. **Zero Open Ports & Zero-Egress Inference:** Lacuna is strictly a local CLI and in-process Python library—there is no HTTP server, no listening socket, and zero outbound network traffic once weights are cached locally.
 2. **Fail-Fast Default (Safe by Default):** Running `lacuna` without `--redact` immediately halts with exit code **`1`** on the first detected secret and writes **nothing** to `stdout`, preventing shell pipes or CI steps from forwarding sensitive content.
