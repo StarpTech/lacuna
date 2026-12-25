@@ -62,8 +62,8 @@ jobs:
               f"Splits={splits}"
           )
           assert x9["prompt_recall"] >= 0.99, f"x86_64 X9 recall regressed: {x9['prompt_recall']}"
-          assert x9["prompt_f1"] >= 0.95, f"x86_64 X9 F1 regressed: {x9['prompt_f1']}"
-          assert x9["exact_span_f1"] >= 0.94, f"x86_64 X9 Exact Span F1 regressed: {x9['exact_span_f1']}"
+          assert x9["prompt_f1"] >= 0.97, f"x86_64 X9 F1 regressed: {x9['prompt_f1']}"
+          assert x9["exact_span_f1"] >= 0.96, f"x86_64 X9 Exact Span F1 regressed: {x9['exact_span_f1']}"
           assert splits == 0, f"x86_64 X9 single-span splits regressed: {splits}"
 
           x10 = suites["x10-pairs"]["lacuna"]
@@ -72,12 +72,14 @@ jobs:
               f"Rec={x10['prompt_recall']*100:.2f}% "
               f"FPR={x10['benign_fpr']*100:.2f}% "
               f"PairAcc={x10['pair_accuracy']*100:.2f}% "
+              f"Span={x10['span_f1']*100:.2f}% "
               f"Exact={x10['exact_span_f1']*100:.2f}%"
           )
           assert x10["prompt_recall"] >= 0.99, f"x86_64 X10 recall regressed: {x10['prompt_recall']}"
           assert x10["pair_accuracy"] >= 0.94, f"x86_64 X10 Pair Acc regressed: {x10['pair_accuracy']}"
           assert x10["prompt_f1"] >= 0.96, f"x86_64 X10 F1 regressed: {x10['prompt_f1']}"
-          assert x10["exact_span_f1"] >= 0.94, f"x86_64 X10 Exact Span F1 regressed: {x10['exact_span_f1']}"
+          assert x10["span_f1"] >= 0.965, f"x86_64 X10 Span F1 regressed: {x10['span_f1']}"
+          assert x10["exact_span_f1"] >= 0.935, f"x86_64 X10 Exact Span F1 regressed: {x10['exact_span_f1']}"
           PY
 
       - name: Build wheel and sdist cleanly

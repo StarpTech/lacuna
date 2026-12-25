@@ -264,6 +264,10 @@ def _find_activation_outlier_matmuls(
         "const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });",
         "HEROKU_APP_ID=8e40bc8d-1f15-4b80-9935-0874ed62ee5d",
         '{"id": "4f8a9c12-3b7e-4d21-9a5f-8c1e6b4d2a09", "modelId": "Qx7mP2kR9nL4vW8cT1jH6yB3fD5zE0uA"}',
+        '{"api_key": "6aec3231-130f-4490-bef6-3db99b17a07d", "region": "eu-central-1"}',
+        "export CI_DEPLOY_TOKEN=3tze3PSqYBNqrsKq2rdKd2Z7H9F9MFVLYr5pzUhR",
+        "$ uuidgen\n550e8400-e29b-41d4-a716-446655440000\n",
+        "$ printenv STRIPE_API_KEY\nk9mP2xR7nL4vW8cT1jH6yB3fD5zE0uAq\n",
     )
 
     max_abs_by_node: dict[str, float] = {}
