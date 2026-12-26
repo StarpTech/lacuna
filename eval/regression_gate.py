@@ -1,9 +1,9 @@
 """Automated Retain/Drop Regression Gate for Lacuna Model Generations.
 
 Compares a candidate model's JSON benchmark audit against the promoted baseline audit
-(`eval/v10_baseline_audit.json` by default), checking:
+(`eval/v11_baseline_audit.json` by default), checking:
   1. Zero-leakage & `eval/suite_manifest.json` integrity (when `--train-file` is passed or locally present)
-  2. Aggregate quality thresholds across Core-4, Blind-7, All-16, X8 Syntax, X9 Chat/IDs, and X10 Contrastive Pairs
+  2. Aggregate quality thresholds across Agent-Core, Core-4, Blind-7, All-16, X8 Syntax, X9 Chat/IDs, X10 Contrastive Pairs, X11 Agent Runtime, X12 Agent Sessions, and X13 Tamarillo OOD
   3. Per-suite emergency circuit breakers (no suite may drop > 1.5% F1 or spike > 2.5% FPR)
   4. Per-row flip audit (exact count & IDs of FIXED vs REGRESSED examples across every suite)
   5. Optional clean-codebase zero-FP sweep on Lacuna's own clean production source files
@@ -12,13 +12,13 @@ Compares a candidate model's JSON benchmark audit against the promoted baseline 
 Usage:
   # Compare an existing candidate audit JSON against the promoted baseline:
   PYTHONPATH=src:. .venv/bin/python -m eval.regression_gate \
-    --baseline eval/v10_baseline_audit.json \
+    --baseline eval/v11_baseline_audit.json \
     --candidate eval/latest_benchmark.json
 
-  # Run full 18-suite benchmark on a new checkpoint and gate it in one command:
+  # Run full 21-suite benchmark on a new checkpoint and gate it in one command:
   PYTHONPATH=src:. .venv/bin/python -m eval.regression_gate \
-    --checkpoint checkpoints/v10_onnx \
-    --train-file data/gen18_context_train.jsonl
+    --checkpoint checkpoints/v11_onnx \
+    --train-file data/gen20_agent_v11_train.jsonl
 """
 
 from __future__ import annotations
@@ -75,6 +75,8 @@ AGENT_CORE_SUITES = (
     "x9-chat-ids",
     "x10-pairs",
     "x11-agent-runtime",
+    "x12-agent-sessions",
+    "x13-tamarillo-ood",
 )
 
 # Clean production source files in this repo (contain zero example secrets; must produce 0 FPs!)
@@ -329,6 +331,47 @@ def evaluate_gate(
                 f"Strict Pair Acc **{c_x11_pacc:.2f}%** | Exact **{cx11['exact_span_f1']*100:.2f}%** | 0-Span FPs: {c_x11_ro}"
             )
 
+    for key, label in (
+        ("x12-agent-sessions", "X12 Agent-Session Prompts & Breadth"),
+        ("x13-tamarillo-ood", "X13 Tamarillo Phi-4 OOD"),
+    ):
+        if key not in cand_s:
+            continue
+        cx = cand_s[key]["lacuna"]
+        c_pacc = (cx.get("pair_accuracy") or 0.0) * 100.0
+        c_ro = len(cx.get("rubric_only_fp_ids", []))
+        if key in base_s:
+            bx = base_s[key]["lacuna"]
+            d_f1 = (cx["prompt_f1"] - bx["prompt_f1"]) * 100.0
+            d_fpr = (cx["benign_fpr"] - bx["benign_fpr"]) * 100.0
+            d_ex = (cx["exact_span_f1"] - bx["exact_span_f1"]) * 100.0
+            b_pacc = (bx.get("pair_accuracy") or 0.0) * 100.0
+            pair_str = (
+                f" | Strict Pair Acc {b_pacc:.2f}% -> **{c_pacc:.2f}%** ({c_pacc - b_pacc:+.2f}%)"
+                if cx.get("pair_total", 0) > 0
+                else ""
+            )
+            print(
+                f"- **{label}:** F1 {bx['prompt_f1']*100:.2f}% -> **{cx['prompt_f1']*100:.2f}%** ({d_f1:+.2f}%) | "
+                f"FPR {bx['benign_fpr']*100:.2f}% -> **{cx['benign_fpr']*100:.2f}%** ({d_fpr:+.2f}%){pair_str} | "
+                f"Exact {bx['exact_span_f1']*100:.2f}% -> **{cx['exact_span_f1']*100:.2f}%** | 0-Span FPs: {c_ro}"
+            )
+            if d_f1 < -0.25:
+                failures.append(f"{label} F1 regressed {d_f1:+.2f}% (limit: -0.25%)")
+            if d_fpr > 0.50:
+                failures.append(f"{label} FPR regressed {d_fpr:+.2f}% (limit: +0.50%)")
+            if cx.get("pair_total", 0) > 0 and (c_pacc - b_pacc) < -0.50:
+                failures.append(f"{label} Strict Pair Accuracy regressed {c_pacc - b_pacc:+.2f}% (limit: -0.50%)")
+            if d_ex < -0.50:
+                failures.append(f"{label} Exact Span F1 regressed {d_ex:+.2f}% (limit: -0.50%)")
+        else:
+            pair_str = f" | Strict Pair Acc **{c_pacc:.2f}%**" if cx.get("pair_total", 0) > 0 else ""
+            print(
+                f"- **{label} (new):** F1 **{cx['prompt_f1']*100:.2f}%** | "
+                f"Rec **{cx['prompt_recall']*100:.2f}%** | FPR **{cx['benign_fpr']*100:.2f}%**{pair_str} | "
+                f"Exact **{cx['exact_span_f1']*100:.2f}%** | 0-Span FPs: {c_ro}"
+            )
+
     cand_ro_fps = sum(len(cand_s[k]["lacuna"].get("rubric_only_fp_ids", [])) for k in cand_s)
     base_ro_fps = sum(len(base_s[k]["lacuna"].get("rubric_only_fp_ids", [])) for k in base_s)
     if cand_ro_fps > 0 or base_ro_fps > 0:
@@ -372,8 +415,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--baseline",
         type=Path,
-        default=root / "eval" / "v10_baseline_audit.json",
-        help="Promoted baseline benchmark JSON (default: eval/v10_baseline_audit.json).",
+        default=root / "eval" / "v11_baseline_audit.json",
+        help="Promoted baseline benchmark JSON (default: eval/v11_baseline_audit.json).",
     )
     parser.add_argument(
         "--candidate",

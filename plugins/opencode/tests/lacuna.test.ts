@@ -1200,7 +1200,7 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
 
   test("live end-to-end warm Rust lacuna --serve integration", async () => {
     const rsBin = join(REPO_ROOT, "rust-cli", "target", "release", "lacuna")
-    const modelDir = join(REPO_ROOT, "checkpoints", "v10_onnx")
+    const modelDir = join(REPO_ROOT, "checkpoints", "v11_onnx")
     if (!existsSync(rsBin) || !existsSync(modelDir)) return
 
     const prevModelDir = process.env.LACUNA_MODEL_DIR
@@ -1268,7 +1268,7 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
 
   test("live Rust lacuna --serve identifies line & safe context on BOTH prompt and tool calls with zero leakage", async () => {
     const rsBin = join(REPO_ROOT, "rust-cli", "target", "release", "lacuna")
-    const modelDir = join(REPO_ROOT, "checkpoints", "v10_onnx")
+    const modelDir = join(REPO_ROOT, "checkpoints", "v11_onnx")
     if (!existsSync(rsBin) || !existsSync(modelDir)) return
 
     const multiLine = [

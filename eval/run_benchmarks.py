@@ -76,6 +76,24 @@ def _load_x11_agent_runtime(root: Path) -> list[GoldExample]:
     return load_gold_benchmark(path)
 
 
+def _load_x12_agent_sessions(root: Path) -> list[GoldExample]:
+    path = root / "eval" / "x12_agent_sessions.jsonl"
+    if not path.exists():
+        from eval.build_x12_agent_sessions import build_and_save_x12
+
+        build_and_save_x12(root=root, update_manifest=False)
+    return load_gold_benchmark(path)
+
+
+def _load_x13_tamarillo_ood(root: Path) -> list[GoldExample]:
+    path = root / "eval" / "blind_x13_tamarillo_ood.jsonl"
+    if not path.exists():
+        from eval.build_x13_tamarillo_ood import build_and_save_x13
+
+        build_and_save_x13(root=root, update_manifest=False)
+    return load_gold_benchmark(path)
+
+
 # Declarative registry: add a new suite in 1 line here!
 # Tuple: (description, loader, exclude_pii_spans)
 SUITE_REGISTRY: dict[str, tuple[str, Callable[[Path], list[GoldExample]], bool]] = {
@@ -174,17 +192,29 @@ SUITE_REGISTRY: dict[str, tuple[str, Callable[[Path], list[GoldExample]], bool]]
         _load_x11_agent_runtime,
         False,
     ),
+    "x12-agent-sessions": (
+        "Locked X12: Flagship AI-Agent Session Prompts, Configs, Modern SaaS/AI Keys, Crypto, MCP & Hard Negatives (260 pairs)",
+        _load_x12_agent_sessions,
+        False,
+    ),
+    "x13-tamarillo-ood": (
+        "Blind External X13: Tamarillo Agent PII/Secrets 2026 Phi-4 OOD Test Split (Apache-2.0, secrets-only)",
+        _load_x13_tamarillo_ood,
+        True,
+    ),
 }
 
 PRESETS: dict[str, list[str]] = {
-    "fast": ["creddata", "edges", "agentic", "syntax", "x9-chat-ids", "x10-pairs", "x11-agent-runtime"],
-    "agent": ["agentic", "syntax", "x9-chat-ids", "x10-pairs", "x11-agent-runtime", "x5-creddetx", "x2-arthur", "creddata", "x6-egemma-sec", "x7-lookalikes"],
-    "core": ["creddata", "edges", "agentic", "public", "gold", "stress", "syntax", "x9-chat-ids", "x10-pairs", "x11-agent-runtime"],
-    "blind": ["x1-kingfisher", "x2-arthur", "x3-yelp", "x4-umd-pci", "x5-creddetx", "x6-egemma-sec", "x7-lookalikes"],
-    "real": ["creddata", "edges", "agentic", "syntax", "x9-chat-ids", "x10-pairs", "x11-agent-runtime", "public", "gold", "stress", "x5-creddetx", "x6-egemma-sec", "x7-lookalikes"],
+    "fast": ["creddata", "edges", "agentic", "syntax", "x9-chat-ids", "x10-pairs", "x11-agent-runtime", "x12-agent-sessions"],
+    "agent": ["agentic", "syntax", "x9-chat-ids", "x10-pairs", "x11-agent-runtime", "x12-agent-sessions", "x13-tamarillo-ood", "x5-creddetx", "x2-arthur", "creddata", "x6-egemma-sec", "x7-lookalikes"],
+    "core": ["creddata", "edges", "agentic", "public", "gold", "stress", "syntax", "x9-chat-ids", "x10-pairs", "x11-agent-runtime", "x12-agent-sessions"],
+    "blind": ["x1-kingfisher", "x2-arthur", "x3-yelp", "x4-umd-pci", "x5-creddetx", "x6-egemma-sec", "x7-lookalikes", "x13-tamarillo-ood"],
+    "real": ["creddata", "edges", "agentic", "syntax", "x9-chat-ids", "x10-pairs", "x11-agent-runtime", "x12-agent-sessions", "x13-tamarillo-ood", "public", "gold", "stress", "x5-creddetx", "x6-egemma-sec", "x7-lookalikes"],
     "x9": ["x9-chat-ids"],
     "x10": ["x10-pairs"],
     "x11": ["x11-agent-runtime"],
+    "x12": ["x12-agent-sessions"],
+    "x13": ["x13-tamarillo-ood"],
     "all": list(SUITE_REGISTRY.keys()),
 }
 
@@ -207,6 +237,8 @@ LOCKED_EVAL_FILES: tuple[str, ...] = (
     "x9_chat_ids_regression.jsonl",
     "x10_contrastive_pairs.jsonl",
     "x11_agent_runtime.jsonl",
+    "x12_agent_sessions.jsonl",
+    "blind_x13_tamarillo_ood.jsonl",
 )
 
 
@@ -240,6 +272,7 @@ def check_zero_leakage(root: Path, train_file: Path | None = None) -> int:
             print(f"[Manifest Audit] Verified SHA-256 integrity of local suites against {manifest_path.name}.")
 
     default_candidates = [
+        root / "data" / "gen20_agent_v11_train.jsonl",
         root / "data" / "gen19_agent_train.jsonl",
         root / "data" / "gen18_context_train.jsonl",
         root / "data" / "gen17_pure_train.jsonl",

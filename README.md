@@ -29,8 +29,8 @@ Pre-commit hooks run too late. By the time you commit, an AI coding agent has al
 
 Regex scanners were built for static repos, not live agent sessions: crank rules up and they flood sessions with false alarms on UUIDs, trace IDs, and commit SHAs; turn them down and they miss plain passwords and prose. Lacuna replaces every regex and allowlist with a single **308 MB local neural model** that reads context:
 
-* **Catches what regex misses:** Plain passwords (including symbol-leading values like `!GH&&dwedwe`), API keys, connection URIs, private keys, and financial PII across **8+ languages** (`EN, DE, FR, ES, PT, JA, ZH, KO`).
-* **Quiet on lookalikes:** Ignores `${ENV_VAR}` templates, lockfile checksums, password hashes, UUIDs, commit SHAs, test cards, and resource IDs automatically (**0.4%** false alarms on real GitHub code, **0.0%** on hard lookalikes).
+* **Catches what regex misses:** Plain passwords (including symbol-leading values like `!GH&&dwedwe`), API keys, connection URIs, private keys, and financial PII across **9+ languages** (`EN, DE, FR, ES, PT, TR, JA, ZH, KO`).
+* **Quiet on lookalikes:** Ignores `${ENV_VAR}` templates, lockfile checksums, password hashes, UUIDs, commit SHAs, OAuth callbacks, test cards, and resource IDs automatically (**0.0%** false alarms on real GitHub code, **0.0%** on hard lookalikes).
 * **Redacts without breaking syntax:** Trims secrets to the exact UTF-8 byte so quotes, commas, and brackets stay intact (**100%** valid JSON, YAML, TOML, Python, XML, and SQL after redaction).
 * **Fast & 100% offline:** Runs warm in **~6-15 ms** on Apple Silicon CPU via a **21 MB** standalone binary (macOS & Linux) or zero-PyTorch Python SDK. No GPU, no cloud calls, and raw secrets never reach logs.
 
@@ -87,15 +87,16 @@ Evaluated head-to-head against `gitleaks 8.30` and `betterleaks v2` on locked su
 
 | Benchmark | Gitleaks (`F1`) | Betterleaks (`F1`) | **Lacuna (`F1`)** | **Lacuna False Alarms** |
 | :--- | :---: | :---: | :---: | :---: |
-| **Real GitHub Code** (`CredData`, `n=500`) | 57.9% | 67.9% | **99.0%** | **0.4%** *(vs 3.6%)* |
+| **Real GitHub Code** (`CredData`, `n=500`) | 57.9% | 67.9% | **99.2%** | **0.0%** *(vs 3.6%)* |
 | **Betterleaks' Edge Cases** (`n=76`) | 23.8% | 88.0% | **97.1%** | **0.0%** *(vs 17.1%)* |
 | **8-Language AI Prompts** (`n=516`) | 50.0% | 58.3% | **100.0%** | **0.0%** *(vs 22.8%)* |
 | **10-Class Contrastive Pairs** (`X10`, `n=400`) | 77.4% | 87.9% | **100.0%** *(100.0% Pair)* | **0.0%** *(vs 19.5%)* |
-| **AI Agent Prompts & Tool Outputs** (`X11`, `n=440`) | 44.6% | 61.3% | **98.9%** *(97.7% Pair)* | **2.3%** *(vs 9.1%)* |
-| **Blind Context Secrets** (`X6`, `n=219`) | n/a | 39.6% | **98.6%** | **0.0%** *(vs 4.0%)* |
-| **Blind Hard Lookalikes** (`X7`, `n=464`) | n/a | 85.7% | **100.0%** | **0.0%** *(vs 5.2%)* |
+| **AI Agent Prompts & Tool Outputs** (`X11`, `n=440`) | 44.6% | 61.3% | **100.0%** *(100.0% Pair)* | **0.0%** *(vs 9.1%)* |
+| **Agent-Session Breadth** (`X12`, `n=520`) | 59.0% | 80.8% | **100.0%** *(100.0% Pair)* | **0.0%** *(vs 10.0%)* |
+| **Blind Tamarillo OOD Prompts** (`X13`, `n=312`) | 79.7% | 72.0% | **100.0%** | **0.0%** *(vs 30.1%)* |
+| **Blind Context Secrets & Lookalikes** (`X6`/`X7`) | n/a | 39.6% / 85.7% | **98.9% / 100.0%** | **0.0% / 0.0%** *(vs 4.0% / 5.2%)* |
 
-Across all **19 locked suites**, Lacuna `v1.4.0` (`Model v10`) reaches **98.22% Agent-Core Macro F1** (`1.76%` Avg FPR), **81.74% Blind-7 Macro F1** (`93.5%` F1 / `8.5%` FPR on Arthur-AI prompts; `96.5%` F1 / `4.7%` FPR on multi-KB CredDetX docs), **89.22% All-16 Macro F1**, **73.50% All-16 Exact Span F1**, and **100.0% valid syntax** (`140/140`) after redaction. See every suite, TruffleHog comparisons, version ablations, and reproduction commands in **[BENCHMARKS.md](BENCHMARKS.md)**.
+Across all **21 locked suites**, Lacuna `v1.5.0` (`Model v11`) reaches **98.98% Agent-Core Macro F1** (`0.65%` Avg FPR, `-72%` fewer false alarms than `v1.4.0`), **82.09% Blind-7 Macro F1** (`94.4%` F1 / `5.8%` FPR on Arthur-AI prompts; `97.2%` F1 / `2.7%` FPR on multi-KB CredDetX docs), **89.41% All-16 Macro F1**, **74.14% All-16 Exact Span F1**, and **100.0% valid syntax** (`140/140`) after redaction. See every suite, TruffleHog comparisons, version ablations, and reproduction commands in **[BENCHMARKS.md](BENCHMARKS.md)**.
 
 ---
 
@@ -113,7 +114,7 @@ Lacuna runs a single **308 MB quantized ONNX model** (`mmBERT-base` + UTF-8 byte
 | **[Claude Code Plugin](plugins/claude-code/README.md)** | Interactive prompt & tool-output guard, warm worker, `/lacuna` controls, headless fallback |
 | **[OpenAI Codex Plugin](plugins/codex/README.md)** | Warm stdio MCP server, `UserPromptSubmit`/`PostToolUse` hooks, interactive elicitation, `$lacuna` skill |
 | **[OpenCode Plugin](plugins/opencode/README.md)** | Unified OpenCode v2 Server + CLI TUI + Desktop GUI plugin with warm worker and interactive dialogs |
-| **[Benchmarks](BENCHMARKS.md)** | All 19 locked suites, TruffleHog comparisons, retain/drop ablations, and `make gate` |
+| **[Benchmarks](BENCHMARKS.md)** | All 21 locked suites, TruffleHog comparisons, retain/drop ablations, and `make gate` |
 | **[Architecture & Training](docs/ARCHITECTURE.md)** | Model design, UTF-8 byte-boundary head, cross-CPU INT8 export, training rounds, repo layout |
 | **[Security](SECURITY.md)** | Zero-egress guarantees, fail-fast defaults, and vulnerability reporting |
 | **[Contributing](CONTRIBUTING.md)** | Local setup, test suite, pure-neural rules, and running training rounds |

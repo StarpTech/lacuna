@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlsplit
 
 SERVER_NAME = "lacuna"
-SERVER_VERSION = "1.4.0"
+SERVER_VERSION = "1.5.0"
 SUPPORTED_PROTOCOL_VERSION = "2025-06-18"
 
 MIN_SCAN_LENGTH = 4

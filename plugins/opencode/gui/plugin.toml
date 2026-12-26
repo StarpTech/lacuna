@@ -1,6 +1,6 @@
 id = "lacuna"
 name = "Lacuna"
-version = "1.4.0"
+version = "1.5.0"
 contract = "1.22"
 entry = "init.ts"
 description = "Local pre-inference secret guard for OpenCode Desktop (~6-15 ms warm, zero regex, interactive review)."

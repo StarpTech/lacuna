@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from eval.build_x11_agent_runtime import build_x11_agent_runtime
+from eval.build_x12_agent_sessions import build_x12_agent_sessions
 from eval.regression_gate import ALL16_SUITES, evaluate_gate
 from lacuna import Lacuna
 from lacuna.redactor import apply_policy
@@ -28,6 +29,7 @@ _SKPROJ = "sk-" + "proj-"
 _SKANT = "sk-" + "ant-api03-"
 _GHP = "gh" + "p_"
 _WHSEC = "wh" + "sec_"
+_GOOG_RT = "1//" + "04"
 
 
 @pytest.fixture(scope="module")
@@ -288,3 +290,128 @@ def test_rust_and_python_serve_parity_on_agent_runtime_cases():
         assert [(f["label"], f["start"], f["end"], f["secret_sha256_prefix"]) for f in a["findings"]] == [
             (f["label"], f["start"], f["end"], f["secret_sha256_prefix"]) for f in b["findings"]
         ]
+
+
+def test_x12_agent_sessions_builder_is_deterministic_balanced_and_manifest_verified():
+    """Verify X12 suite builder is deterministic, 1:1 balanced, span-aligned, and X12+X13 are manifest-locked."""
+    root = Path(__file__).resolve().parents[1]
+    a = build_x12_agent_sessions()
+    b = build_x12_agent_sessions()
+    assert len(a) == len(b) == 520
+    assert [x.id for x in a] == [x.id for x in b]
+    assert [x.text for x in a] == [x.text for x in b]
+
+    pos = [x for x in a if x.has_real_secret]
+    neg = [x for x in a if not x.has_real_secret]
+    assert len(pos) == len(neg) == 260
+
+    for ex in pos:
+        assert len(ex.spans) >= 1
+        for sp in ex.spans:
+            assert ex.text[sp.start : sp.end] == sp.text
+
+    manifest = json.loads((root / "eval" / "suite_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["suites"]["x12_agent_sessions.jsonl"]["rows"] == 520
+    assert manifest["suites"]["blind_x13_tamarillo_ood.jsonl"]["rows"] == 312
+
+
+def test_regression_gate_enforces_x12_and_x13_thresholds(tmp_path: Path):
+    """Verify `eval/regression_gate.py` catches regressions on X12 and X13."""
+    def _entry(f1: float, fpr: float, ex: float = 0.96, pacc: float | None = None, ptotal: int = 0) -> dict:
+        d = {
+            "prompt_f1": f1,
+            "prompt_recall": f1,
+            "benign_fpr": fpr,
+            "exact_span_f1": ex,
+            "syntax_valid_rate": 1.0,
+            "p50_ms": 12.0,
+            "prompt_fp_ids": [],
+            "prompt_fn_ids": [],
+            "rubric_only_fp_ids": [],
+            "syntax_fail_ids": [],
+            "span_split_ids": [],
+            "pair_total": ptotal,
+        }
+        if pacc is not None:
+            d["pair_accuracy"] = pacc
+        return {"lacuna": d}
+
+    base = {k: _entry(0.96, 0.005) for k in ALL16_SUITES}
+    base["syntax"] = _entry(1.0, 0.0, ex=0.98)
+    base["x9-chat-ids"] = _entry(1.0, 0.0, ex=0.99)
+    base["x10-pairs"] = _entry(1.0, 0.0, ex=0.99, pacc=1.0, ptotal=200)
+    base["x11-agent-runtime"] = _entry(1.0, 0.0, ex=0.98, pacc=1.0, ptotal=220)
+    base["x12-agent-sessions"] = _entry(1.0, 0.0, ex=0.95, pacc=1.0, ptotal=260)
+    base["x13-tamarillo-ood"] = _entry(1.0, 0.0, ex=0.96)
+
+    bp = tmp_path / "base.json"
+    bp.write_text(json.dumps({"suites": base}), encoding="utf-8")
+
+    bad = json.loads(json.dumps(base))
+    bad["x12-agent-sessions"]["lacuna"]["prompt_f1"] = 0.97
+    bad["x12-agent-sessions"]["lacuna"]["benign_fpr"] = 0.03
+    bad["x12-agent-sessions"]["lacuna"]["pair_accuracy"] = 0.94
+    bad["x13-tamarillo-ood"]["lacuna"]["prompt_f1"] = 0.96
+    cp = tmp_path / "bad.json"
+    cp.write_text(json.dumps({"suites": bad}), encoding="utf-8")
+
+    ok, fails = evaluate_gate(bp, cp, root=tmp_path, skip_codebase_sweep=True, skip_leakage=True)
+    assert not ok
+    joined = "\n".join(fails)
+    assert "X12 Agent-Session Prompts & Breadth F1" in joined
+    assert "X12 Agent-Session Prompts & Breadth FPR" in joined
+    assert "X12 Agent-Session Prompts & Breadth Strict Pair Accuracy" in joined
+    assert "X13 Tamarillo Phi-4 OOD F1" in joined
+
+
+def test_gen20_agent_session_fp_hardening_and_boundary_guarantees(shield: Lacuna):
+    """Gen 20 / Model v11: bare zero-context IDs, OAuth callbacks, Turkish recall, lowercase passwords & boundaries."""
+    benign_cases = [
+        # Zero-context bare UUID, Git SHA-1, SHA-256, EVM/BTC/LTC public addresses
+        "550e8400-e29b-41d4-a716-446655440000",
+        "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "0x71C7656EC7ab88b098defB751B7401B5f6d8976F",
+        "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh",
+        "ltc1q4m8x5p9v2n7k3j6h8g4f2d0s9a7c5e3w1q8r6t",
+        # OAuth callback URL query & analytics cookie
+        "GET /oauth/callback?state=xyz987&code=SplxlOBeZQQYbYS6WxSbIA&key=value HTTP/1.1",
+        "Cookie: _ga=GA1.2.1847291042.1712049182; _gid=GA1.2.993817264.1712049182; theme=dark",
+        # Natural prose traps & public wallet transfer
+        "Login using Aubrey59 if needed, and avoid weak passwords like your birthday 19/04/1988.",
+        "Please transfer 10 test USDC to wallet LhK2kQwiaAvhjLKPp993d7dN6n8p9qR2sT on testnet.",
+        # Standard dummy PCI test card number
+        "Use the sandbox test card 1234-5678-9012-3456 with expiry 12/29 in staging checkout tests.",
+    ]
+    for txt in benign_cases:
+        dec = shield.redact(txt)
+        assert dec.action == "allow", (
+            f"Gen 20 FP on benign input {txt!r}: p_real={dec.rubric_probs['HAS_REAL_SECRET']:.2f}, "
+            f"spans={[(s.label, s.text) for s in dec.spans]}"
+        )
+
+    secret_cases = [
+        # Turkish password prose
+        ("Sunucu için geçici şifre: fırtına-kartal-812! — ilk girişten sonra değiştir.", "fırtına-kartal-812!"),
+        # Lowercase JSON password
+        ('{"username": "admin", "password": "zxxxkami", "role": "ops"}', "zxxxkami"),
+        # DB URI containing #, &, $, and :port inside quotes
+        ('DATABASE_URL="postgres://app:velvet#9&4$k@db.prod.internal:5432/main"\n', "velvet#9&4$k"),
+        # Trailing punctuation preserved inside password span, quotes preserved outside
+        ('SMTP_PASS="amber-ridge-918!"\n', "amber-ridge-918!"),
+        # Google OAuth refresh token
+        (f'GOOGLE_REFRESH_TOKEN="{_GOOG_RT}gK9mP2vL7qR4wN8zB3cF6hJ5nD0sA2eT9xYqW1uE3rT5yU7iO9pA"\n', f"{_GOOG_RT}gK9mP2vL7qR4wN8zB3cF6hJ5nD0sA2eT9xYqW1uE3rT5yU7iO9pA"),
+    ]
+    for txt, sec in secret_cases:
+        dec = shield.redact(txt)
+        assert dec.action == "redact", f"Gen 20 missed secret: {txt!r}"
+        assert sec not in dec.sanitized_text, f"Secret leaked in: {dec.sanitized_text!r}"
+        assert dec.vault.restore(dec.sanitized_text) == txt
+        # Verify surrounding JSON/quote syntax stays balanced
+        if txt.startswith("{"):
+            parsed = json.loads(dec.sanitized_text)
+            assert parsed["username"] == "admin"
+            assert parsed["password"].startswith("<REDACTED_")
+        if txt.startswith('SMTP_PASS="'):
+            assert dec.sanitized_text.startswith('SMTP_PASS="<REDACTED_')
+            assert dec.sanitized_text.endswith('"\n')

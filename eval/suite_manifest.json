@@ -9,6 +9,10 @@
       "rows": 944,
       "sha256": "40b90765ded3178319576b5f41ba7d878f5fac1c629231bb15ab38de540af6c4"
     },
+    "blind_x13_tamarillo_ood.jsonl": {
+      "rows": 312,
+      "sha256": "56fe8fc9fd70c152f60bdd244e8366b52a8441d50222c27d84386dd1f59a2400"
+    },
     "blind_x1_kingfisher.jsonl": {
       "rows": 616,
       "sha256": "1eb4f584904d5449ab506ca4764c6316f7e95a0ae89c6af9eb5146c1992cdae6"
@@ -68,6 +72,10 @@
     "x11_agent_runtime.jsonl": {
       "rows": 440,
       "sha256": "a0f1fa8e7b6df1b216e49f76b202c303abaee78ee44574077ee88267c7e1e67e"
+    },
+    "x12_agent_sessions.jsonl": {
+      "rows": 520,
+      "sha256": "31184a749888f85051a2d43da7143ac80e504118c1ad95a24c0db867a27657ee"
     },
     "x9_chat_ids_regression.jsonl": {
       "rows": 270,
