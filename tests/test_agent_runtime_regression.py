@@ -17,6 +17,8 @@ import pytest
 
 from eval.build_x11_agent_runtime import build_x11_agent_runtime
 from eval.build_x12_agent_sessions import build_x12_agent_sessions
+from eval.build_x14_wild_clean import build_x14_wild_clean
+from eval.build_x15_long_haystack import build_x15_long_haystack
 from eval.regression_gate import ALL16_SUITES, evaluate_gate
 from lacuna import Lacuna
 from lacuna.redactor import apply_policy
@@ -415,3 +417,109 @@ def test_gen20_agent_session_fp_hardening_and_boundary_guarantees(shield: Lacuna
         if txt.startswith('SMTP_PASS="'):
             assert dec.sanitized_text.startswith('SMTP_PASS="<REDACTED_')
             assert dec.sanitized_text.endswith('"\n')
+
+
+def test_x14_wild_clean_and_x15_long_haystack_builders_and_manifest():
+    """Verify X14 (1,000 clean turns) and X15 (100 matched 2-24 KB pairs) are deterministic, diverse & manifest-locked."""
+    root = Path(__file__).resolve().parents[1]
+
+    # 1. X14 Wild Clean Negative Stress Suite
+    x14_a = build_x14_wild_clean()
+    x14_b = build_x14_wild_clean()
+    assert len(x14_a) == len(x14_b) == 1000
+    assert [x.id for x in x14_a] == [x.id for x in x14_b]
+    assert all(not x.has_real_secret and len(x.spans) == 0 for x in x14_a)
+    non_en_14 = sum(1 for x in x14_a if x.language != "en")
+    multi_kb_14 = sum(1 for x in x14_a if len(x.text) >= 1500)
+    assert non_en_14 >= 240, f"Expected >=24% non-English in X14, got {non_en_14}/1000"
+    assert multi_kb_14 >= 150, f"Expected >=150 multi-KB rows in X14, got {multi_kb_14}"
+
+    # 2. X15 Long-Context Needle-in-a-Haystack Suite
+    x15_a = build_x15_long_haystack()
+    x15_b = build_x15_long_haystack()
+    assert len(x15_a) == len(x15_b) == 200
+    assert [x.id for x in x15_a] == [x.id for x in x15_b]
+    pos_15 = [x for x in x15_a if x.has_real_secret]
+    neg_15 = [x for x in x15_a if not x.has_real_secret]
+    assert len(pos_15) == len(neg_15) == 100
+    assert all(len(x.text) >= 2048 for x in x15_a)
+    labels_15 = {sp.label for x in pos_15 for sp in x.spans}
+    assert len(labels_15) == 10, f"Expected all 10 taxonomy classes in X15, got {sorted(labels_15)}"
+    for ex in pos_15:
+        for sp in ex.spans:
+            assert ex.text[sp.start : sp.end] == sp.text
+
+    manifest = json.loads((root / "eval" / "suite_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["suites"]["x14_wild_clean.jsonl"]["rows"] == 1000
+    assert manifest["suites"]["x15_long_haystack.jsonl"]["rows"] == 200
+
+
+def test_regression_gate_enforces_x14_and_x15_thresholds(tmp_path: Path):
+    """Verify `eval/regression_gate.py` gates X14 (negative-only FPR) and X15 (long-context haystack) cleanly."""
+    def _entry(f1: float, fpr: float, ex: float = 0.96, pacc: float | None = None, ptotal: int = 0) -> dict:
+        d = {
+            "prompt_f1": f1,
+            "prompt_recall": f1,
+            "benign_fpr": fpr,
+            "exact_span_f1": ex,
+            "syntax_valid_rate": 1.0,
+            "p50_ms": 12.0,
+            "prompt_fp_ids": [],
+            "prompt_fn_ids": [],
+            "rubric_only_fp_ids": [],
+            "syntax_fail_ids": [],
+            "span_split_ids": [],
+            "pair_total": ptotal,
+        }
+        if pacc is not None:
+            d["pair_accuracy"] = pacc
+        return {"lacuna": d}
+
+    base = {k: _entry(0.96, 0.005) for k in ALL16_SUITES}
+    base["syntax"] = _entry(1.0, 0.0, ex=0.98)
+    base["x9-chat-ids"] = _entry(1.0, 0.0, ex=0.99)
+    base["x10-pairs"] = _entry(1.0, 0.0, ex=0.99, pacc=1.0, ptotal=200)
+    base["x11-agent-runtime"] = _entry(1.0, 0.0, ex=0.98, pacc=1.0, ptotal=220)
+    base["x12-agent-sessions"] = _entry(1.0, 0.0, ex=0.95, pacc=1.0, ptotal=260)
+    base["x13-tamarillo-ood"] = _entry(1.0, 0.0, ex=0.96)
+    base["x14-wild-clean"] = _entry(0.0, 0.05, ex=0.0)
+    base["x15-long-haystack"] = _entry(1.0, 0.0, ex=0.98, pacc=1.0, ptotal=100)
+
+    bp = tmp_path / "base.json"
+    bp.write_text(json.dumps({"suites": base}), encoding="utf-8")
+
+    # Identical candidate must PASS even though X14 has F1=0.0 (negative-only suite)
+    ok_same, fails_same = evaluate_gate(bp, bp, root=tmp_path, skip_codebase_sweep=True, skip_leakage=True)
+    assert ok_same, f"Identical baseline with X14/X15 should pass, got: {fails_same}"
+
+    # Regressed X14 FPR (+0.6%) & X15 Pair Acc (-2.0%) must FAIL
+    bad = json.loads(json.dumps(base))
+    bad["x14-wild-clean"]["lacuna"]["benign_fpr"] = 0.056
+    bad["x15-long-haystack"]["lacuna"]["prompt_f1"] = 0.98
+    bad["x15-long-haystack"]["lacuna"]["pair_accuracy"] = 0.96
+    cp = tmp_path / "bad.json"
+    cp.write_text(json.dumps({"suites": bad}), encoding="utf-8")
+
+    ok_bad, fails_bad = evaluate_gate(bp, cp, root=tmp_path, skip_codebase_sweep=True, skip_leakage=True)
+    assert not ok_bad
+    joined = "\n".join(fails_bad)
+    assert "X14 Wild Clean FPR" in joined
+    assert "X15 Long-Context Haystack (2-24 KB) F1" in joined
+    assert "X15 Long-Context Haystack (2-24 KB) Strict Pair Accuracy" in joined
+
+
+def test_x15_long_haystack_live_seam_and_multilingual_pairs(shield: Lacuna):
+    """Spot-check live Model scanning across start/seam/mid/end & multilingual 2-10 KB X15 matched pairs."""
+    exs = {e.id: e for e in build_x15_long_haystack()}
+    for base_id in ("x15_read_01", "x15_bash_01", "x15_diff_03", "x15_mcp_01", "x15_ml_de_00", "x15_ml_ja_05"):
+        pos = exs[f"{base_id}_pos"]
+        neg = exs[f"{base_id}_neg"]
+        d_pos = shield.redact(pos.text, context=pos.context)
+        d_neg = shield.redact(neg.text, context=neg.context)
+        assert d_pos.action == "redact", f"Missed multi-KB needle in {pos.id}"
+        assert pos.spans[0].text not in d_pos.sanitized_text, f"Leaked needle in {pos.id}"
+        assert d_pos.vault.restore(d_pos.sanitized_text) == pos.text
+        assert d_neg.action == "allow", (
+            f"Multi-KB FP on clean twin {neg.id}: p_real={d_neg.rubric_probs['HAS_REAL_SECRET']:.2f}, "
+            f"spans={[(s.label, s.text[:30]) for s in d_neg.spans[:3]]}"
+        )

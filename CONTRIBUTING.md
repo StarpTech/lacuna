@@ -49,13 +49,13 @@ On an Apple Silicon Mac (32 GB+ recommended; 64 GB runs a full cycle in ~20 min)
 # 1. Build a strictly eval-disjoint, de-poisoned dataset
 PYTHONPATH=src:. .venv/bin/python -u src/training/run_gen20_public_fp.py --phase data
 
-# 2. Verify SHA-256 suite_manifest.json integrity & 0 eval overlap across all 21 locked suites
+# 2. Verify SHA-256 suite_manifest.json integrity, 0 eval overlap across all 23 locked suites & corpus balance
 lacuna benchmark --check-leakage --train-file data/gen20_agent_v11_train.jsonl
 
 # 3. Train 7-bit LwF-QAT public + agent-session polish & export to v12_onnx
 PYTHONPATH=src:. .venv/bin/python -u src/training/run_gen20_public_fp.py --phase all
 
-# 4. Run full 21-suite benchmark & automated retain/drop regression gate (vs eval/v12_baseline_audit.json)
+# 4. Run full 23-suite benchmark & automated retain/drop regression gate (vs eval/v12_baseline_audit.json)
 make gate-run
 ```
 
@@ -63,7 +63,7 @@ make gate-run
 
 ## Pull Request Checklist
 
-- [ ] `make test` passes (all 174 zero-xfail unit, syntax-preservation, hard-negative, newline-invariance, symbol-contrastive, 10-class contrastive-pair, AI-agent runtime, Gen 20 FP-hardening & X12/X13, Bash context & header-bleed, FP32/INT8 & per-tensor cross-CPU parity, fail-fast block, SDPA graph cleanup, clean-codebase, cross-lingual canary, adversarial, regression-gate, installer & Rust parity tests)
+- [ ] `make test`, `make test-rust`, and `make test-plugins` pass (all 178 Python tests, 8 native Rust unit tests, 24 Claude Code Bun tests, and 19 OpenCode Bun tests)
 - [ ] `make benchmark-fast` and `make benchmark-x9` (or `make gate` for model changes) show no accuracy, syntax, or latency regressions
 - [ ] `make check-leakage` passes (`0 overlaps` + valid `eval/suite_manifest.json`) if any training data or eval suite was modified
 - [ ] No real secrets, credentials, or large checkpoint/dataset blobs are committed (check `git status`)

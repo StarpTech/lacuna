@@ -111,6 +111,24 @@ jobs:
       - name: Build wheel and sdist cleanly
         run: uv build
 
+  plugin-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Run Claude Code plugin test suite (24 tests via Bun harness)
+        working-directory: plugins/claude-code
+        run: bun test --preload ./tests/bun_preload.ts ./tests/lacuna.test.ts
+
+      - name: Run OpenCode CLI & Desktop plugin test suite (19 tests)
+        working-directory: plugins/opencode
+        run: bun test
+
   rust-check:
     runs-on: ubuntu-22.04
     steps:
@@ -129,5 +147,56 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libssl-dev
 
-      - name: Check native Rust CLI compiles cleanly
-        run: cargo check --release --manifest-path rust-cli/Cargo.toml
+      - name: Run native Rust unit tests
+        run: cargo test --manifest-path rust-cli/Cargo.toml
+
+      - name: Build native Rust CLI release binary
+        run: cargo build --release --manifest-path rust-cli/Cargo.toml
+
+      - name: Verify install.sh --local-dist offline install & --uninstall on Linux x86_64
+        run: |
+          set -euo pipefail
+          TMP_DIST="$(mktemp -d /tmp/lacuna-ci-dist.XXXXXX)"
+          TMP_BIN="$(mktemp -d /tmp/lacuna-ci-bin.XXXXXX)"
+          TMP_STAGE="${TMP_DIST}/stage"
+          mkdir -p "$TMP_STAGE"
+          cp rust-cli/target/release/lacuna LICENSE README.md "$TMP_STAGE/"
+          chmod 755 "$TMP_STAGE/lacuna"
+          ARCHIVE="lacuna-ci-x86_64-unknown-linux-gnu.tar.gz"
+          tar -czf "${TMP_DIST}/${ARCHIVE}" -C "$TMP_STAGE" .
+          (cd "$TMP_DIST" && sha256sum "${ARCHIVE}" > checksums.txt)
+          sh install.sh --local-dist "$TMP_DIST" --version ci --install-dir "$TMP_BIN" --no-model
+          "${TMP_BIN}/lacuna" --version
+          sh install.sh --uninstall --install-dir "$TMP_BIN" --keep-model
+          test ! -f "${TMP_BIN}/lacuna"
+          rm -rf "$TMP_DIST" "$TMP_BIN"
+
+      - name: Install uv & zero-PyTorch Python runtime for Linux x86_64 Rust == Python parity
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup Python test environment
+        run: |
+          uv venv --clear --python 3.12
+          uv pip install --python .venv/bin/python -e ".[dev]"
+
+      - name: Cache v12 ONNX model weights
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/lacuna/v12_onnx
+          key: lacuna-model-v12
+
+      - name: Download v12 ONNX model bundle (if not cached)
+        run: |
+          if [ ! -f ~/.cache/lacuna/v12_onnx/model_int8.onnx ]; then
+            .venv/bin/lacuna download
+          fi
+
+      - name: Run live Linux x86_64 Rust == Python CLI, --serve & Codex plugin parity tests
+        run: |
+          PYTHONPATH=src:. .venv/bin/pytest -v \
+            tests/test_end_to_end.py \
+            tests/test_agent_runtime_regression.py \
+            tests/test_codex_plugin.py \
+            -k "rust or serve_mode_parity"

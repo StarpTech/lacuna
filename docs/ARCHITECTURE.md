@@ -2,7 +2,7 @@
 
 Lacuna replaces static regex rules and entropy thresholds with a single pure-neural model (`jhu-clsp/mmBERT-base`, `112.2M` active non-embedding parameters + `~0.14M` byte `Char-CNN` & byte-boundary heads) trained end-to-end across **10 secret/PII classes**, leveraging `mmBERT-base`'s shared cross-lingual encoder (1,800+ languages) plus balanced multilingual replay and script-level UTF-8 byte-boundary coverage rather than per-language rule sets.
 
-For full 21-suite benchmark numbers and quantitative ablations, see [BENCHMARKS.md](../BENCHMARKS.md).
+For full 23-suite benchmark numbers and quantitative ablations, see [BENCHMARKS.md](../BENCHMARKS.md).
 
 ---
 
@@ -27,7 +27,7 @@ For full 21-suite benchmark numbers and quantitative ablations, see [BENCHMARKS.
 
 ## 2. Iterative Training Pipeline (`Rounds 0–20`)
 
-Rather than patching failures with regexes, Lacuna was trained across **20 iterative rounds** on a single Apple M5 Pro (64 GB), enforcing a strict **0 SHA-256 overlap** lock against all 21 evaluation suites (`eval/suite_manifest.json`) at every step:
+Rather than patching failures with regexes, Lacuna was trained across **20 iterative rounds** on a single Apple M5 Pro (64 GB), enforcing a strict **0 SHA-256 overlap** lock against all 23 evaluation suites (`eval/suite_manifest.json`) at every step:
 
 1. **Multi-Family Local MoE Red-Teaming (`Rounds 1–4`):** Offline Apple MLX sparring models (`Qwen3-Coder-30B-A3B` + `Gemma-4-26B-A4B`) generated obfuscated secrets, multilingual prompts, and decoys targeting the active model's failures.
 2. **Live Failure Mining (`Rounds 5–10`):** Each round scored unseen disjoint code, developer threads, financial PII, and contrastive edge cases to harvest and upweight false negatives and false positives.
@@ -88,16 +88,16 @@ Rather than patching failures with regexes, Lacuna was trained across **20 itera
 │   │   ├── redactor.py           # Reversible redactor, RedactionVault & SHA-256 auditor
 │   │   ├── taxonomy.py           # 10 span classes (21 BIO tags), 4 rubric flags & PolicyConfig
 │   │   └── pure_neural_engine.py # Optional PyTorch GPU/MPS backend
-│   └── training/                 # Shared LwF-QAT utilities (`common.py`), `OnlineInvarianceAugmentor` & Gen 20 pipeline
-├── rust-cli/                     # Standalone 21 MB native Rust CLI (`lacuna`, `--serve`, Python parity)
+│   └── training/                 # Shared LwF-QAT library (`common.py`, `trainer.py`), `OnlineInvarianceAugmentor` & Gen 20 recipe
+├── rust-cli/                     # Standalone 21 MB native Rust CLI (`lacuna`, `--serve`, Python parity, `cargo test` unit suite)
 ├── plugins/                      # Native pre-inference plugins (all using warm `lacuna --serve`)
-│   ├── claude-code/              # Claude Code Mod (CLI, Claude Desktop Code tab, VS Code)
+│   ├── claude-code/              # Claude Code Mod (CLI, Claude Desktop Code tab, VS Code) + 24 Bun CI tests
 │   ├── codex/                    # OpenAI Codex plugin + zero-dep Python stdio MCP server (CLI & Desktop)
-│   └── opencode/                 # OpenCode v2 Server + CLI TUI + Desktop GUI + RPC plugin
+│   └── opencode/                 # OpenCode v2 Server + CLI TUI + Desktop GUI + RPC plugin + 19 Bun CI tests
 ├── .claude-plugin/               # Claude Code plugin marketplace catalog
 ├── .agents/plugins/              # OpenAI Codex plugin marketplace catalog
-├── eval/                         # 21 locked zero-leakage suites, suite_manifest.json & regression_gate.py
-├── tests/                        # 174 zero-xfail Python tests (unit, syntax, agent runtime, Gen 20 FP hardening, Bash context, cross-CPU parity, cross-lingual canary, Rust parity, Codex plugin)
+├── eval/                         # 23 locked zero-leakage suites (incl. X14 wild-clean & X15 2-18 KB haystack), suite_manifest.json & regression_gate.py
+├── tests/                        # 178 zero-xfail Python tests (unit, syntax, agent runtime, X12-X15, Bash context, cross-CPU parity, cross-lingual canary, Rust parity, Codex plugin)
 ├── website/                      # Static landing page (https://getlacuna.dev/)
 ├── docs/                         # Usage & architecture guides
 ├── checkpoints/v12_onnx/         # Exported v12 ONNX bundle (308.1 MB, gitignored)
@@ -105,5 +105,5 @@ Rather than patching failures with regexes, Lacuna was trained across **20 itera
 ├── Dockerfile                    # Slim zero-PyTorch CPU container
 ├── Makefile                      # Install, build, export, test, benchmark & gate targets
 ├── AGENTS.md                     # Architectural invariants, LwF-QAT discipline & release rules
-└── BENCHMARKS.md                 # Full 21-suite results, ablations & reproduction commands
+└── BENCHMARKS.md                 # Full 23-suite results, ablations & reproduction commands
 ```

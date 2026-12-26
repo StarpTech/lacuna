@@ -257,3 +257,55 @@ def test_crosslingual_generic_prose_canary_has_zero_benign_fps() -> None:
     assert res["benign_fps"] == [], f"Unexpected benign generic-prose FPs: {res['benign_fps']}"
     assert res["pos_total"] >= 6
 
+
+def test_audit_corpus_stats_and_same_basin_soup_math(tmp_path) -> None:
+    """Verify `audit_corpus_stats` (zero-PyTorch) and `interpolate_state_dicts` (when torch is installed)."""
+    import importlib.util
+    import json
+
+    from training.common import audit_corpus_stats
+
+    corpus = tmp_path / "mini_train.jsonl"
+    rows = [
+        {
+            "text": "password=alpha-beta-1!",
+            "language": "en",
+            "source": "src_a",
+            "spans": [{"start": 9, "end": 22, "label": "GENERIC_PASSWORD_SECRET"}],
+            "rubric": [1, 0, 0, 0],
+        },
+        {
+            "text": "Passwort: " + ("x" * 1600),
+            "language": "de",
+            "source": "src_b",
+            "spans": [],
+            "rubric": [0, 1, 0, 0],
+        },
+        {
+            "text": "クリーンなテストログです",
+            "language": "ja",
+            "source": "src_b",
+            "spans": [],
+            "rubric": [0, 1, 0, 0],
+        },
+    ]
+    corpus.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
+    stats = audit_corpus_stats(corpus)
+    assert stats["total"] == 3
+    assert stats["pos_count"] == 1 and stats["neg_count"] == 2
+    assert stats["en_count"] == 1 and stats["non_en_count"] == 2
+    assert stats["below_recommended_floor"] is False
+    assert stats["length_chars"]["multi_window_count"] == 1
+    assert stats["length_chars"]["buckets"]["1024-4095"] == 1
+    assert stats["span_labels"] == {"GENERIC_PASSWORD_SECRET": 1}
+
+    if importlib.util.find_spec("torch") is not None:
+        import torch
+        from training.trainer import interpolate_state_dicts
+
+        sd_a = {"w": torch.tensor([1.0, 3.0]), "idx": torch.tensor([1, 2], dtype=torch.long)}
+        sd_b = {"w": torch.tensor([5.0, 7.0]), "idx": torch.tensor([9, 9], dtype=torch.long)}
+        mixed = interpolate_state_dicts(sd_a, sd_b, alpha=0.25)
+        assert torch.allclose(mixed["w"], torch.tensor([4.0, 6.0]))
+        assert torch.equal(mixed["idx"], sd_a["idx"])
+

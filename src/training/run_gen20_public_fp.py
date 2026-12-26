@@ -50,53 +50,35 @@ import base64
 import importlib.util
 import itertools
 import json
-import math
 import random
 import re
 import string
-import time
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-import onnxruntime as ort
-import torch
-import torch.nn.functional as F
-from torch.utils.data import DataLoader
-from transformers import AutoTokenizer, get_cosine_schedule_with_warmup
-
-from lacuna.crf_model import (
-    PureNeuralMMBertCRF,
-    disable_qat_fake_int8,
-    enable_qat_fake_int8,
-)
-from lacuna.export_crf_onnx import export_gen9_onnx_bundle
 from lacuna.onnx_crf_engine import OnnxCRFEngine
 from lacuna.taxonomy import SPAN_LABELS
-from training.augmentations import OnlineInvarianceAugmentor
 from training.common import (
     CDX_LABEL_MAP as _CDX_LABEL_MAP,
-    CharBoundaryDataset as _Gen12CharBoundaryDataset,
-    LengthGroupedBatchSampler as _LengthGroupedBatchSampler,
-    calibrate_temperature as _calibrate_temperature,
-    compute_char_boundary_loss as _compute_char_boundary_loss,
+    audit_corpus_stats as _audit_corpus_stats,
     crop_long_doc_around_spans as _crop_long_doc_around_spans,
     doc_hash as _dh,
-    evaluate_char_boundary_model as _evaluate,
     has_forbidden_probe as _has_forbidden_probe,
     load_all_eval_hashes as _load_all_eval_hashes,
-    make_char_boundary_collate as _make_gen12_collate,
     rand_casual_secret as _rand_casual_secret,
     rand_sym_secret as _rand_sym_secret,
-    split_microbatches as _split_microbatches,
 )
 from training.synthetic_webdev import (
     TrainExample,
     TrainSpan,
     load_train_dataset,
     save_train_dataset,
+)
+from training.trainer import (
+    LwFQatConfig,
+    build_same_basin_soups,
+    train_lwf_qat_generation,
 )
 
 _ALNUM = string.ascii_letters + string.digits
@@ -1542,6 +1524,13 @@ def build_gen20_corpus(root: Path, replay_total: int = 15500, seed: int = 202612
     )
     for src, cnt in sorted(by_source.items()):
         print(f"  {src:28s}: {cnt}", flush=True)
+    corpus_stats = _audit_corpus_stats(out_path)
+    print(
+        f"[Gen 20 Balance] non_en={corpus_stats['non_en_ratio']*100:.1f}% "
+        f"multi_kb={corpus_stats['length_chars']['multi_window_count']} "
+        f"p50={corpus_stats['length_chars']['p50']}ch p90={corpus_stats['length_chars']['p90']}ch",
+        flush=True,
+    )
     return out_path
 
 
@@ -1554,6 +1543,12 @@ def _row_kind(ex: TrainExample) -> int:
     return 0 if ex.source == "g20_replay_v10" else 1
 
 
+def _keep_raw_without_aug(ex: TrainExample) -> bool:
+    return ex.text.startswith("$ ") or any(
+        tag in ex.category for tag in ("pfx", "bareid", "minjs", "boundary")
+    )
+
+
 def train_gen20_public_fp(
     root: Path,
     train_file: Path,
@@ -1563,325 +1558,29 @@ def train_gen20_public_fp(
     grad_accum: int = 2,
     wd_sp: float = 1.5,
 ) -> Path:
-    t0 = time.perf_counter()
-    device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
-
     v10_ckpt = root / "checkpoints" / "gen_19_raw_single_tier_crf"
     v10_onnx_dir = root / "checkpoints" / "v10_onnx"
     assert (v10_ckpt / "model_state.pt").exists(), f"Missing v10 PyTorch checkpoint: {v10_ckpt}"
     assert (v10_onnx_dir / "model_int8.onnx").exists(), f"Missing v10 INT8 ONNX: {v10_onnx_dir}"
 
-    model = PureNeuralMMBertCRF.load_checkpoint(v10_ckpt, device=device)
-    tokenizer = AutoTokenizer.from_pretrained(model.model_id, use_fast=True)
-
-    # Snapshot exact v10 weights for decoupled L2-SP + CRF anchor
-    l2sp_map: dict[int, torch.Tensor] = {}
-    for _, p in model.named_parameters():
-        if p.requires_grad:
-            l2sp_map[id(p)] = p.detach().clone()
-
-    v10_trans = model.crf.transitions.detach().clone().float()
-    v10_start = model.crf.start_transitions.detach().clone().float()
-    v10_end = model.crf.end_transitions.detach().clone().float()
-    v10_temp = float(model.rubric_temperature.item())
-
-    # Frozen v10 INT8 ONNX teacher for 4-way LwF on replay rows
-    so = ort.SessionOptions()
-    so.intra_op_num_threads = 6
-    so.inter_op_num_threads = 1
-    so.log_severity_level = 3
-    teacher_sess = ort.InferenceSession(
-        str(v10_onnx_dir / "model_int8.onnx"),
-        sess_options=so,
-        providers=["CPUExecutionProvider"],
+    cfg = LwFQatConfig(
+        generation=20,
+        model_version="v11_raw",
+        epochs=epochs,
+        batch_size=batch_size,
+        grad_accum=grad_accum,
+        wd_sp=wd_sp,
     )
-
-    # Exact 7-bit reduce_range=True Fake-INT8 QAT on encoder Linear layers
-    n_wrapped = enable_qat_fake_int8(model, quantize_activations=True, reduce_range=True)
-
-    all_rows = load_train_dataset(train_file)
-    val_rng = random.Random(2026122699)
-    idx_perm = list(range(len(all_rows)))
-    val_rng.shuffle(idx_perm)
-    n_val = min(900, max(450, len(all_rows) // 25))
-    val_set = set(idx_perm[:n_val])
-    tr_raw = [ex for idx, ex in enumerate(all_rows) if idx not in val_set]
-    va_raw = [ex for idx, ex in enumerate(all_rows) if idx in val_set]
-
-    def _build_ds(rows: list[TrainExample], aug: OnlineInvarianceAugmentor | None, seed: int) -> _Gen12CharBoundaryDataset:
-        if aug is not None:
-            # Keep Bash `$ <cmd>`, PFX bundles, bare zero-context IDs, minified JS, and boundary tests untouched
-            keep_raw = [
-                ex for ex in rows
-                if ex.text.startswith("$ ")
-                or any(tag in ex.category for tag in ("pfx", "bareid", "minjs", "boundary"))
-            ]
-            to_aug = [
-                ex for ex in rows
-                if not (
-                    ex.text.startswith("$ ")
-                    or any(tag in ex.category for tag in ("pfx", "bareid", "minjs", "boundary"))
-                )
-            ]
-            aug_rows = keep_raw + aug.augment_corpus(to_aug, seed=seed)
-        else:
-            aug_rows = rows
-        ds = _Gen12CharBoundaryDataset(aug_rows, tokenizer, max_length=640)
-        for item, ex in zip(ds.items, aug_rows):
-            item["row_kind"] = _row_kind(ex)
-        return ds
-
-    base_collate = _make_gen12_collate(tokenizer.pad_token_id)
-
-    def collate(batch: list[dict[str, Any]]) -> dict[str, Any]:
-        out = base_collate(batch)
-        out["row_kind"] = torch.tensor([int(x.get("row_kind", 0)) for x in batch], dtype=torch.long)
-        return out
-
-    va_ds = _build_ds(va_raw, None, seed=2000)
-    va_sampler = _LengthGroupedBatchSampler([len(x["input_ids"]) for x in va_ds.items], batch_size=32, seed=2000)
-    va_loader = DataLoader(va_ds, batch_sampler=va_sampler, collate_fn=collate)
-
-    enc_params, head_params, crf_params = [], [], []
-    for name, p in model.named_parameters():
-        if not p.requires_grad:
-            continue
-        if name.startswith("crf."):
-            crf_params.append(p)
-        elif name.startswith("encoder."):
-            enc_params.append(p)
-        else:
-            head_params.append(p)
-
-    optimizer = torch.optim.AdamW(
-        [
-            {"params": enc_params, "lr": 8.0e-6, "weight_decay": 0.0},
-            {"params": head_params, "lr": 4.0e-5, "weight_decay": 0.0},
-            {"params": crf_params, "lr": 4.0e-4, "weight_decay": 0.0},
-        ]
+    return train_lwf_qat_generation(
+        anchor_ckpt_dir=v10_ckpt,
+        teacher_onnx_dir=v10_onnx_dir,
+        train_file=train_file,
+        out_ckpt_dir=root / "checkpoints" / "gen_20_raw_single_tier_crf",
+        out_onnx_dir=root / "checkpoints" / "gen_20_raw_onnx",
+        cfg=cfg,
+        row_kind_fn=_row_kind,
+        keep_raw_fn=_keep_raw_without_aug,
     )
-
-    augmentor = OnlineInvarianceAugmentor(p_newline=0.22, p_symbol_pw=0.06, p_punct=0.04)
-    ep1_ds = _build_ds(tr_raw, augmentor, seed=2011)
-    n_batches_ep = len(_LengthGroupedBatchSampler([len(x["input_ids"]) for x in ep1_ds.items], batch_size=batch_size, seed=2011))
-    total_steps = math.ceil(n_batches_ep / grad_accum) * epochs
-    scheduler = get_cosine_schedule_with_warmup(optimizer, max(30, int(0.08 * total_steps)), total_steps)
-
-    kind_counts = Counter(_row_kind(ex) for ex in tr_raw)
-    print(
-        f"[Gen 20 LwF-QAT] Prep {time.perf_counter()-t0:.1f}s | wrapped={n_wrapped} (7-bit reduce_range) | "
-        f"train={len(tr_raw)} (v10_replay={kind_counts[0]}, new_public_fp={kind_counts[1]}) "
-        f"val={len(va_raw)} epochs={epochs} wd_sp={wd_sp} T_init={v10_temp:.3f}",
-        flush=True,
-    )
-
-    def _run_teacher_on_replay(batch: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
-        rep_np = (batch["row_kind"] == 0).numpy()
-        if not rep_np.any():
-            return None
-        ids_np = batch["input_ids"].numpy()[rep_np].astype(np.int64)
-        mask_np = batch["attention_mask"].numpy()[rep_np].astype(np.int64)
-        cids_np = batch["char_ids"].numpy()[rep_np].astype(np.int64)
-        outs = teacher_sess.run(None, {"input_ids": ids_np, "attention_mask": mask_np, "char_ids": cids_np})
-        return outs[0].astype(np.float32), outs[1].astype(np.float32), outs[2].astype(np.float32)
-
-    kd_temp = 2.0
-    t_start = time.perf_counter()
-
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        for ep in range(1, epochs + 1):
-            tr_ds = ep1_ds if ep == 1 else _build_ds(tr_raw, augmentor, seed=2010 + ep)
-            tr_sampler = _LengthGroupedBatchSampler([len(x["input_ids"]) for x in tr_ds.items], batch_size=batch_size, seed=2010 + ep)
-            tr_loader = DataLoader(tr_ds, batch_sampler=tr_sampler, collate_fn=collate)
-
-            model.train()
-            optimizer.zero_grad(set_to_none=True)
-            run_base = 0.0
-            run_char = 0.0
-            run_kl = 0.0
-
-            batch_iter = iter(tr_loader)
-            try:
-                curr_batch = next(batch_iter)
-                curr_fut = pool.submit(_run_teacher_on_replay, curr_batch)
-            except StopIteration:
-                curr_batch = None
-                curr_fut = None
-
-            step = 0
-            while curr_batch is not None:
-                step += 1
-                try:
-                    next_batch = next(batch_iter)
-                    next_fut = pool.submit(_run_teacher_on_replay, next_batch)
-                except StopIteration:
-                    next_batch = None
-                    next_fut = None
-
-                teacher_out = curr_fut.result() if curr_fut is not None else None
-                micros = _split_microbatches(curr_batch, max_tok_budget=4096)
-                b_tot = curr_batch["input_ids"].shape[0]
-                rep_offset = 0
-
-                step_base = 0.0
-                step_char = 0.0
-                step_kl = 0.0
-
-                for mb in micros:
-                    w = mb["input_ids"].shape[0] / b_tot
-                    ids = mb["input_ids"].to(device)
-                    mask = mb["attention_mask"].to(device)
-                    bio_y = mb["bio_targets"].to(device)
-                    rub_y = mb["rubric_targets"].to(device)
-                    c_ids = mb["char_ids"].to(device)
-                    c_tgt = mb["char_targets"].to(device)
-                    c_msk = mb["char_masks"].to(device)
-                    rk = mb["row_kind"].to(device)
-
-                    rep_m = rk == 0
-                    new_m = rk == 1
-                    n_rep_mb = int(rep_m.sum().item())
-
-                    with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=(device.type == "mps")):
-                        em, r_l, c_logits = model.forward_with_char_boundaries(ids, mask, char_ids=c_ids)
-                    assert c_logits is not None
-
-                    base_loss = em.sum() * 0.0
-                    char_loss = em.sum() * 0.0
-
-                    if new_m.any():
-                        nb, _, _ = model.compute_loss(em[new_m], r_l[new_m], bio_y[new_m], rub_y[new_m], mask[new_m])
-                        nc = _compute_char_boundary_loss(c_logits[new_m], c_tgt[new_m], c_msk[new_m], bio_y[new_m])
-                        base_loss = base_loss + 1.0 * nb
-                        char_loss = char_loss + 1.0 * nc
-
-                    if rep_m.any():
-                        rb, _, _ = model.compute_loss(em[rep_m], r_l[rep_m], bio_y[rep_m], rub_y[rep_m], mask[rep_m])
-                        rc = _compute_char_boundary_loss(c_logits[rep_m], c_tgt[rep_m], c_msk[rep_m], bio_y[rep_m])
-                        base_loss = base_loss + 0.12 * rb
-                        char_loss = char_loss + 0.12 * rc
-
-                    kl_total = em.sum() * 0.0
-                    if teacher_out is not None and n_rep_mb > 0:
-                        t_em_np, t_rl_np, t_ch_np = teacher_out
-                        t_em = torch.from_numpy(t_em_np[rep_offset : rep_offset + n_rep_mb]).to(device)
-                        t_rl = torch.from_numpy(t_rl_np[rep_offset : rep_offset + n_rep_mb]).to(device)
-                        t_ch = torch.from_numpy(t_ch_np[rep_offset : rep_offset + n_rep_mb]).to(device)
-                        rep_offset += n_rep_mb
-
-                        r_valid = bio_y[rep_m] != -100
-                        if r_valid.any():
-                            tok_kd = F.kl_div(
-                                F.log_softmax(em[rep_m].float()[r_valid] / kd_temp, dim=-1),
-                                F.softmax(t_em[r_valid] / kd_temp, dim=-1),
-                                reduction="batchmean",
-                            ) * (kd_temp ** 2)
-                        else:
-                            tok_kd = em.sum() * 0.0
-
-                        s_rub = r_l[rep_m].float()
-                        tp = torch.sigmoid(t_rl / kd_temp)
-                        rub_kd = -(
-                            tp * F.logsigmoid(s_rub / kd_temp)
-                            + (1.0 - tp) * F.logsigmoid(-s_rub / kd_temp)
-                        ).mean() * (kd_temp ** 2)
-
-                        r_cmsk = c_msk[rep_m]
-                        s_ch = c_logits[rep_m].float()
-                        t_ch_p = torch.sigmoid(t_ch / kd_temp)
-                        ch_bce = -(
-                            t_ch_p * F.logsigmoid(s_ch / kd_temp)
-                            + (1.0 - t_ch_p) * F.logsigmoid(-s_ch / kd_temp)
-                        ) * (kd_temp ** 2)
-                        char_kd = (ch_bce * r_cmsk).sum() / r_cmsk.sum().clamp(min=1.0)
-
-                        crf_anchor = (
-                            F.mse_loss(model.crf.transitions.float(), v10_trans)
-                            + F.mse_loss(model.crf.start_transitions.float(), v10_start)
-                            + F.mse_loss(model.crf.end_transitions.float(), v10_end)
-                        )
-                        kl_total = 2.00 * tok_kd + 3.00 * rub_kd + 1.00 * char_kd + 0.30 * crf_anchor
-
-                    loss = (base_loss + 1.0 * char_loss + kl_total) * w
-                    (loss / grad_accum).backward()
-                    step_base += float(base_loss.item()) * w
-                    step_char += float(char_loss.item()) * w
-                    step_kl += float(kl_total.item()) * w
-
-                run_base += step_base
-                run_char += step_char
-                run_kl += step_kl
-
-                if step % grad_accum == 0 or next_batch is None:
-                    torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-                    optimizer.step()
-                    with torch.no_grad():
-                        for pg in optimizer.param_groups:
-                            alpha_sp = pg["lr"] * wd_sp
-                            for p in pg["params"]:
-                                p0 = l2sp_map.get(id(p))
-                                if p0 is not None:
-                                    p.add_(p0 - p, alpha=alpha_sp)
-                    scheduler.step()
-                    optimizer.zero_grad(set_to_none=True)
-
-                if step % 300 == 0 or next_batch is None:
-                    print(
-                        f"  [Gen 20] ep={ep}/{epochs} step={step}/{len(tr_loader)} "
-                        f"base={run_base/step:.4f} char={run_char/step:.4f} kl={run_kl/step:.4f} "
-                        f"lr={scheduler.get_last_lr()[0]:.2e} elapsed={time.perf_counter()-t_start:.1f}s",
-                        flush=True,
-                    )
-
-                curr_batch, curr_fut = next_batch, next_fut
-
-            vl, vc, mix_acc, mix_ok, mix_tot = _evaluate(model, va_loader, device)
-            print(
-                f"==> [Gen 20] EP {ep} VAL | val_loss={vl:.4f} | val_char={vc:.4f} | "
-                f"fused_byte_acc={mix_acc:.2f}% ({mix_ok}/{mix_tot}) | elapsed={time.perf_counter()-t_start:.1f}s",
-                flush=True,
-            )
-
-    disable_qat_fake_int8(model)
-    model.eval()
-    all_l: list[torch.Tensor] = []
-    all_y: list[torch.Tensor] = []
-    with torch.inference_mode():
-        for batch in va_loader:
-            ids = batch["input_ids"].to(device)
-            mask = batch["attention_mask"].to(device)
-            c_ids = batch["char_ids"].to(device)
-            with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=(device.type == "mps")):
-                _, rl, _ = model.forward_with_char_boundaries(ids, mask, char_ids=c_ids)
-            all_l.append((rl * model.rubric_temperature).float().cpu())
-            all_y.append(batch["rubric_targets"].float().cpu())
-    best_t = _calibrate_temperature(torch.cat(all_l), torch.cat(all_y))
-    final_t = max(1.05, min(1.80, float(best_t)))
-    model.rubric_temperature.fill_(final_t)
-
-    out_ckpt = root / "checkpoints" / "gen_20_raw_single_tier_crf"
-    model.save_checkpoint(
-        out_ckpt,
-        extra_meta={
-            "generation": 20,
-            "model_version": "v11_raw",
-            "backbone": "jhu-clsp/mmBERT-base",
-            "train_corpus": "gen20_agent_v11_train.jsonl",
-            "qat_reduce_range": True,
-            "calibrated_temperature": round(final_t, 4),
-            "raw_best_temperature": round(float(best_t), 4),
-            "train_seconds": round(time.perf_counter() - t_start, 1),
-        },
-    )
-    out_onnx = root / "checkpoints" / "gen_20_raw_onnx"
-    print(f"[Gen 20] Calibrated T={final_t:.3f} (raw={best_t:.3f}) -> exporting {out_onnx}...", flush=True)
-    meta = export_gen9_onnx_bundle(ckpt_dir=out_ckpt, out_dir=out_onnx, save_bf16_safetensors=True, generation=20)
-    print(
-        f"[DONE] Exported Gen 20 raw ONNX bundle -> {out_onnx} "
-        f"({meta['files']['model_int8.onnx']['size_mb']} MB)",
-        flush=True,
-    )
-    return out_ckpt
 
 
 # ---------------------------------------------------------------------------
@@ -1890,45 +1589,16 @@ def train_gen20_public_fp(
 
 def build_gen20_soups(root: Path, alphas: list[float]) -> None:
     """Build same-basin soups `alpha * gen20_raw + (1 - alpha) * v10` and export outlier-safe INT8 ONNX."""
-    v10_ckpt = root / "checkpoints" / "gen_19_raw_single_tier_crf"
-    g20_ckpt = root / "checkpoints" / "gen_20_raw_single_tier_crf"
-    s_v10 = torch.load(v10_ckpt / "model_state.pt", map_location="cpu", weights_only=True)
-    s_20 = torch.load(g20_ckpt / "model_state.pt", map_location="cpu", weights_only=True)
-    cfg_20 = json.loads((g20_ckpt / "lacuna_config.json").read_text(encoding="utf-8"))
-    cfg_v10 = json.loads((v10_ckpt / "lacuna_config.json").read_text(encoding="utf-8"))
-    t_v10 = float(cfg_v10.get("raw_best_temperature", cfg_v10.get("rubric_temperature", 1.25)))
-    t_v10 = max(1.05, min(1.80, t_v10))
-    t_20 = float(cfg_20.get("raw_best_temperature", cfg_20.get("rubric_temperature", t_v10)))
-    t_20 = max(1.05, min(1.80, t_20))
-
-    for alpha in alphas:
-        tag = f"{int(round(alpha * 100))}_{int(round((1.0 - alpha) * 100))}"
-        ckpt_dir = root / "checkpoints" / f"gen_20_soup_{tag}_single_tier_crf"
-        onnx_dir = root / "checkpoints" / f"gen_20_soup_{tag}_onnx"
-        ckpt_dir.mkdir(parents=True, exist_ok=True)
-        sd = {
-            k: (
-                (alpha * s_20[k].float() + (1.0 - alpha) * s_v10[k].float()).to(s_20[k].dtype)
-                if s_20[k].is_floating_point()
-                else s_20[k]
-            )
-            for k in s_20
-        }
-        soup_t = alpha * t_20 + (1.0 - alpha) * t_v10
-        if "rubric_temperature" in sd:
-            sd["rubric_temperature"] = torch.tensor(soup_t, dtype=sd["rubric_temperature"].dtype)
-        cfg = dict(cfg_20)
-        cfg["variant"] = f"gen20_soup_{tag}"
-        cfg["soup_weights"] = {"gen20_raw": alpha, "v10": round(1.0 - alpha, 4)}
-        cfg["rubric_temperature"] = round(soup_t, 4)
-        torch.save(sd, ckpt_dir / "model_state.pt")
-        (ckpt_dir / "lacuna_config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
-        meta = export_gen9_onnx_bundle(ckpt_dir=ckpt_dir, out_dir=onnx_dir, save_bf16_safetensors=True, generation=20)
-        print(
-            f"[Gen 20 Soup {tag}] T={soup_t:.3f} -> {onnx_dir} "
-            f"({meta['files']['model_int8.onnx']['size_mb']} MB)",
-            flush=True,
-        )
+    build_same_basin_soups(
+        root=root,
+        anchor_ckpt_dir=root / "checkpoints" / "gen_19_raw_single_tier_crf",
+        cand_ckpt_dir=root / "checkpoints" / "gen_20_raw_single_tier_crf",
+        alphas=alphas,
+        generation=20,
+        prefix="gen_20_soup",
+        anchor_label="v10",
+        cand_label="gen20_raw",
+    )
 
 
 def main() -> None:

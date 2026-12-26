@@ -77,6 +77,14 @@
       "rows": 520,
       "sha256": "31184a749888f85051a2d43da7143ac80e504118c1ad95a24c0db867a27657ee"
     },
+    "x14_wild_clean.jsonl": {
+      "rows": 1000,
+      "sha256": "e32735c785087226b6e053f6d14c1b8ac82a2c16c877a70523e7551862bae061"
+    },
+    "x15_long_haystack.jsonl": {
+      "rows": 200,
+      "sha256": "da54083e3e3937ae297af442b1391efa7ca26badcaa992bd6c93903f26354c46"
+    },
     "x9_chat_ids_regression.jsonl": {
       "rows": 270,
       "sha256": "615e738644a87617c13fded8fa9716ef186eb31cc6f02eebfe06bf1776969f14"

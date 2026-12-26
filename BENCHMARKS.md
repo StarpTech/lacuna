@@ -1,6 +1,6 @@
 # Benchmarks & Reproducibility Guide
 
-Lacuna is evaluated head-to-head against **TruffleHog `3.100.2`** (`--no-verification`), **Betterleaks v2**, and **Gitleaks `8.30.1`** across **21 locked, zero-leakage benchmarks** (`0` SHA-256 overlap with training data across all 20 eval JSONL files, verified by [eval/suite_manifest.json](eval/suite_manifest.json)) and gated by [eval/regression_gate.py](eval/regression_gate.py).
+Lacuna is evaluated head-to-head against **TruffleHog `3.100.2`** (`--no-verification`), **Betterleaks v2**, and **Gitleaks `8.30.1`** across **23 locked, zero-leakage benchmarks** (`0` SHA-256 overlap with training data across all 22 eval JSONL files, verified by [eval/suite_manifest.json](eval/suite_manifest.json)) and gated by [eval/regression_gate.py](eval/regression_gate.py).
 
 For model architecture, quantization, and training details, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -10,7 +10,7 @@ For model architecture, quantization, and training details, see [docs/ARCHITECTU
 
 All Lacuna numbers below are measured with the default `308.1 MB` INT8 ONNX bundle (`checkpoints/v12_onnx/model_int8.onnx`, zero PyTorch, zero regex) on **Apple M5 Pro CPU** (18-core, 64 GB RAM).
 
-### Core, Syntax, Agent-Session, Chat-IDs, Contrastive Pairs & Edge Suites (13 Suites)
+### Core, Syntax, Agent-Session, Long-Context, Wild-Clean & Edge Suites (15 Suites)
 
 | Suite (`n`) | TruffleHog `3.100` | Gitleaks `8.30` | Betterleaks v2 (`all`) | **Lacuna `v1.6.0` (308.1 MB CPU)** | M5 Pro CPU (`p50`) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -22,6 +22,8 @@ All Lacuna numbers below are measured with the default `308.1 MB` INT8 ONNX bund
 | **`x10-pairs`** (`400`, `X10` 10-class 1-to-1 contrastive pairs) | — | 77.4% F1 *(63.0% Pair)* | 87.9% F1 *(78.0% Pair)* | **100.0% F1** *(**100% Rec, 0.0% FPR, 100.0% Pair Acc, 99.0% Exact**)* | **`12.1 ms`** |
 | **`x11-agent-runtime`** (`440`, `X11` 8-surface AI agent runtime pairs) | — | 44.6% F1 *(25.4% Pair)* | 61.3% F1 *(39.1% Pair)* | **100.0% F1** *(**100% Rec, 0.0% FPR, 100.0% Pair Acc, 98.2% Exact**)* | **`13.3 ms`** |
 | **`x12-agent-sessions`** (`520`, `X12` 8-surface coding-agent session breadth) | — | 59.0% F1 *(41.9% Pair)* | 80.8% F1 *(65.0% Pair)* | **100.0% F1** *(**100% Rec, 0.0% FPR, 100.0% Pair Acc, 95.2% Exact**)* | **`12.4 ms`** |
+| **`x14-wild-clean`** (`1000`, `X14` zero-secret negative stress, 11 langs, up to 12 KB) | — | 13.80% FPR | 15.80% FPR | **8.00% FPR** *(**92.00% Clean**, 8 0-span FPs)* | **`76.4 ms`** |
+| **`x15-long-haystack`** (`200`, `X15` 2–18 KB haystack pairs, seams + 10 langs) | — | 71.8% F1 *(56.0% Pair)* | 79.1% F1 *(62.0% Pair)* | **99.5% F1** *(**100% Rec, 1.0% FPR, 99.0% Pair Acc, 95.0% Exact**)* | **`329.3 ms`** |
 | **`public`** (`400`, CredData + Slack/Jira + 6-lang PII) | — | 36.5% F1 *(5.8% FPR)* | 48.8% F1 *(9.2% FPR)* | **86.8% F1** *(78.6% Rec, **5.8% FPR†**, 84.8% Span, **81.3% Exact**)* | **`15.7 ms`** |
 | **`gold`** (`320`, 8-lang gold benchmark) | — | 60.3% F1 *(3.3% FPR)* | 64.3% F1 *(23.3% FPR)* | **96.9% F1** *(94.0% Rec, **0.0% FPR**, 86.1% Span, **85.2% Exact**)* | **`13.9 ms`** |
 | **`stress`** (`240`, 8-lang wild stress) | — | 19.1% F1 *(18.5% FPR)* | 34.0% F1 *(22.2% FPR)* | **100.0% F1** *(**100% Rec, 0.0% FPR**, 87.2% Span, **84.2% Exact**)* | **`16.4 ms`** |
@@ -87,17 +89,19 @@ Every generation was A/B tested on the locked suites against the previous baseli
 
 ## 3. How to Run & Reproduce
 
-All 21 suites and the automated retain/drop gate are wired into [eval/run_benchmarks.py](eval/run_benchmarks.py) and [eval/regression_gate.py](eval/regression_gate.py):
+All 23 suites and the automated retain/drop gate are wired into [eval/run_benchmarks.py](eval/run_benchmarks.py) and [eval/regression_gate.py](eval/regression_gate.py):
 
 ```bash
 # Fast core + syntax + X9/X10/X11/X12 agent-session shootout (~35s on CPU)
 make benchmark-fast
 
-# AI-agent suite (13 agent-relevant suites) or standalone X11/X12/X13
+# AI-agent suite or standalone X11/X12/X13/X14/X15
 make benchmark-agent
 make benchmark-x11       # X11 8-surface AI agent runtime (440 rows / 220 pairs)
 make benchmark-x12       # X12 8-surface coding-agent breadth (520 rows / 260 pairs)
 make benchmark-x13       # X13 blind Tamarillo Phi-4 OOD (312 rows)
+make benchmark-x14       # X14 wild clean negative stress (1,000 zero-secret turns, 11 langs)
+make benchmark-x15       # X15 long-context haystack (100 matched 2-18 KB pairs, seams + 10 langs)
 
 # Individual targeted suites
 make benchmark-x9        # X9 chat, entity IDs, UUID/SHA, IBAN & single-span (~3s)
@@ -105,18 +109,20 @@ make benchmark-x10       # X10 10-class 1-to-1 contrastive pairs (~4s)
 make benchmark-syntax    # X8 real-parser syntax preservation + hard negatives
 make benchmark-blind     # All 8 blind third-party external suites (X1-X7, X13)
 
-# Full 21-suite benchmark + JSON output
+# Full 23-suite benchmark + JSON output
 make benchmark
 
 # Automated Retain/Drop Regression Gate (vs eval/v12_baseline_audit.json)
 make gate                # Diff existing eval/latest_benchmark.json
-make gate-run            # Run all 21 suites fresh and gate
+make gate-run            # Run all 23 suites fresh and gate
 
-# Verify SHA-256 suite_manifest.json integrity & 0 train overlap
+# Verify SHA-256 suite_manifest.json integrity, 0 train overlap & corpus balance
 make check-leakage
 
-# Run all 174 Python tests (unit, syntax, hard negatives, agent runtime, Gen 20 FP hardening, Bash context, cross-CPU parity, cross-lingual canary, Rust parity, plugins)
+# Run all 178 Python tests, 8 native Rust unit tests, and 43 Bun plugin tests (Claude Code + OpenCode)
 make test
+make test-rust
+make test-plugins
 ```
 
 If `gitleaks` (`brew install gitleaks`) or `betterleaks` (`brew install betterleaks`) are not installed, the runner skips them automatically.

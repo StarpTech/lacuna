@@ -1,4 +1,4 @@
-"""Maintainable, Reproducible Benchmark Runner for Lacuna (21 Locked Suites + Zero-Leakage & Syntax Audit).
+"""Maintainable, Reproducible Benchmark Runner for Lacuna (23 Locked Suites + Zero-Leakage & Syntax Audit).
 
 Usage:
   # Fast core real-world + edge + syntax + X9/X10/X11/X12 shootout (~25s on CPU)
@@ -7,16 +7,20 @@ Usage:
   # Locked X9 chat, entity IDs, UUID/SHA, IBAN & single-span regression suite (~3s on CPU)
   lacuna benchmark --suites x9
 
+  # Wild clean negative stress (X14, 1,000 turns) & long-context 2-24 KB haystack (X15, 100 pairs)
+  lacuna benchmark --suites x14
+  lacuna benchmark --suites x15
+
   # Blind external 8-suite audit (X1-X7 + X13: Kingfisher, Arthur-AI, Yelp, UM-DLP, CredDetX, egemma, Tamarillo)
   lacuna benchmark --suites blind
 
   # Syntax-preservation & hard-negative code audit (X8)
   lacuna benchmark --suites syntax
 
-  # Full 21-suite benchmark
+  # Full 23-suite benchmark
   lacuna benchmark --suites all --json-out eval/latest_benchmark.json
 
-  # Verify strict SHA-256 zero-leakage, suite manifest integrity, and corpus language balance
+  # Verify strict SHA-256 zero-leakage, suite manifest integrity, and corpus language/length balance
   lacuna benchmark --check-leakage --train-file data/gen20_agent_v11_train.jsonl
 """
 
@@ -92,6 +96,24 @@ def _load_x13_tamarillo_ood(root: Path) -> list[GoldExample]:
         from eval.build_x13_tamarillo_ood import build_and_save_x13
 
         build_and_save_x13(root=root, update_manifest=False)
+    return load_gold_benchmark(path)
+
+
+def _load_x14_wild_clean(root: Path) -> list[GoldExample]:
+    path = root / "eval" / "x14_wild_clean.jsonl"
+    if not path.exists():
+        from eval.build_x14_wild_clean import build_and_save_x14
+
+        build_and_save_x14(root=root, update_manifest=False)
+    return load_gold_benchmark(path)
+
+
+def _load_x15_long_haystack(root: Path) -> list[GoldExample]:
+    path = root / "eval" / "x15_long_haystack.jsonl"
+    if not path.exists():
+        from eval.build_x15_long_haystack import build_and_save_x15
+
+        build_and_save_x15(root=root, update_manifest=False)
     return load_gold_benchmark(path)
 
 
@@ -203,19 +225,31 @@ SUITE_REGISTRY: dict[str, tuple[str, Callable[[Path], list[GoldExample]], bool]]
         _load_x13_tamarillo_ood,
         True,
     ),
+    "x14-wild-clean": (
+        "Locked X14: Wild Clean Agent-Session Negative Stress Suite (1,000 zero-secret turns, 11 languages, up to 12 KB)",
+        _load_x14_wild_clean,
+        False,
+    ),
+    "x15-long-haystack": (
+        "Locked X15: Long-Context Needle-in-a-Haystack Agent Suite (100 matched 2 KB – 24 KB pairs, seams + 10 languages)",
+        _load_x15_long_haystack,
+        False,
+    ),
 }
 
 PRESETS: dict[str, list[str]] = {
     "fast": ["creddata", "edges", "agentic", "syntax", "x9-chat-ids", "x10-pairs", "x11-agent-runtime", "x12-agent-sessions"],
-    "agent": ["agentic", "syntax", "x9-chat-ids", "x10-pairs", "x11-agent-runtime", "x12-agent-sessions", "x13-tamarillo-ood", "x5-creddetx", "x2-arthur", "creddata", "x6-egemma-sec", "x7-lookalikes"],
+    "agent": ["agentic", "syntax", "x9-chat-ids", "x10-pairs", "x11-agent-runtime", "x12-agent-sessions", "x13-tamarillo-ood", "x14-wild-clean", "x15-long-haystack", "x5-creddetx", "x2-arthur", "creddata", "x6-egemma-sec", "x7-lookalikes"],
     "core": ["creddata", "edges", "agentic", "public", "gold", "stress", "syntax", "x9-chat-ids", "x10-pairs", "x11-agent-runtime", "x12-agent-sessions"],
     "blind": ["x1-kingfisher", "x2-arthur", "x3-yelp", "x4-umd-pci", "x5-creddetx", "x6-egemma-sec", "x7-lookalikes", "x13-tamarillo-ood"],
-    "real": ["creddata", "edges", "agentic", "syntax", "x9-chat-ids", "x10-pairs", "x11-agent-runtime", "x12-agent-sessions", "x13-tamarillo-ood", "public", "gold", "stress", "x5-creddetx", "x6-egemma-sec", "x7-lookalikes"],
+    "real": ["creddata", "edges", "agentic", "syntax", "x9-chat-ids", "x10-pairs", "x11-agent-runtime", "x12-agent-sessions", "x13-tamarillo-ood", "x14-wild-clean", "x15-long-haystack", "public", "gold", "stress", "x5-creddetx", "x6-egemma-sec", "x7-lookalikes"],
     "x9": ["x9-chat-ids"],
     "x10": ["x10-pairs"],
     "x11": ["x11-agent-runtime"],
     "x12": ["x12-agent-sessions"],
     "x13": ["x13-tamarillo-ood"],
+    "x14": ["x14-wild-clean"],
+    "x15": ["x15-long-haystack"],
     "all": list(SUITE_REGISTRY.keys()),
 }
 
@@ -240,6 +274,8 @@ LOCKED_EVAL_FILES: tuple[str, ...] = (
     "x11_agent_runtime.jsonl",
     "x12_agent_sessions.jsonl",
     "blind_x13_tamarillo_ood.jsonl",
+    "x14_wild_clean.jsonl",
+    "x15_long_haystack.jsonl",
 )
 
 
@@ -312,6 +348,9 @@ def check_zero_leakage(root: Path, train_file: Path | None = None) -> int:
 
     overlaps = 0
     total_train = 0
+    pos_train = 0
+    multi_kb_train = 0
+    lengths_train: list[int] = []
     lang_counts: Counter[str] = Counter()
     with tf.open("r", encoding="utf-8") as f:
         for line in f:
@@ -321,7 +360,15 @@ def check_zero_leakage(root: Path, train_file: Path | None = None) -> int:
             rec = json.loads(line)
             lang = str(rec.get("language") or "unknown").strip().lower() or "unknown"
             lang_counts[lang] += 1
-            if _doc_hash(str(rec.get("text", ""))) in all_eval:
+            txt = str(rec.get("text", ""))
+            lengths_train.append(len(txt))
+            if len(txt) >= 1500:
+                multi_kb_train += 1
+            spans = rec.get("spans") or []
+            rub = rec.get("rubric") or []
+            if spans or (len(rub) > 0 and int(rub[0]) == 1):
+                pos_train += 1
+            if _doc_hash(txt) in all_eval:
                 overlaps += 1
 
     status = "PASS (0 overlaps)" if overlaps == 0 else f"FAIL ({overlaps} overlaps!)"
@@ -342,6 +389,15 @@ def check_zero_leakage(root: Path, train_file: Path | None = None) -> int:
                 f"[Language Audit] WARNING: non-English share ({non_en_pct:.1f}%) is below recommended "
                 f"{MIN_RECOMMENDED_NON_EN_RATIO * 100:.0f}% floor — risk of English-centric cross-lingual drift."
             )
+        lengths_train.sort()
+        p50_ch = lengths_train[len(lengths_train) // 2]
+        p90_ch = lengths_train[int(0.90 * (len(lengths_train) - 1))]
+        print(
+            f"[Corpus Audit] {tf.name}: pos={pos_train} ({pos_train/total_train*100:.1f}%), "
+            f"neg={total_train - pos_train} ({(total_train - pos_train)/total_train*100:.1f}%), "
+            f"multi-KB(>=1.5KB)={multi_kb_train} ({multi_kb_train/total_train*100:.1f}%), "
+            f"len p50={p50_ch}ch p90={p90_ch}ch max={lengths_train[-1]}ch"
+        )
     return overlaps + manifest_mismatches
 
 
@@ -472,19 +528,35 @@ def run_cli(argv: list[str] | None = None) -> dict[str, Any]:
         suite_res["lacuna"] = asdict(r_ours)
         rows.append((f"**{model_tag}**", r_ours))
 
+        is_neg_only = bool(data) and not any(ex.has_real_secret for ex in data)
         for label, rep in rows:
-            if rep.syntax_valid_rate is not None:
-                extra_str = f"Syn {rep.syntax_valid_rate*100:.1f}%"
-            elif rep.pair_accuracy is not None:
-                extra_str = f"Pair {rep.pair_accuracy*100:.1f}%"
+            if is_neg_only:
+                clean_rate = (1.0 - rep.benign_fpr) * 100.0
+                print(
+                    f"| `{sname}` ({len(data)}) | {label} | — | — | — | "
+                    f"**{rep.benign_fpr*100:.2f}%** | — | — | Clean {clean_rate:.2f}% | {rep.p50_ms:.2f} |"
+                )
             else:
-                extra_str = "—"
-            print(
-                f"| `{sname}` ({len(data)}) | {label} | {rep.prompt_recall*100:.1f}% | "
-                f"{rep.prompt_precision*100:.1f}% | **{rep.prompt_f1*100:.1f}%** | "
-                f"{rep.benign_fpr*100:.1f}% | {rep.span_f1*100:.1f}% | {rep.exact_span_f1*100:.1f}% | "
-                f"{extra_str} | {rep.p50_ms:.2f} |"
-            )
+                if rep.syntax_valid_rate is not None:
+                    extra_str = f"Syn {rep.syntax_valid_rate*100:.1f}%"
+                elif rep.pair_accuracy is not None:
+                    extra_str = f"Pair {rep.pair_accuracy*100:.1f}%"
+                else:
+                    extra_str = "—"
+                print(
+                    f"| `{sname}` ({len(data)}) | {label} | {rep.prompt_recall*100:.1f}% | "
+                    f"{rep.prompt_precision*100:.1f}% | **{rep.prompt_f1*100:.1f}%** | "
+                    f"{rep.benign_fpr*100:.1f}% | {rep.span_f1*100:.1f}% | {rep.exact_span_f1*100:.1f}% | "
+                    f"{extra_str} | {rep.p50_ms:.2f} |"
+                )
+
+        if is_neg_only and r_ours.bucket_scores:
+            print(f"\n#### `{sname}` Per-Surface Clean Pass Rate (FPR = {r_ours.benign_fpr*100:.2f}%, {len(r_ours.prompt_fp_ids)}/{len(data)} FPs, 0-span FPs = {len(r_ours.rubric_only_fp_ids)})\n")
+            print("| Clean Surface | Clean Pass Rate | Benign FPR |")
+            print("| :--- | :---: | :---: |")
+            for bname, acc in r_ours.bucket_scores.items():
+                print(f"| `{bname}` | **{acc*100:.1f}%** | {(1.0 - acc)*100:.1f}% |")
+            print()
 
         if r_ours.category_pair_scores:
             print(f"\n#### `{sname}` Per-Class Harmonic Contrastive Breakdown ({r_ours.pair_total} pairs, Strict Pair Acc = {r_ours.pair_accuracy*100:.1f}%)\n")

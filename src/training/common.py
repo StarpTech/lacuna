@@ -161,6 +161,95 @@ def summarize_corpus_languages(
     }
 
 
+def audit_corpus_stats(
+    train_file: Path,
+    min_non_en_ratio: float = MIN_RECOMMENDED_NON_EN_RATIO,
+) -> dict[str, Any]:
+    """Audit polarity, language mix, length distribution, multi-KB share, and 10-class span balance."""
+    lang_counts: Counter[str] = Counter()
+    label_counts: Counter[str] = Counter()
+    source_counts: Counter[str] = Counter()
+    length_buckets: Counter[str] = Counter()
+    lengths: list[int] = []
+    pos_count = 0
+    neg_count = 0
+    multi_window_count = 0
+
+    with train_file.open("r", encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            rec = json.loads(line)
+            txt = str(rec.get("text", ""))
+            n_ch = len(txt)
+            lengths.append(n_ch)
+            if n_ch < 256:
+                length_buckets["<256"] += 1
+            elif n_ch < 1024:
+                length_buckets["256-1023"] += 1
+            elif n_ch < 4096:
+                length_buckets["1024-4095"] += 1
+            else:
+                length_buckets["4096+"] += 1
+            if n_ch >= 1500:
+                multi_window_count += 1
+
+            lang = str(rec.get("language") or "unknown").strip().lower() or "unknown"
+            lang_counts[lang] += 1
+
+            src = str(rec.get("source") or rec.get("category") or "unknown").split(":")[0]
+            source_counts[src] += 1
+
+            spans = rec.get("spans") or []
+            rub = rec.get("rubric") or []
+            is_pos = bool(spans) or (len(rub) > 0 and int(rub[0]) == 1)
+            if is_pos:
+                pos_count += 1
+            else:
+                neg_count += 1
+            for sp in spans:
+                lbl = str(sp.get("label") or "UNKNOWN")
+                label_counts[lbl] += 1
+
+    total = pos_count + neg_count
+    lengths.sort()
+    p50 = lengths[len(lengths) // 2] if lengths else 0
+    p90 = lengths[int(0.90 * (len(lengths) - 1))] if lengths else 0
+    max_len = lengths[-1] if lengths else 0
+
+    en_count = lang_counts.get("en", 0)
+    non_en_count = sum(v for k, v in lang_counts.items() if k not in ("en", "unknown"))
+    non_en_ratio = (non_en_count / total) if total > 0 else 0.0
+
+    return {
+        "total": total,
+        "pos_count": pos_count,
+        "neg_count": neg_count,
+        "pos_ratio": (pos_count / total) if total > 0 else 0.0,
+        "en_count": en_count,
+        "non_en_count": non_en_count,
+        "non_en_ratio": non_en_ratio,
+        "below_recommended_floor": total > 0 and non_en_ratio < min_non_en_ratio,
+        "min_non_en_ratio": min_non_en_ratio,
+        "by_lang": dict(lang_counts.most_common()),
+        "length_chars": {
+            "p50": p50,
+            "p90": p90,
+            "max": max_len,
+            "multi_window_count": multi_window_count,
+            "multi_window_ratio": (multi_window_count / total) if total > 0 else 0.0,
+            "buckets": {
+                "<256": length_buckets["<256"],
+                "256-1023": length_buckets["256-1023"],
+                "1024-4095": length_buckets["1024-4095"],
+                "4096+": length_buckets["4096+"],
+            },
+        },
+        "span_labels": dict(label_counts.most_common()),
+        "top_sources": dict(source_counts.most_common(15)),
+    }
+
+
 def crop_long_doc_around_spans(
     text: str,
     spans: list[tuple[int, int, str]],

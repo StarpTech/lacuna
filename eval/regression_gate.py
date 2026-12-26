@@ -78,6 +78,7 @@ AGENT_CORE_SUITES = (
     "x12-agent-sessions",
     "x13-tamarillo-ood",
 )
+NEGATIVE_ONLY_SUITES = frozenset({"x14-wild-clean"})
 
 # Clean production source files in this repo (contain zero example secrets; must produce 0 FPs!)
 CLEAN_CODEBASE_FILES = (
@@ -273,16 +274,24 @@ def evaluate_gate(
         if spl_reg:
             regressed_details.append(f"  - `{k}` single-span split regressions ({len(spl_reg)}): {spl_reg[:8]}")
 
-        print(
-            f"| `{k}` | {b_f1:.1f}% ({b_fpr:.1f}%) | {c_f1:.1f}% ({c_fpr:.1f}%) | "
-            f"{d_f1:+.2f}% | {d_fpr:+.2f}% | {c_ex:.1f}% | +{len(fixed_ids)} / -{len(reg_ids)} |"
-        )
+        if k in NEGATIVE_ONLY_SUITES:
+            print(
+                f"| `{k}` | — ({b_fpr:.2f}%) | — ({c_fpr:.2f}%) | "
+                f"— | {d_fpr:+.2f}% | — | +{len(fixed_ids)} / -{len(reg_ids)} |"
+            )
+            if d_fpr > 0.50:
+                failures.append(f"Suite `{k}` FPR spiked {d_fpr:+.2f}% (limit: +0.50%)")
+        else:
+            print(
+                f"| `{k}` | {b_f1:.1f}% ({b_fpr:.1f}%) | {c_f1:.1f}% ({c_fpr:.1f}%) | "
+                f"{d_f1:+.2f}% | {d_fpr:+.2f}% | {c_ex:.1f}% | +{len(fixed_ids)} / -{len(reg_ids)} |"
+            )
 
-        # Per-suite emergency circuit breaker
-        if d_f1 < -1.50:
-            failures.append(f"Suite `{k}` F1 dropped {d_f1:+.2f}% (limit: -1.50%)")
-        if d_fpr > 2.50:
-            failures.append(f"Suite `{k}` FPR spiked {d_fpr:+.2f}% (limit: +2.50%)")
+            # Per-suite emergency circuit breaker
+            if d_f1 < -1.50:
+                failures.append(f"Suite `{k}` F1 dropped {d_f1:+.2f}% (limit: -1.50%)")
+            if d_fpr > 2.50:
+                failures.append(f"Suite `{k}` FPR spiked {d_fpr:+.2f}% (limit: +2.50%)")
 
     # 3. Aggregate metrics
     b_c4_f1, c_c4_f1 = _mean_metric(base_s, CORE4_SUITES, "prompt_f1"), _mean_metric(cand_s, CORE4_SUITES, "prompt_f1")
@@ -413,9 +422,31 @@ def evaluate_gate(
                 f"Strict Pair Acc **{c_x11_pacc:.2f}%** | Exact **{cx11['exact_span_f1']*100:.2f}%** | 0-Span FPs: {c_x11_ro}"
             )
 
+    if "x14-wild-clean" in cand_s:
+        cx14 = cand_s["x14-wild-clean"]["lacuna"]
+        c14_fpr = cx14["benign_fpr"] * 100.0
+        c14_ro = len(cx14.get("rubric_only_fp_ids", []))
+        if "x14-wild-clean" in base_s:
+            bx14 = base_s["x14-wild-clean"]["lacuna"]
+            b14_fpr = bx14["benign_fpr"] * 100.0
+            d14_fpr = c14_fpr - b14_fpr
+            print(
+                f"- **X14 Wild Clean Negative Stress (1,000 turns):** "
+                f"FPR {b14_fpr:.2f}% -> **{c14_fpr:.2f}%** ({d14_fpr:+.2f}%) | "
+                f"Clean Pass **{100.0 - c14_fpr:.2f}%** | 0-Span FPs: {c14_ro}"
+            )
+            if d14_fpr > 0.30:
+                failures.append(f"X14 Wild Clean FPR regressed {d14_fpr:+.2f}% (limit: +0.30%)")
+        else:
+            print(
+                f"- **X14 Wild Clean Negative Stress (new, 1,000 turns):** "
+                f"FPR **{c14_fpr:.2f}%** | Clean Pass **{100.0 - c14_fpr:.2f}%** | 0-Span FPs: {c14_ro}"
+            )
+
     for key, label in (
         ("x12-agent-sessions", "X12 Agent-Session Prompts & Breadth"),
         ("x13-tamarillo-ood", "X13 Tamarillo Phi-4 OOD"),
+        ("x15-long-haystack", "X15 Long-Context Haystack (2-24 KB)"),
     ):
         if key not in cand_s:
             continue

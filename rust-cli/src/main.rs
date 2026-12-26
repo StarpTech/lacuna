@@ -1892,3 +1892,6 @@ fn main() {
     // Skip tearing down the 140 MB ORT session & arena right before OS process exit (~30-75 ms saved).
     std::mem::forget(engine);
 }
+
+#[cfg(test)]
+mod tests;

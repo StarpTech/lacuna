@@ -105,8 +105,10 @@ docker push ghcr.io/leverage-computer/lacuna:latest
 ## Pre-Release Verification Commands (All Local)
 
 ```bash
-make test             # All 174 zero-xfail unit, syntax-preservation, hard-negative, invariance, contrastive-pair, AI-agent runtime, Gen 20 FP-hardening & X12/X13, Bash context, FP32/INT8 & per-tensor cross-CPU parity, clean-codebase, cross-lingual canary, 20 KB sliding-window, gate, installer & Rust parity tests
-make check-leakage    # Verify suite_manifest.json integrity & 0 SHA-256 overlap across all 21 locked eval suites
+make test             # All 178 zero-xfail Python tests (incl. X14/X15, Rust parity, cross-CPU parity, Codex plugin)
+make test-rust        # Native Rust unit tests (`cargo test`)
+make test-plugins     # Claude Code (24) & OpenCode (19) Bun plugin test suites
+make check-leakage    # Verify suite_manifest.json integrity, 0 SHA-256 overlap across 23 suites & corpus balance
 make gate             # Verify automated retain/drop regression gate passes against eval/v12_baseline_audit.json
 make benchmark-fast   # Verify live QAT INT8 ONNX accuracy, 100% syntax validity & ~6-15ms latency vs Betterleaks
 make build-rust       # Verify standalone 21 MB native Rust CLI compiles cleanly
