@@ -6,13 +6,13 @@ For model architecture, quantization, and training details, see [docs/ARCHITECTU
 
 ---
 
-## 1. Verified `v1.5.0` Results (`Model v11`, 308.3 MB INT8 ONNX on CPU)
+## 1. Verified `v1.6.0` Results (`Model v12`, 308.1 MB INT8 ONNX on CPU)
 
-All Lacuna numbers below are measured with the default `308.3 MB` INT8 ONNX bundle (`checkpoints/v11_onnx/model_int8.onnx`, zero PyTorch, zero regex) on **Apple M5 Pro CPU** (18-core, 64 GB RAM).
+All Lacuna numbers below are measured with the default `308.1 MB` INT8 ONNX bundle (`checkpoints/v12_onnx/model_int8.onnx`, zero PyTorch, zero regex) on **Apple M5 Pro CPU** (18-core, 64 GB RAM).
 
 ### Core, Syntax, Agent-Session, Chat-IDs, Contrastive Pairs & Edge Suites (13 Suites)
 
-| Suite (`n`) | TruffleHog `3.100` | Gitleaks `8.30` | Betterleaks v2 (`all`) | **Lacuna `v1.5.0` (308.3 MB CPU)** | M5 Pro CPU (`p50`) |
+| Suite (`n`) | TruffleHog `3.100` | Gitleaks `8.30` | Betterleaks v2 (`all`) | **Lacuna `v1.6.0` (308.1 MB CPU)** | M5 Pro CPU (`p50`) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **`creddata`** (`500`, unseen real GitHub code) | 0.0% F1 | 57.9% F1 *(1.2% FPR)* | 67.9% F1 *(3.6% FPR)* | **99.2% F1** *(**98.4% Rec, 0.0% FPR, 97.9% Span, 95.5% Exact**)* | **`9.0 ms`** |
 | **`edges`** (`76`, Betterleaks v2 edge tests) | 26.1% F1 | 23.8% F1 *(4.9% FPR)* | 88.0% F1 *(17.1% FPR)* | **97.1% F1** *(**94.3% Rec, 0.0% FPR, 94.6% Span, 94.6% Exact**)* | **`5.7 ms`** |
@@ -32,7 +32,7 @@ All Lacuna numbers below are measured with the default `308.3 MB` INT8 ONNX bund
 
 Zero rows from these eight external splits were ever seen during training (`0` SHA-256 overlap verified by `make check-leakage`):
 
-| Blind External Benchmark (`0` Train Overlap) | TruffleHog `3.100` | Gitleaks `8.30` | Betterleaks v2 (`all`) | **Lacuna `v1.5.0` (308.3 MB CPU)** |
+| Blind External Benchmark (`0` Train Overlap) | TruffleHog `3.100` | Gitleaks `8.30` | Betterleaks v2 (`all`) | **Lacuna `v1.6.0` (308.1 MB CPU)** |
 | :--- | :---: | :---: | :---: | :---: |
 | **`X1: MongoDB Kingfisher` Official Rules** (`n=616`) | 17.2% F1 | 60.9% F1 | 63.2% F1 | **66.1% F1** *(**82.1% Rec**, `9.4 ms`)* |
 | **`X2: Arthur-AI` Enterprise Prompts** (`n=588`, password spans) | 0.0% F1 | 12.1% F1 | 12.6% F1 | **94.4% F1** *(**94.6% Rec, 5.8% FPR**, **93.4% Exact**, `12.7 ms`)* |
@@ -41,17 +41,17 @@ Zero rows from these eight external splits were ever seen during training (`0` S
 | **`X5: CredDetX` Official Test Split** (`n=600`, multi-KB docs) | — | — | — | **97.2% F1** *(**97.0% Rec, 2.7% FPR, 82.3% Span, 76.1% Exact**, `90.9 ms`)* |
 | **`X6: egemma Context Secrets` Test Split** (`n=219`) | — | — | 39.6% F1 *(4.0% FPR)* | **98.9% F1** *(**97.9% Rec, 0.0% FPR, 94.9% Span, 94.2% Exact**, `9.6 ms`)* |
 | **`X7: egemma Hard Lookalikes` Holdout** (`n=464`) | — | — | 85.7% F1 *(5.2% FPR)* | **100.0% F1** *(**100.0% Rec, 0.0% FPR, 97.7% Span, 94.8% Exact**, `16.6 ms`)* |
-| **`X13: Tamarillo Phi-4 OOD` Agent Secrets** (`n=312`, Apache-2.0) | — | 79.7% F1 *(0.0% FPR)* | 72.0% F1 *(30.1% FPR)* | **100.0% F1** *(**100.0% Rec, 0.0% FPR, 98.8% Span, 96.6% Exact**, `44.4 ms`)* |
+| **`X13: Tamarillo Phi-4 OOD` Agent Secrets** (`n=312`, Apache-2.0) | — | 79.7% F1 *(0.0% FPR)* | 72.0% F1 *(30.1% FPR)* | **100.0% F1** *(**100.0% Rec, 0.0% FPR, 98.8% Span, 96.6% Exact**, `40.4 ms`)* |
 
 ### Notes on Methodology & Outliers
 
-* **\*`x9-chat-ids`, `x10-pairs`, `x11-agent-runtime`, `x12-agent-sessions` & `x13-tamarillo-ood`:** `v1.5.0` (`Model v11`) sweeps all five contrastive and agent-session suites at a perfect **100.0% F1 / 100.0% Recall / 0.0% FPR**: **`X9`** (`100.0%` Exact Span F1, `0` splits, up from `97.6%` F1 / `4.0%` FPR in `v10`), **`X10`** (`200/200` strict pairs, `99.0%` Exact), **`X11`** (`220/220` strict pairs, `98.2%` Exact, up from `98.9%` F1 / `2.3%` FPR), the new 520-row **`X12`** coding-agent breadth suite (`260/260` strict pairs across 8 real coding-agent surfaces: messy human prompts, crash logs/HTTP, dev configs, modern SaaS/AI keys, crypto private material, encoded/obfuscated, MCP/DB/browser, and bare zero-context IDs/prose, up from `93.5%` F1 / `10.8%` FPR in `v10`), and the untouched blind **`X13`** `Tamarillo/agent-pii-secrets-2026` Phi-4 OOD suite (`312` rows, `96.6%` Exact, up from `98.5%` F1 / `3.2%` FPR in `v10`).
+* **\*`x9-chat-ids`, `x10-pairs`, `x11-agent-runtime`, `x12-agent-sessions` & `x13-tamarillo-ood`:** `v1.6.0` (`Model v12`, bit-exact weights with `v11`) sweeps all five contrastive and agent-session suites at a perfect **100.0% F1 / 100.0% Recall / 0.0% FPR**: **`X9`** (`100.0%` Exact Span F1, `0` splits, up from `97.6%` F1 / `4.0%` FPR in `v10`), **`X10`** (`200/200` strict pairs, `99.0%` Exact), **`X11`** (`220/220` strict pairs, `98.2%` Exact, up from `98.9%` F1 / `2.3%` FPR), the 520-row **`X12`** coding-agent breadth suite (`260/260` strict pairs across 8 real coding-agent surfaces: messy human prompts, crash logs/HTTP, dev configs, modern SaaS/AI keys, crypto private material, encoded/obfuscated, MCP/DB/browser, and bare zero-context IDs/prose, up from `93.5%` F1 / `10.8%` FPR in `v10`), and the untouched blind **`X13`** `Tamarillo/agent-pii-secrets-2026` Phi-4 OOD suite (`312` rows, `96.6%` Exact, up from `98.5%` F1 / `3.2%` FPR in `v10`).
 * **†`public` (`5.8%` raw FPR):** `eval/public_real_eval.jsonl` is kept strictly locked and unaltered. The 6 newly flagged "negative" rows (`pub_neg_0235`, `pub_neg_0237`, `pub_neg_0243`, `pub_neg_0248`, `pub_neg_0251`, `pub_neg_0272`) come from mislabeled upstream `Podric/prowl-secrets-corpus` records that contain literal hardcoded credentials (`api_key`, `password`, `secret`). Once Round 17 purged `1,404` poisoned `prowl` rows from training, `mmBERT-base` began flagging those real credentials.
 * **Why Betterleaks `--confidence medium` wasn't enough:** Raising Betterleaks v2 to `--confidence medium` reduces its `edges` FPR (`17.1% → 2.4%`), but disables generic credential rules and collapses its recall on real GitHub code (`creddata`) from `53.2%` to **3.6%**.
 
 ---
 
-## 2. Retain/Drop Ablation History (`Round 9 → v1.5.0`)
+## 2. Retain/Drop Ablation History (`Round 9 → v1.6.0`)
 
 Every generation was A/B tested on the locked suites against the previous baseline, promoting only empirical winners (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for what changed in each round):
 
@@ -73,12 +73,14 @@ Every generation was A/B tested on the locked suites against the previous baseli
 | `+ Cross-CPU LwF-QAT Micro-Polish Soup` (`v1.1.2–1.2.0` / `v8`) | 308.4 MB | 95.88% (1.56%†) | 81.56% / 69.40% | 89.17% / 86.12% | 73.27% | 100.0% | 11.37 ms | Superseded |
 | `+ Round 18 Tool-Context LwF-QAT Soup` (`v1.3.0` / `v9`) | 308.3 MB | 95.93% (1.56%†) | 81.54% / 69.27% | 89.16% / 86.07% | 73.30% | 100.0% | 13.07 ms | Superseded |
 | `+ Round 19 Agent-Hardened LwF-QAT + 0.75 Rubric Gate` (`v1.4.0` / `v10`) | 308.3 MB | 95.82% (1.56%†) | 81.74% / 69.27% | 89.22% / 86.04% | 73.50% | 100.0% | 11.37 ms | Superseded |
-| **`+ Round 20 Public + Agent-Session LwF-QAT Soup` (`v1.5.0` / `v11`)** | **308.3 MB** | **95.76% (1.46%†)** | **82.09%** / **69.62%** | **89.41%** / **86.21%** | **74.14%** | **100.0%** | **11.37 ms** | **PROMOTED** |
+| `+ Round 20 Public + Agent-Session LwF-QAT Soup` (`v1.5.0` / `v11`) | 308.3 MB | 95.76% (1.46%†) | 82.09% / 69.62% | 89.41% / 86.21% | 74.14% | 100.0% | 11.37 ms | Superseded |
+| **`+ Tier-1 Bit-Exact Graph Cleanup + Wave Fail-Fast` (`v1.6.0` / `v12`)** | **308.1 MB** | **95.76% (1.46%†)** | **82.09%** / **69.62%** | **89.41%** / **86.21%** | **74.14%** | **100.0%** | **11.05 ms** | **PROMOTED** |
 
 ### Parity & Regression Guarantees
 
 * **Zero false positives on Lacuna's own production source files:** `0/9` FPs across FP32, ARM64 NEON, and x86_64 AVX2 per-tensor runtimes, enforced automatically by `make test` and `make gate`.
 * **Cross-CPU INT8 parity:** Keeping head `Gemm` nodes and extreme activation-outlier `mlp/Wo` layers (`layers.{12,18,20,21}`) in exact FP32 maintains tight per-tensor x86_64 AVX2 parity (`max_rubric_diff_pertensor_vs_torch = 0.105`), locked permanently by `test_int8_pertensor_cross_cpu_parity`.
+* **Tier-1 speedups in `v1.6.0` (`Model v12`) with zero accuracy drift (`+0 fixed / -0 regressed` vs `v11`):** Replacing `CharCNNFusion`'s `(B*L)` `Conv1d` + transposes with direct `Conv2d` (`~6×` faster `CharCNN`) and fusing all **66** paired GeGLU + RoPE half-`Slice` ops into standard opset-17 `Split(axis=-1)` (pruning `1,012` dead ONNX nodes, `[0.0, 0.0, 0.0]` INT8 diff on ARM64 & x86_64 AVX2) cuts `Core-4` p50 (`11.37 → 11.05 ms`) and `X13` p50 (`44.4 → 40.4 ms`), while progressive-wave fail-fast `BLOCK` scheduling (`[0..2) → [2..8) → [8..n)` + wave-boundary seam scan) cuts 50 KB early-secret `BLOCK` latency **4.36×** in Python (`371.4 → 85.2 ms`) and **5.11×** in Rust `--serve` (`398.6 → 78.0 ms`).
 * **Net gain in `v1.5.0` (`Model v11`) over `v10`:** **`+102 fixed / -25 regressed`** (`net +77`), lifting **Agent-Core (13 suites)** Macro F1 to **98.98%** (`+1.00%`) while slashing Avg FPR by **72%** (`2.32% → 0.65%`), cutting 0-span rubric-only FPs across all 21 suites by **67%** (`12 → 4`), reaching **100.0% F1 / 0.0% FPR** across `X9`, `X10`, `X11`, `X12`, and blind `X13`, cutting `CredData` FPR to **0.0%** (`99.2%` F1), lifting blind `X2` Arthur-AI to **94.4% F1 / 5.8% FPR** (`17` FPs vs `25` in `v10`), and lifting blind `X5` CredDetX to **97.2% F1 / 2.7% FPR / 76.1% Exact** (`8` FPs vs `14` in `v10`).
 
 ---
@@ -106,14 +108,14 @@ make benchmark-blind     # All 8 blind third-party external suites (X1-X7, X13)
 # Full 21-suite benchmark + JSON output
 make benchmark
 
-# Automated Retain/Drop Regression Gate (vs eval/v11_baseline_audit.json)
+# Automated Retain/Drop Regression Gate (vs eval/v12_baseline_audit.json)
 make gate                # Diff existing eval/latest_benchmark.json
 make gate-run            # Run all 21 suites fresh and gate
 
 # Verify SHA-256 suite_manifest.json integrity & 0 train overlap
 make check-leakage
 
-# Run all 168 Python tests (unit, syntax, hard negatives, agent runtime, Gen 20 FP hardening, Bash context, cross-CPU parity, Rust parity, plugins)
+# Run all 174 Python tests (unit, syntax, hard negatives, agent runtime, Gen 20 FP hardening, Bash context, cross-CPU parity, cross-lingual canary, Rust parity, plugins)
 make test
 ```
 

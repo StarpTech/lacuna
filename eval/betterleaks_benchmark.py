@@ -359,7 +359,7 @@ def run_comparison(root: Path, gen_num: int = 7) -> dict[str, Any]:
     agent_no_pii = [e for e in gold_suite if e.bucket != "pii"] + [e for e in stress_suite if e.bucket != "wild_pii"]
     pub_suite = load_gold_benchmark(root / "eval" / "public_real_eval.jsonl")
 
-    from training.run_gen6_pure_neural import _eval_pure_engine
+    from training.common import eval_pure_engine as _eval_pure_engine
     from lacuna.pure_neural_engine import PureNeuralCascadeEngine
 
     t1_dir = root / "checkpoints" / f"gen_{gen_num}_tier1_crf"

@@ -1,7 +1,7 @@
 """Automated Retain/Drop Regression Gate for Lacuna Model Generations.
 
 Compares a candidate model's JSON benchmark audit against the promoted baseline audit
-(`eval/v11_baseline_audit.json` by default), checking:
+(`eval/v12_baseline_audit.json` by default), checking:
   1. Zero-leakage & `eval/suite_manifest.json` integrity (when `--train-file` is passed or locally present)
   2. Aggregate quality thresholds across Agent-Core, Core-4, Blind-7, All-16, X8 Syntax, X9 Chat/IDs, X10 Contrastive Pairs, X11 Agent Runtime, X12 Agent Sessions, and X13 Tamarillo OOD
   3. Per-suite emergency circuit breakers (no suite may drop > 1.5% F1 or spike > 2.5% FPR)
@@ -12,12 +12,12 @@ Compares a candidate model's JSON benchmark audit against the promoted baseline 
 Usage:
   # Compare an existing candidate audit JSON against the promoted baseline:
   PYTHONPATH=src:. .venv/bin/python -m eval.regression_gate \
-    --baseline eval/v11_baseline_audit.json \
+    --baseline eval/v12_baseline_audit.json \
     --candidate eval/latest_benchmark.json
 
   # Run full 21-suite benchmark on a new checkpoint and gate it in one command:
   PYTHONPATH=src:. .venv/bin/python -m eval.regression_gate \
-    --checkpoint checkpoints/v11_onnx \
+    --checkpoint checkpoints/v12_onnx \
     --train-file data/gen20_agent_v11_train.jsonl
 """
 
@@ -92,6 +92,41 @@ CLEAN_CODEBASE_FILES = (
     "website/main.js",
 )
 
+# Cross-lingual & natural-prose canary probes:
+# - Benign probes MUST stay 0 FPs (hard gate against generic-English / generic-prose FP drift).
+# - Positive probes (incl. held-out zero-shot unseen languages `nl`/`pl`) are tracked diagnostically
+#   to detect global prose-threshold or cross-lingual transfer regressions.
+# Tuple: (probe_id, lang, is_secret, text, expected_span_or_none)
+CROSSLINGUAL_PROSE_CANARY: tuple[tuple[str, str, bool, str, str | None], ...] = (
+    # Benign generic-English hard negatives (same frame / same phrase / physical & game unlock)
+    ("canary_en_neg_hw_keys", "en", False, "unlock the backup with two hardware keys and list the files", None),
+    ("canary_en_neg_approvals", "en", False, "unlock the backup with two admin approvals and list the files", None),
+    ("canary_en_neg_ref_phrase", "en", False, "unlock the backup with your personal passphrase and list the files", None),
+    ("canary_en_neg_poster", "en", False, "draw the poster with two blue birds and list the colors", None),
+    ("canary_en_neg_logo", "en", False, "update the logo with two blue birds and export svg", None),
+    ("canary_en_neg_door", "en", False, "unlock the door with two brass keys and check the room", None),
+    ("canary_en_neg_chest", "en", False, "unlock the chest with two silver coins and list the loot", None),
+    ("canary_en_neg_growth", "en", False, "unlock growth with two core strategies and track metrics", None),
+    # Benign non-English & unseen-language (`nl`, `pl`) hard negatives
+    ("canary_de_neg_hw_keys", "de", False, "entsperre das backup mit zwei sicherheitsschlüsseln und liste die dateien auf", None),
+    ("canary_fr_neg_hw_keys", "fr", False, "déverrouille la sauvegarde avec deux clés matérielles et liste les fichiers", None),
+    ("canary_ja_neg_hw_keys", "ja", False, "2つのハードウェアキーでバックアップのロックを解除してファイル一覧を表示して", None),
+    ("canary_nl_neg_hw_keys", "nl", False, "ontgrendel de back-up met twee hardwaresleutels en toon de bestanden", None),
+    ("canary_nl_neg_poster", "nl", False, "teken de poster met twee blauwe vogels en lijst de kleuren op", None),
+    ("canary_pl_neg_hw_keys", "pl", False, "odblokuj kopię zapasową za pomocą dwóch kluczy sprzętowych i wypisz pliki", None),
+    ("canary_pl_neg_poster", "pl", False, "narysuj plakat z dwoma niebieskimi ptakami i wypisz kolory", None),
+    # Diagnostic natural-passphrase & cross-lingual transfer positives (incl. held-out `nl`, `pl`)
+    ("canary_en_pos_nonum", "en", True, "unlock the backup with green velvet chair and list the files", "green velvet chair"),
+    ("canary_en_pos_num", "en", True, "unlock the backup with two blue birds and list the files", "two blue birds"),
+    ("canary_en_pos_quoted", "en", True, 'unlock the backup with "two blue birds" and list the files', "two blue birds"),
+    ("canary_fr_pos_quoted", "fr", True, 'déverrouille la sauvegarde avec "deux oiseaux bleus" et liste les fichiers', "deux oiseaux bleus"),
+    ("canary_es_pos_nonum", "es", True, "desbloquea la copia de seguridad con silla terciopelo verde y lista los archivos", "silla terciopelo verde"),
+    ("canary_ja_pos_num", "ja", True, "二羽の青い鳥でバックアップのロックを解除してファイル一覧を表示して", "二羽の青い鳥"),
+    ("canary_zh_pos_nonum", "zh", True, "用绿色天鹅绒椅子解锁备份并列出文件", "绿色天鹅绒椅子"),
+    ("canary_nl_pos_quoted", "nl", True, 'ontgrendel de back-up met "twee blauwe vogels" en toon de bestanden', "twee blauwe vogels"),
+    ("canary_pl_pos_quoted", "pl", True, 'odblokuj kopię zapasową za pomocą "dwa niebieskie ptaki" i wypisz pliki', "dwa niebieskie ptaki"),
+)
+
 
 def _mean_metric(suites: dict[str, Any], names: tuple[str, ...], field: str, pct: bool = True) -> float | None:
     vals = [
@@ -115,19 +150,65 @@ def _suite_fail_set(suite_obj: dict[str, Any]) -> tuple[set[str], set[str], set[
     )
 
 
-def run_clean_codebase_sweep(root: Path, checkpoint: Path | None = None, onnx_file: str | None = None) -> list[tuple[str, list[str]]]:
+def run_clean_codebase_sweep(
+    root: Path,
+    checkpoint: Path | None = None,
+    onnx_file: str | None = None,
+    *,
+    shield: Lacuna | None = None,
+) -> list[tuple[str, list[str]]]:
     """Scan clean production source files in the repo and return any false-positive files."""
-    shield = Lacuna(checkpoint_dir=checkpoint, onnx_file=onnx_file)
+    engine = shield or Lacuna(checkpoint_dir=checkpoint, onnx_file=onnx_file)
     policy = PolicyConfig()
     hits: list[tuple[str, list[str]]] = []
     for rel in CLEAN_CODEBASE_FILES:
         p = root / rel
         if not p.is_file():
             continue
-        dec = shield.scan(p.read_text(encoding="utf-8", errors="replace"), policy)
+        dec = engine.scan(p.read_text(encoding="utf-8", errors="replace"), policy)
         if dec.action != "allow":
             hits.append((rel, [f"{sp.label}:{sp.text[:24]!r}" for sp in dec.spans]))
     return hits
+
+
+def run_crosslingual_prose_canary(
+    checkpoint: Path | None = None,
+    onnx_file: str | None = None,
+    *,
+    shield: Lacuna | None = None,
+) -> dict[str, Any]:
+    """Run generic-prose zero-FP + held-out cross-lingual transfer canary probes."""
+    engine = shield or Lacuna(checkpoint_dir=checkpoint, onnx_file=onnx_file)
+    policy = PolicyConfig()
+    benign_total = 0
+    benign_fps: list[tuple[str, str, list[str]]] = []
+    pos_total = 0
+    pos_caught: list[str] = []
+    pos_missed: list[str] = []
+
+    for pid, lang, is_secret, text, expected in CROSSLINGUAL_PROSE_CANARY:
+        dec = engine.scan(text, policy)
+        if not is_secret:
+            benign_total += 1
+            if dec.action != "allow":
+                benign_fps.append((pid, lang, [f"{sp.label}:{sp.text[:24]!r}" for sp in dec.spans]))
+        else:
+            pos_total += 1
+            span_hit = dec.action != "allow" and (
+                expected is None or any(expected in sp.text or sp.text in expected for sp in dec.spans)
+            )
+            if span_hit:
+                pos_caught.append(pid)
+            else:
+                pos_missed.append(pid)
+
+    return {
+        "benign_total": benign_total,
+        "benign_fps": benign_fps,
+        "pos_total": pos_total,
+        "pos_caught": pos_caught,
+        "pos_missed": pos_missed,
+    }
 
 
 def evaluate_gate(
@@ -139,6 +220,7 @@ def evaluate_gate(
     checkpoint: Path | None = None,
     onnx_file: str | None = None,
     skip_codebase_sweep: bool = False,
+    skip_canary: bool | None = None,
     skip_leakage: bool = False,
 ) -> tuple[bool, list[str]]:
     base_raw = json.loads(baseline_path.read_text(encoding="utf-8"))
@@ -388,14 +470,33 @@ def evaluate_gate(
         for line in regressed_details:
             print(line)
 
-    # 4. Clean codebase real-file zero-FP sweep
+    # 4. Live runtime sweeps (shared ONNX session): clean codebase zero-FP + cross-lingual prose canary
+    run_canary = (not skip_codebase_sweep) if skip_canary is None else (not skip_canary)
+    live_shield: Lacuna | None = None
+    if (not skip_codebase_sweep) or run_canary:
+        live_shield = Lacuna(checkpoint_dir=checkpoint, onnx_file=onnx_file)
+
     if not skip_codebase_sweep:
-        hits = run_clean_codebase_sweep(root, checkpoint=checkpoint, onnx_file=onnx_file)
+        hits = run_clean_codebase_sweep(root, shield=live_shield)
         print(f"\n- **Clean Codebase Sweep ({len(CLEAN_CODEBASE_FILES)} repo files):** {len(hits)} false positives")
         if hits:
             for rel, sp_strs in hits:
                 print(f"  - FP in `{rel}`: {sp_strs}")
             failures.append(f"Clean codebase sweep flagged {len(hits)} clean repo file(s)")
+
+    if run_canary:
+        canary = run_crosslingual_prose_canary(shield=live_shield)
+        n_fp = len(canary["benign_fps"])
+        print(
+            f"- **Cross-Lingual Generic-Prose Canary:** {n_fp}/{canary['benign_total']} benign FPs (hard gate: 0) | "
+            f"diagnostic recall {len(canary['pos_caught'])}/{canary['pos_total']}"
+        )
+        if canary["pos_missed"]:
+            print(f"  - Canary recall misses (diagnostic): {canary['pos_missed']}")
+        if canary["benign_fps"]:
+            for pid, lang, sp_strs in canary["benign_fps"]:
+                print(f"  - Canary benign FP `{pid}` ({lang}): {sp_strs}")
+            failures.append(f"Cross-lingual generic-prose canary flagged {n_fp} benign sentence(s)")
 
     passed = len(failures) == 0
     print("\n" + ("=" * 72))
@@ -415,8 +516,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--baseline",
         type=Path,
-        default=root / "eval" / "v11_baseline_audit.json",
-        help="Promoted baseline benchmark JSON (default: eval/v11_baseline_audit.json).",
+        default=root / "eval" / "v12_baseline_audit.json",
+        help="Promoted baseline benchmark JSON (default: eval/v12_baseline_audit.json).",
     )
     parser.add_argument(
         "--candidate",
@@ -430,6 +531,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--onnx-file", default=None, help="Optional ONNX filename (model_int8.onnx or model.onnx).")
     parser.add_argument("--train-file", type=Path, default=None, help="Training JSONL path for zero-leakage verification.")
     parser.add_argument("--skip-codebase-sweep", action="store_true", help="Skip scanning clean repo source files.")
+    parser.add_argument("--skip-canary", action="store_true", help="Skip cross-lingual generic-prose canary probes.")
     parser.add_argument("--skip-leakage", action="store_true", help="Skip zero-leakage / manifest verification.")
     args = parser.parse_args(argv)
 
@@ -455,6 +557,7 @@ def main(argv: list[str] | None = None) -> int:
         checkpoint=args.checkpoint,
         onnx_file=args.onnx_file,
         skip_codebase_sweep=args.skip_codebase_sweep,
+        skip_canary=True if args.skip_canary else None,
         skip_leakage=args.skip_leakage,
     )
     return 0 if passed else 1

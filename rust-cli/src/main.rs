@@ -250,23 +250,23 @@ fn resolve_model_dir(explicit: Option<&Path>) -> Result<PathBuf, String> {
         }
     }
     if let Ok(cwd) = env::current_dir() {
-        cands.push(cwd.join("checkpoints").join("v11_onnx"));
+        cands.push(cwd.join("checkpoints").join("v12_onnx"));
     }
     if let Ok(exe) = env::current_exe() {
         if let Some(bin_dir) = exe.parent() {
             if let Some(prefix) = bin_dir.parent() {
-                cands.push(prefix.join("share").join("lacuna").join("v11_onnx"));
+                cands.push(prefix.join("share").join("lacuna").join("v12_onnx"));
             }
         }
         if let Some(root) = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()).and_then(|p| p.parent()) {
-            cands.push(root.join("checkpoints").join("v11_onnx"));
+            cands.push(root.join("checkpoints").join("v12_onnx"));
         }
     }
     if let Ok(home) = env::var("HOME") {
         let base = env::var("XDG_CACHE_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from(home).join(".cache"));
-        cands.push(base.join("lacuna").join("v11_onnx"));
+        cands.push(base.join("lacuna").join("v12_onnx"));
     }
 
     for c in &cands {
@@ -1292,7 +1292,6 @@ impl RustOnnxCrfEngine {
                 && workers >= 2
                 && self.threads >= 2
             {
-                let next_idx = AtomicUsize::new(0);
                 let session = &self.session;
                 let tokenizer = &self.tokenizer;
                 let transitions_t = &self.transitions_t;
@@ -1302,48 +1301,97 @@ impl RustOnnxCrfEngine {
                 let max_length = self.max_length;
                 let max_token_chars = self.max_token_chars;
 
-                let worker_results: Result<Vec<Vec<(usize, Vec<DetectedSpan>, [f32; 4])>>, String> =
-                    std::thread::scope(|s| {
-                        let run_loop = || -> Result<Vec<(usize, Vec<DetectedSpan>, [f32; 4])>, String> {
-                            let mut local = Vec::new();
-                            loop {
-                                let idx = next_idx.fetch_add(1, Ordering::AcqRel);
-                                if idx >= n_chunks {
-                                    break;
-                                }
-                                if fail_fast && idx > earliest_hit.load(Ordering::Acquire).saturating_add(1) {
-                                    break;
-                                }
-                                let (_, chunk) = windows[idx];
-                                let c_enc = tokenizer.encode(chunk)?;
-                                let (c_spans, c_rub) = Self::scan_window_with_session(
-                                    session,
-                                    transitions_t,
-                                    start_transitions,
-                                    end_transitions,
-                                    num_tags,
-                                    max_length,
-                                    max_token_chars,
-                                    chunk,
-                                    &c_enc.ids,
-                                    &c_enc.attention_mask,
-                                    &c_enc.offsets,
-                                )?;
-                                if fail_fast && Self::is_chunk_hit(&c_spans, &c_rub) {
-                                    earliest_hit.fetch_min(idx, Ordering::AcqRel);
-                                }
-                                local.push((idx, c_spans, c_rub));
-                            }
-                            Ok(local)
-                        };
+                let mut ordered: Vec<Option<(Vec<DetectedSpan>, [f32; 4])>> =
+                    (0..n_chunks).map(|_| None).collect();
 
-                        let mut handles = Vec::with_capacity(workers - 1);
-                        for _ in 0..(workers - 1) {
+                let run_range = |ordered: &mut [Option<(Vec<DetectedSpan>, [f32; 4])>],
+                                 start_idx: usize,
+                                 end_idx: usize,
+                                 range_workers: usize|
+                 -> Result<(), String> {
+                    if start_idx >= end_idx {
+                        return Ok(());
+                    }
+                    let rw = range_workers.min(end_idx - start_idx);
+                    if rw <= 1 {
+                        for idx in start_idx..end_idx {
+                            if fail_fast
+                                && idx > earliest_hit.load(Ordering::Acquire).saturating_add(1)
+                            {
+                                break;
+                            }
+                            let (_, chunk) = windows[idx];
+                            let c_enc = tokenizer.encode(chunk)?;
+                            let (c_spans, c_rub) = Self::scan_window_with_session(
+                                session,
+                                transitions_t,
+                                start_transitions,
+                                end_transitions,
+                                num_tags,
+                                max_length,
+                                max_token_chars,
+                                chunk,
+                                &c_enc.ids,
+                                &c_enc.attention_mask,
+                                &c_enc.offsets,
+                            )?;
+                            if fail_fast && Self::is_chunk_hit(&c_spans, &c_rub) {
+                                earliest_hit.fetch_min(idx, Ordering::AcqRel);
+                            }
+                            ordered[idx] = Some((c_spans, c_rub));
+                        }
+                        return Ok(());
+                    }
+
+                    let next_idx = AtomicUsize::new(start_idx);
+                    let worker_results: Result<
+                        Vec<Vec<(usize, Vec<DetectedSpan>, [f32; 4])>>,
+                        String,
+                    > = std::thread::scope(|s| {
+                        let run_loop =
+                            || -> Result<Vec<(usize, Vec<DetectedSpan>, [f32; 4])>, String> {
+                                let mut local = Vec::new();
+                                loop {
+                                    let idx = next_idx.fetch_add(1, Ordering::AcqRel);
+                                    if idx >= end_idx {
+                                        break;
+                                    }
+                                    if fail_fast
+                                        && idx
+                                            > earliest_hit.load(Ordering::Acquire).saturating_add(1)
+                                    {
+                                        break;
+                                    }
+                                    let (_, chunk) = windows[idx];
+                                    let c_enc = tokenizer.encode(chunk)?;
+                                    let (c_spans, c_rub) = Self::scan_window_with_session(
+                                        session,
+                                        transitions_t,
+                                        start_transitions,
+                                        end_transitions,
+                                        num_tags,
+                                        max_length,
+                                        max_token_chars,
+                                        chunk,
+                                        &c_enc.ids,
+                                        &c_enc.attention_mask,
+                                        &c_enc.offsets,
+                                    )?;
+                                    if fail_fast && Self::is_chunk_hit(&c_spans, &c_rub) {
+                                        earliest_hit.fetch_min(idx, Ordering::AcqRel);
+                                    }
+                                    local.push((idx, c_spans, c_rub));
+                                }
+                                Ok(local)
+                            };
+
+                        let mut handles = Vec::with_capacity(rw - 1);
+                        for _ in 0..(rw - 1) {
                             handles.push(s.spawn(run_loop));
                         }
                         let main_res = run_loop();
 
-                        let mut all_parts = Vec::with_capacity(workers);
+                        let mut all_parts = Vec::with_capacity(rw);
                         let mut first_err: Option<String> = None;
                         match main_res {
                             Ok(part) => all_parts.push(part),
@@ -1359,7 +1407,8 @@ impl RustOnnxCrfEngine {
                                 }
                                 Err(_) => {
                                     if first_err.is_none() {
-                                        first_err = Some("Chunk worker thread panicked".to_string());
+                                        first_err =
+                                            Some("Chunk worker thread panicked".to_string());
                                     }
                                 }
                             }
@@ -1370,12 +1419,36 @@ impl RustOnnxCrfEngine {
                         }
                     });
 
-                let mut ordered: Vec<Option<(Vec<DetectedSpan>, [f32; 4])>> =
-                    (0..n_chunks).map(|_| None).collect();
-                for part in worker_results? {
-                    for (idx, sp, rub) in part {
-                        ordered[idx] = Some((sp, rub));
+                    for part in worker_results? {
+                        for (idx, sp, rub) in part {
+                            ordered[idx] = Some((sp, rub));
+                        }
                     }
+                    Ok(())
+                };
+
+                if fail_fast && n_chunks > 2 {
+                    // Progressive wave ramp-up (2 -> 6 -> full workers) mirrors Python exactly:
+                    // avoids overscanning 16+ chunks on early secrets while guaranteeing exact
+                    // earliest_hit + 1 seam coverage.
+                    let waves = [
+                        (0usize, n_chunks.min(2), workers.min(2)),
+                        (2usize, n_chunks.min(8), workers.min(6)),
+                        (8usize, n_chunks, workers),
+                    ];
+                    for (w_start, w_end, w_cap) in waves {
+                        if earliest_hit.load(Ordering::Acquire) < n_chunks || w_start >= w_end {
+                            break;
+                        }
+                        run_range(&mut ordered, w_start, w_end, w_cap)?;
+                    }
+                    let hit = earliest_hit.load(Ordering::Acquire);
+                    let seam_idx = hit.saturating_add(1);
+                    if hit < n_chunks && seam_idx < n_chunks && ordered[seam_idx].is_none() {
+                        run_range(&mut ordered, seam_idx, seam_idx + 1, 1)?;
+                    }
+                } else {
+                    run_range(&mut ordered, 0, n_chunks, workers)?;
                 }
                 ordered
             } else {

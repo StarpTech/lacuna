@@ -371,18 +371,24 @@ def test_rust_cli_exact_parity_if_built():
     assert "V3ryStr0ng!Pass9" not in p_rs_big.stdout
     assert "nordic-falcon-842!" not in p_rs_big.stdout
 
-    # Multi-chunk fail-fast BLOCK mode parity (both plain stderr exit-1 and --json findings)
-    p_py_blk = subprocess.run(cmd_py + ["--json"], input=big_doc, text=True, capture_output=True)
-    p_rs_blk = subprocess.run([str(rs_bin), "--json"], input=big_doc, text=True, capture_output=True)
-    assert p_py_blk.returncode == p_rs_blk.returncode == 1
-    j_py = json.loads(p_py_blk.stdout)
-    j_rs = json.loads(p_rs_blk.stdout)
-    assert j_py["action"] == j_rs["action"] == "block"
-    assert j_py["blocked_reason"] == j_rs["blocked_reason"]
-    assert j_py["redaction_count"] == j_rs["redaction_count"] >= 1
-    assert [(f["label"], f["start"], f["end"], f["secret_sha256_prefix"]) for f in j_py["findings"]] == [
-        (f["label"], f["start"], f["end"], f["secret_sha256_prefix"]) for f in j_rs["findings"]
+    # Multi-chunk fail-fast BLOCK mode parity (Wave 1, Wave 2, and Wave 3 boundaries — both plain and --json)
+    wave_docs = [
+        big_doc,
+        '2026-12-24T09:15:01Z WARN db DATABASE_URL="postgresql://svc:V3ryStr0ng!Pass9@pg.internal:5432/app"\n' + filler * 90,
+        filler * 8 + '2026-12-24T09:15:01Z WARN db DATABASE_URL="postgresql://svc:V3ryStr0ng!Pass9@pg.internal:5432/app"\n' + filler * 80,
     ]
+    for blk_doc in wave_docs:
+        p_py_blk = subprocess.run(cmd_py + ["--json"], input=blk_doc, text=True, capture_output=True)
+        p_rs_blk = subprocess.run([str(rs_bin), "--json"], input=blk_doc, text=True, capture_output=True)
+        assert p_py_blk.returncode == p_rs_blk.returncode == 1
+        j_py = json.loads(p_py_blk.stdout)
+        j_rs = json.loads(p_rs_blk.stdout)
+        assert j_py["action"] == j_rs["action"] == "block"
+        assert j_py["blocked_reason"] == j_rs["blocked_reason"]
+        assert j_py["redaction_count"] == j_rs["redaction_count"] >= 1
+        assert [(f["label"], f["start"], f["end"], f["secret_sha256_prefix"]) for f in j_py["findings"]] == [
+            (f["label"], f["start"], f["end"], f["secret_sha256_prefix"]) for f in j_rs["findings"]
+        ]
 
 
 def test_serve_warm_worker_rust_and_python_parity():

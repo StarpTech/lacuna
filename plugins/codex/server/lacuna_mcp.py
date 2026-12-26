@@ -13,6 +13,7 @@ false-positive memory (never storing or logging raw secrets).
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -22,10 +23,10 @@ import subprocess
 import sys
 import threading
 from typing import Any, Dict, List, Optional, Set, Tuple
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 SERVER_NAME = "lacuna"
-SERVER_VERSION = "1.5.0"
+SERVER_VERSION = "1.6.0"
 SUPPORTED_PROTOCOL_VERSION = "2025-06-18"
 
 MIN_SCAN_LENGTH = 4
@@ -474,31 +475,127 @@ def build_elicitation_message(
     return f"{headline}. How would you like to proceed?"
 
 
+_NON_TEXT_MCP_BLOCK_TYPES = frozenset({"image", "audio", "video", "resource_link"})
+_BINARY_MIME_PREFIXES = ("image/", "audio/", "video/", "font/")
+_BINARY_PROBE_LIMIT = 8192
+
+
+def is_binary_media_type(mime: Any) -> bool:
+    """Return True only for explicitly non-text media MIME types (images, audio, video, fonts, PDF).
+
+    Everything else (including `application/octet-stream` or omitted MIME on dotfiles like `.env`)
+    is decided by strict UTF-8 text decoding rather than a brittle MIME/extension whitelist.
+    """
+    if not isinstance(mime, str):
+        return False
+    base = mime.split(";", 1)[0].strip().lower()
+    if not base:
+        return False
+    if base == "application/pdf":
+        return True
+    return base.startswith(_BINARY_MIME_PREFIXES)
+
+
+def is_likely_text(val: Any) -> bool:
+    if not isinstance(val, str):
+        return False
+    sample = val[:_BINARY_PROBE_LIMIT]
+    if not sample:
+        return True
+    if "\x00" in sample:
+        return False
+    ctrl = sum(
+        1
+        for ch in sample
+        if ord(ch) < 32 and ch not in ("\t", "\n", "\x0b", "\x0c", "\r", "\x1b")
+    )
+    return (ctrl / len(sample)) <= 0.02
+
+
+def _decode_text_data_uri(uri: Any, fallback_mime: Any = None) -> str:
+    if not isinstance(uri, str) or not uri.startswith("data:"):
+        return ""
+    comma = uri.find(",")
+    if comma == -1:
+        return ""
+    meta = uri[5:comma]
+    payload = uri[comma + 1 :]
+    is_b64 = False
+    mime = ""
+    for part in (p.strip() for p in meta.split(";") if p.strip()):
+        if part.lower() == "base64":
+            is_b64 = True
+        elif not mime and "=" not in part:
+            mime = part
+    eff_mime = mime or (fallback_mime if isinstance(fallback_mime, str) and fallback_mime.strip() else "")
+    if is_binary_media_type(eff_mime):
+        return ""
+    try:
+        if is_b64:
+            text = base64.b64decode(payload).decode("utf-8", errors="strict")
+        else:
+            text = unquote(payload)
+    except Exception:
+        return ""
+    return text if is_likely_text(text) else ""
+
+
 def extract_tool_response_text(tool_response: Any) -> str:
     if tool_response is None:
         return ""
     if isinstance(tool_response, str):
-        return tool_response
+        return tool_response if is_likely_text(tool_response) else ""
     chunks: List[str] = []
+
+    def _append(text: str) -> None:
+        if is_likely_text(text) and len(text.strip()) >= MIN_SCAN_LENGTH and text not in chunks:
+            chunks.append(text)
 
     def _walk(val: Any, depth: int) -> None:
         if depth > 8 or len(chunks) >= 64 or val is None:
             return
         if isinstance(val, str):
-            if len(val.strip()) >= MIN_SCAN_LENGTH:
-                chunks.append(val)
+            _append(val)
             return
         if isinstance(val, list):
             for item in val:
                 _walk(item, depth + 1)
             return
         if isinstance(val, dict):
-            # Prefer explicit text blocks in MCP-shaped results
-            if val.get("type") == "text" and isinstance(val.get("text"), str):
-                if len(val["text"].strip()) >= MIN_SCAN_LENGTH:
-                    chunks.append(val["text"])
-                return
-            for v in val.values():
+            btype = val.get("type")
+            if isinstance(btype, str):
+                if btype in _NON_TEXT_MCP_BLOCK_TYPES:
+                    return
+                if btype == "text" and isinstance(val.get("text"), str):
+                    _append(val["text"])
+                    return
+                if btype == "resource" and isinstance(val.get("resource"), dict):
+                    res = val["resource"]
+                    if isinstance(res.get("text"), str) and not is_binary_media_type(
+                        res.get("mimeType")
+                    ):
+                        _append(res["text"])
+                    return
+                if btype == "file":
+                    mime = val.get("mime") or val.get("mimeType")
+                    if not is_binary_media_type(mime):
+                        decoded = _decode_text_data_uri(val.get("uri"), mime)
+                        if decoded:
+                            _append(decoded)
+                        elif isinstance(val.get("text"), str):
+                            _append(val["text"])
+                    return
+            for k, v in val.items():
+                if k in ("blob", "_meta"):
+                    continue
+                if k in ("structuredContent", "output") and isinstance(v, (dict, list)):
+                    try:
+                        serialized = json.dumps(v, indent=2, ensure_ascii=False)
+                    except Exception:
+                        serialized = ""
+                    if serialized:
+                        _append(serialized)
+                    continue
                 _walk(v, depth + 1)
 
     _walk(tool_response, 0)

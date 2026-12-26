@@ -67,20 +67,17 @@ class CharCNNFusion(nn.Module):
 
     def forward_with_byte_feats(self, char_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         # char_ids: (B, L, C) long in 0..256
-        bsz, seq_len, max_c = char_ids.shape
+        # Execute Conv1d weights as Conv2d(kernel=(1, k)) over (B, D, L, C) so ONNX Runtime runs
+        # a single N=B batched conv instead of N=B*L tiny 1D im2col loops (~6x faster, bit-exact).
         x = self.char_emb(char_ids)  # (B, L, C, D)
         valid = (char_ids != CHAR_PAD_ID).to(x.dtype).unsqueeze(-1)
-        x = (x * valid).reshape(bsz * seq_len, max_c, self.char_dim).transpose(1, 2)  # (B*L, D, C)
-        h3 = F.gelu(self.conv3(x))
-        h5 = F.gelu(self.conv5(x))
-        byte_feats = (
-            torch.cat([h3, h5], dim=1)
-            .transpose(1, 2)
-            .reshape(bsz, seq_len, max_c, self.char_dim * 2)
-        )
-        m3 = torch.max(h3, dim=-1).values
-        m5 = torch.max(h5, dim=-1).values
-        fused = self.norm(self.proj(torch.cat([m3, m5], dim=-1))).reshape(bsz, seq_len, -1)
+        x = (x * valid).permute(0, 3, 1, 2)  # (B, D, L, C)
+        h3 = F.gelu(F.conv2d(x, self.conv3.weight.unsqueeze(2), self.conv3.bias, padding=(0, 1)))
+        h5 = F.gelu(F.conv2d(x, self.conv5.weight.unsqueeze(2), self.conv5.bias, padding=(0, 2)))
+        byte_feats = torch.cat([h3, h5], dim=1).permute(0, 2, 3, 1)  # (B, L, C, 2*D)
+        m3 = torch.max(h3, dim=-1).values.transpose(1, 2)  # (B, L, D)
+        m5 = torch.max(h5, dim=-1).values.transpose(1, 2)  # (B, L, D)
+        fused = self.norm(self.proj(torch.cat([m3, m5], dim=-1)))
         has_char = (char_ids[:, :, 0] != CHAR_PAD_ID).to(fused.dtype).unsqueeze(-1)
         return fused * has_char * self.gate, byte_feats
 

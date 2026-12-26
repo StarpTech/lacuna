@@ -459,7 +459,7 @@ def test_codex_mcp_uses_fail_fast_block_mode_when_blocking(tmp_path):
 def test_codex_mcp_live_warm_rust_binary_if_built():
     """End-to-end live verification against the real compiled Rust `lacuna --serve` binary."""
     rs_bin = ROOT / "rust-cli" / "target" / "release" / "lacuna"
-    model_dir = ROOT / "checkpoints" / "v11_onnx"
+    model_dir = ROOT / "checkpoints" / "v12_onnx"
     if not rs_bin.exists() or not model_dir.exists():
         return
 
@@ -533,9 +533,29 @@ def test_codex_mcp_live_warm_rust_binary_if_built():
         )
         assert r5 == {}
 
+        # Contextual MCP structuredContent: preserves JSON keys so neural model redacts password twin only!
+        r6 = client.call_tool(
+            "guard_tool_output",
+            {
+                "tool_name": "mcp__config__read",
+                "tool_input": {},
+                "tool_response": {
+                    "content": [{"type": "text", "text": "Loaded deployment settings"}],
+                    "structuredContent": {
+                        "branch": "blue-falcon",
+                        "password": "blue-falcon",
+                    },
+                },
+                "session_id": "live",
+            },
+        )
+        assert r6["continue"] is False
+        assert '"branch": "blue-falcon"' in r6["stopReason"]
+        assert '"password": "<REDACTED_' in r6["stopReason"]
+
         status = client.call_tool("lacuna_status", {})["text"]
         assert "warm worker ready" in status
-        assert "5 scan(s)" in status
+        assert "6 scan(s)" in status
     finally:
         assert client.close() == 0
 
@@ -543,7 +563,7 @@ def test_codex_mcp_live_warm_rust_binary_if_built():
 def test_codex_mcp_identifies_line_and_safe_context_without_leaking_sibling_secrets():
     """Verify live Rust `lacuna --serve` identifies exact line & redacted context on BOTH prompt & tool call."""
     rs_bin = ROOT / "rust-cli" / "target" / "release" / "lacuna"
-    model_dir = ROOT / "checkpoints" / "v11_onnx"
+    model_dir = ROOT / "checkpoints" / "v12_onnx"
     if not rs_bin.exists() or not model_dir.exists():
         return
 
@@ -639,3 +659,128 @@ def test_codex_mcp_sends_shell_context_only_for_bash_tools(tmp_path):
         if "serve_context" in ln
     ]
     assert contexts == [None, None, "$ git rev-parse HEAD"]
+
+
+def test_codex_mcp_extracts_resource_and_structured_content_while_skipping_non_text_blocks(tmp_path):
+    """Verify MCP resource.text, structuredContent, and text data URIs are guarded while binary blocks are skipped."""
+    import base64
+
+    fake_bin, log_file = _write_fake_lacuna(tmp_path, support_serve=True)
+    client = McpClientHarness(
+        env_overrides={
+            "LACUNA_BINARY_PATH": str(fake_bin),
+            "LACUNA_CODEX_MODE": "redact",
+        },
+        supports_elicitation=False,
+    )
+    try:
+        client.initialize()
+
+        # 1. Pure non-text MCP response (image, audio, PDF blob, _meta) -> skipped (zero scans!)
+        r_bin = client.call_tool(
+            "guard_tool_output",
+            {
+                "tool_name": "mcp__docs__read_pdf",
+                "tool_response": {
+                    "content": [
+                        {"type": "image", "mimeType": "image/png", "data": "hunter2-image-bytes"},
+                        {"type": "audio", "mimeType": "audio/wav", "data": "hunter2-audio-bytes"},
+                        {
+                            "type": "resource",
+                            "resource": {
+                                "uri": "file:///spec.pdf",
+                                "mimeType": "application/pdf",
+                                "blob": "hunter2-pdf-blob",
+                            },
+                        },
+                        {
+                            "type": "file",
+                            "mime": "application/pdf",
+                            "uri": "data:application/pdf;base64,"
+                            + base64.b64encode(b"hunter2").decode("ascii"),
+                        },
+                        {
+                            "type": "file",
+                            "mime": "application/octet-stream",
+                            "uri": "data:application/octet-stream;base64,"
+                            + base64.b64encode(b"PK\x03\x04\x00\xffhunter2").decode("ascii"),
+                        },
+                    ],
+                    "_meta": {"trace": "hunter2-meta"},
+                },
+                "session_id": "mcp1",
+            },
+        )
+        assert r_bin == {}
+
+        # 2. UTF-8 dotfile labeled `application/octet-stream` is still decoded & redacted (no MIME whitelist!)
+        r_octet_text = client.call_tool(
+            "guard_tool_output",
+            {
+                "tool_name": "mcp__fs__read_file",
+                "tool_response": {
+                    "content": [
+                        {
+                            "type": "file",
+                            "mime": "application/octet-stream",
+                            "uri": "data:application/octet-stream;base64,"
+                            + base64.b64encode(b"DOTFILE_PASS=hunter2").decode("ascii"),
+                        }
+                    ]
+                },
+                "session_id": "mcp1",
+            },
+        )
+        assert r_octet_text["continue"] is False
+        assert "<REDACTED_GENERIC_PASSWORD_SECRET_1>" in r_octet_text["stopReason"]
+        assert "hunter2" not in r_octet_text["stopReason"]
+
+        # 3. MCP resource.text is scanned & redacted
+        r_res = client.call_tool(
+            "guard_tool_output",
+            {
+                "tool_name": "mcp__fs__read_resource",
+                "tool_response": {
+                    "content": [
+                        {
+                            "type": "resource",
+                            "resource": {
+                                "uri": "file:///repo/.env",
+                                "mimeType": "text/plain",
+                                "text": "DB_PASS=hunter2",
+                            },
+                        }
+                    ]
+                },
+                "session_id": "mcp1",
+            },
+        )
+        assert r_res["continue"] is False
+        assert "<REDACTED_GENERIC_PASSWORD_SECRET_1>" in r_res["stopReason"]
+        assert "hunter2" not in r_res["stopReason"]
+
+        # 4. MCP structuredContent alongside clean text block is scanned & redacted
+        r_struct = client.call_tool(
+            "guard_tool_output",
+            {
+                "tool_name": "mcp__vault__get_secret",
+                "tool_response": {
+                    "content": [{"type": "text", "text": "Fetched config"}],
+                    "structuredContent": {"password": "hunter2", "host": "db.internal"},
+                },
+                "session_id": "mcp1",
+            },
+        )
+        assert r_struct["continue"] is False
+        assert "<REDACTED_GENERIC_PASSWORD_SECRET_1>" in r_struct["stopReason"]
+        assert "hunter2" not in r_struct["stopReason"]
+    finally:
+        assert client.close() == 0
+
+    # Confirm the pure-binary call triggered zero scans (only 3 scans total: r_octet_text + r_res + r_struct)
+    scans = [
+        json.loads(ln)
+        for ln in log_file.read_text(encoding="utf-8").splitlines()
+        if "serve_mode" in ln
+    ]
+    assert len(scans) == 3

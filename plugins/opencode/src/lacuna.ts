@@ -4,6 +4,7 @@
 // (keeping a single persistent `lacuna --serve` worker warm in RAM for ~6-15 ms scans).
 
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process"
+import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
@@ -11,8 +12,99 @@ import { basename, join } from "node:path"
 export const MIN_SCAN_LENGTH = 4
 export const MAX_SCAN_CHARS = 150_000
 export const MAX_LEAF_SCANS = 24
+export const MAX_SCANNED_CACHE_PER_SESSION = 512
 export const INSTALL_CMD =
   "curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh"
+
+const NON_TEXT_BLOCK_TYPES = new Set(["image", "audio", "video", "resource_link"])
+const BINARY_MIME_PREFIXES = ["image/", "audio/", "video/", "font/"]
+const BINARY_PROBE_LIMIT = 8192
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true })
+
+/**
+ * Return true only for explicitly non-text media MIME types (images, audio, video,
+ * fonts, PDF). Everything else—including `application/octet-stream` or empty MIME
+ * on dotfiles like `.env`—is decided by strict UTF-8 text decoding instead of a
+ * fragile extension or MIME whitelist.
+ */
+export function isBinaryMediaType(mime: unknown): boolean {
+  if (typeof mime !== "string") return false
+  const base = mime.split(";")[0].trim().toLowerCase()
+  if (!base) return false
+  if (base === "application/pdf") return true
+  return BINARY_MIME_PREFIXES.some((prefix) => base.startsWith(prefix))
+}
+
+export function isLikelyText(value: unknown): value is string {
+  if (typeof value !== "string") return false
+  const limit = Math.min(value.length, BINARY_PROBE_LIMIT)
+  let ctrl = 0
+  for (let i = 0; i < limit; i += 1) {
+    const c = value.charCodeAt(i)
+    if (c === 0) return false
+    if (c < 32 && c !== 9 && c !== 10 && c !== 11 && c !== 12 && c !== 13 && c !== 27) {
+      ctrl += 1
+    }
+  }
+  return limit === 0 || ctrl / limit <= 0.02
+}
+
+export function decodeUtf8Text(bytes: Uint8Array): string | null {
+  try {
+    const text = UTF8_DECODER.decode(bytes)
+    return isLikelyText(text) ? text : null
+  } catch {
+    return null
+  }
+}
+
+export function parseTextDataUri(
+  uri: string,
+): { mime: string; isBase64: boolean; text: string } | null {
+  if (!uri.startsWith("data:")) return null
+  const comma = uri.indexOf(",")
+  if (comma === -1) return null
+  const meta = uri.slice(5, comma)
+  const payload = uri.slice(comma + 1)
+  const parts = meta
+    .split(";")
+    .map((p) => p.trim())
+    .filter(Boolean)
+  let isBase64 = false
+  let mime = ""
+  for (const p of parts) {
+    if (p.toLowerCase() === "base64") {
+      isBase64 = true
+    } else if (!mime && !p.includes("=")) {
+      mime = p
+    }
+  }
+  const effectiveMime = mime || "text/plain"
+  if (isBinaryMediaType(effectiveMime)) return null
+  try {
+    const text = isBase64
+      ? decodeUtf8Text(Buffer.from(payload, "base64"))
+      : (() => {
+          const decoded = decodeURIComponent(payload)
+          return isLikelyText(decoded) ? decoded : null
+        })()
+    if (text === null) return null
+    return { mime: effectiveMime, isBase64, text }
+  } catch {
+    return null
+  }
+}
+
+export function encodeTextDataUri(mime: string, isBase64: boolean, text: string): string {
+  if (isBase64) {
+    return `data:${mime};base64,${Buffer.from(text, "utf8").toString("base64")}`
+  }
+  return `data:${mime},${encodeURIComponent(text)}`
+}
+
+function hashText(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex")
+}
 
 export type GuardMode = "ask" | "redact" | "block"
 export type HeadlessAction = "block" | "redact"
@@ -748,26 +840,106 @@ export async function describeToolTarget(
   return `${name} output`
 }
 
+function safeJsonStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") return ""
+  try {
+    const text = JSON.stringify(value, null, 2)
+    return isLikelyText(text) ? text : ""
+  } catch {
+    return ""
+  }
+}
+
+function extractContentBlockText(block: unknown): string {
+  if (!block || typeof block !== "object") return ""
+  const rec = block as Record<string, unknown>
+  if (rec.type === "text" && isLikelyText(rec.text)) {
+    return rec.text
+  }
+  if (rec.type === "resource" && rec.resource && typeof rec.resource === "object") {
+    const res = rec.resource as Record<string, unknown>
+    if (isLikelyText(res.text) && !isBinaryMediaType(res.mimeType)) {
+      return res.text
+    }
+    return ""
+  }
+  if (rec.type === "file" && !isBinaryMediaType(rec.mime) && typeof rec.uri === "string") {
+    const parsed = parseTextDataUri(rec.uri)
+    return parsed ? parsed.text : ""
+  }
+  return ""
+}
+
+function appendUniqueText(acc: string[], text: string): void {
+  if (!isLikelyText(text) || text.trim().length < MIN_SCAN_LENGTH) return
+  if (!acc.includes(text)) acc.push(text)
+}
+
 export function extractToolResultText(result: unknown): string {
   if (!result) return ""
-  if (typeof result === "string") return result
+  if (typeof result === "string") return isLikelyText(result) ? result : ""
   if (typeof result !== "object") return ""
+
+  if (Array.isArray(result)) {
+    const parts: string[] = []
+    for (const item of result) {
+      const t = extractContentBlockText(item)
+      if (t) {
+        appendUniqueText(parts, t)
+      } else {
+        collectStrings(item, parts, 0)
+      }
+    }
+    return parts.join("\n")
+  }
+
   const rec = result as Record<string, unknown>
   const parts: string[] = []
-  if (typeof rec.content === "string") {
-    parts.push(rec.content)
-  } else if (Array.isArray(rec.content)) {
-    for (const item of rec.content) {
-      if (item && typeof item === "object" && (item as Record<string, unknown>).type === "text") {
-        const t = (item as Record<string, unknown>).text
-        if (typeof t === "string") parts.push(t)
+  let hasKnownPayloadField = false
+
+  if (rec.content !== undefined) {
+    hasKnownPayloadField = true
+    if (typeof rec.content === "string") {
+      if (isLikelyText(rec.content)) parts.push(rec.content)
+    } else if (Array.isArray(rec.content)) {
+      for (const item of rec.content) {
+        const t = extractContentBlockText(item)
+        if (t) parts.push(t)
       }
     }
   }
-  if (parts.length > 0) return parts.join("\n")
-  if (typeof rec.output === "string") return rec.output
+
   if (rec.output !== undefined) {
-    collectStrings(rec.output, parts, 0)
+    hasKnownPayloadField = true
+    if (typeof rec.output === "string") {
+      appendUniqueText(parts, rec.output)
+    } else if (rec.output !== null && typeof rec.output === "object") {
+      const serialized = safeJsonStringify(rec.output)
+      if (serialized) appendUniqueText(parts, serialized)
+    }
+  }
+
+  if (rec.structuredContent !== undefined) {
+    hasKnownPayloadField = true
+    if (typeof rec.structuredContent === "string") {
+      appendUniqueText(parts, rec.structuredContent)
+    } else if (rec.structuredContent !== null && typeof rec.structuredContent === "object") {
+      const serialized = safeJsonStringify(rec.structuredContent)
+      if (serialized) appendUniqueText(parts, serialized)
+    }
+  }
+
+  if (Array.isArray(rec.serverContent)) {
+    hasKnownPayloadField = true
+    for (const item of rec.serverContent) {
+      const t = extractContentBlockText(item)
+      if (t) appendUniqueText(parts, t)
+    }
+  }
+
+  if (parts.length > 0) return parts.join("\n")
+  if (!hasKnownPayloadField) {
+    collectStrings(rec, parts, 0)
     return parts.join("\n")
   }
   return ""
@@ -776,7 +948,7 @@ export function extractToolResultText(result: unknown): string {
 function collectStrings(val: unknown, acc: string[], depth: number): void {
   if (depth > 8 || acc.length >= 64 || val == null) return
   if (typeof val === "string") {
-    if (val.trim().length >= MIN_SCAN_LENGTH) acc.push(val)
+    if (isLikelyText(val) && val.trim().length >= MIN_SCAN_LENGTH) acc.push(val)
     return
   }
   if (Array.isArray(val)) {
@@ -784,9 +956,84 @@ function collectStrings(val: unknown, acc: string[], depth: number): void {
     return
   }
   if (typeof val === "object") {
-    for (const v of Object.values(val as Record<string, unknown>)) {
+    const rec = val as Record<string, unknown>
+    if (typeof rec.type === "string") {
+      if (NON_TEXT_BLOCK_TYPES.has(rec.type)) return
+      if (rec.type === "text" || rec.type === "resource" || rec.type === "file") {
+        const t = extractContentBlockText(rec)
+        if (t.trim().length >= MIN_SCAN_LENGTH) acc.push(t)
+        return
+      }
+    }
+    for (const [k, v] of Object.entries(rec)) {
+      if (k === "blob" || k === "_meta" || (depth === 0 && k === "metadata")) continue
+      if (k === "structuredContent" && v !== null && typeof v === "object") {
+        const serialized = safeJsonStringify(v)
+        if (serialized.trim().length >= MIN_SCAN_LENGTH) acc.push(serialized)
+        continue
+      }
       collectStrings(v, acc, depth + 1)
     }
+  }
+}
+
+async function redactStringLeaf(
+  client: WarmLacunaClient,
+  value: string,
+  initialScan: ScanResult,
+  initialText: string,
+  allowedHashes: Set<string>,
+  budget: { remaining: number; changed: boolean },
+  context?: string,
+): Promise<string> {
+  if (!isLikelyText(value) || value.trim().length < MIN_SCAN_LENGTH) return value
+  if (value === initialText) {
+    if (initialScan.sanitizedText !== value) {
+      budget.changed = true
+      return initialScan.sanitizedText
+    }
+    return value
+  }
+  if (budget.remaining <= 0) return value
+  budget.remaining -= 1
+  const s = await client.scan(value, true, "redact", context)
+  if (s) {
+    const { shouldAct } = filterSessionAllowed(s, allowedHashes)
+    if (shouldAct && s.sanitizedText !== value) {
+      budget.changed = true
+      return s.sanitizedText
+    }
+  }
+  return value
+}
+
+async function redactJsonObject(
+  client: WarmLacunaClient,
+  value: unknown,
+  initialScan: ScanResult,
+  initialText: string,
+  allowedHashes: Set<string>,
+  budget: { remaining: number; changed: boolean; failed?: boolean },
+  context?: string,
+): Promise<unknown> {
+  const rawJson = safeJsonStringify(value)
+  if (!rawJson || rawJson.trim().length < MIN_SCAN_LENGTH) return value
+  const sanitized = await redactStringLeaf(
+    client,
+    rawJson,
+    initialScan,
+    initialText,
+    allowedHashes,
+    budget,
+    context,
+  )
+  if (sanitized === rawJson) return value
+  try {
+    return JSON.parse(sanitized)
+  } catch {
+    // Redacted JSON failed to parse -> fail closed so caller withholds instead of leaking raw value
+    budget.failed = true
+    return value
   }
 }
 
@@ -796,31 +1043,13 @@ export async function redactStructuredValue(
   initialScan: ScanResult,
   initialText: string,
   allowedHashes: Set<string>,
-  budget: { remaining: number; changed: boolean },
+  budget: { remaining: number; changed: boolean; failed?: boolean },
   depth = 0,
   context?: string,
 ): Promise<unknown> {
   if (depth > 8 || value == null) return value
   if (typeof value === "string") {
-    if (value.trim().length < MIN_SCAN_LENGTH) return value
-    if (value === initialText) {
-      if (initialScan.sanitizedText !== value) {
-        budget.changed = true
-        return initialScan.sanitizedText
-      }
-      return value
-    }
-    if (budget.remaining <= 0) return value
-    budget.remaining -= 1
-    const s = await client.scan(value, true, "redact", context)
-    if (s) {
-      const { shouldAct } = filterSessionAllowed(s, allowedHashes)
-      if (shouldAct && s.sanitizedText !== value) {
-        budget.changed = true
-        return s.sanitizedText
-      }
-    }
-    return value
+    return redactStringLeaf(client, value, initialScan, initialText, allowedHashes, budget, context)
   }
   if (Array.isArray(value)) {
     const out: unknown[] = []
@@ -841,8 +1070,70 @@ export async function redactStructuredValue(
     return out
   }
   if (typeof value === "object") {
+    const rec = value as Record<string, unknown>
+    if (typeof rec.type === "string") {
+      if (NON_TEXT_BLOCK_TYPES.has(rec.type)) return value
+      if (rec.type === "resource" && rec.resource && typeof rec.resource === "object") {
+        const res = rec.resource as Record<string, unknown>
+        if (isLikelyText(res.text) && !isBinaryMediaType(res.mimeType)) {
+          const nextText = await redactStringLeaf(
+            client,
+            res.text,
+            initialScan,
+            initialText,
+            allowedHashes,
+            budget,
+            context,
+          )
+          if (nextText !== res.text) {
+            return { ...rec, resource: { ...res, text: nextText } }
+          }
+        }
+        return value
+      }
+      if (rec.type === "file") {
+        if (!isBinaryMediaType(rec.mime) && typeof rec.uri === "string") {
+          const parsed = parseTextDataUri(rec.uri)
+          if (parsed) {
+            const nextText = await redactStringLeaf(
+              client,
+              parsed.text,
+              initialScan,
+              initialText,
+              allowedHashes,
+              budget,
+              context,
+            )
+            if (nextText !== parsed.text) {
+              return { ...rec, uri: encodeTextDataUri(parsed.mime, parsed.isBase64, nextText) }
+            }
+          }
+        }
+        return value
+      }
+    }
     const copy: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    for (const [k, v] of Object.entries(rec)) {
+      if (k === "blob" || k === "_meta" || (depth === 0 && k === "metadata")) {
+        copy[k] = v
+        continue
+      }
+      if (
+        (k === "structuredContent" || (depth === 0 && k === "output")) &&
+        v !== null &&
+        typeof v === "object"
+      ) {
+        copy[k] = await redactJsonObject(
+          client,
+          v,
+          initialScan,
+          initialText,
+          allowedHashes,
+          budget,
+          context,
+        )
+        continue
+      }
       copy[k] = await redactStructuredValue(
         client,
         v,
@@ -887,6 +1178,11 @@ export class LacunaGuardController {
   readonly client: WarmLacunaClient
 
   private readonly allowedBySession = new Map<string, Set<string>>()
+  private readonly contextDecisionsBySession = new Map<
+    string,
+    Map<string, { action: "allow" } | { action: "redact" | "block"; text: string }>
+  >()
+  private readonly recentAttachmentsBySession = new Map<string, string[]>()
   private readonly uiClients = new Map<string, { surface: string; seenAt: number }>()
   private readonly pendingReviews = new Map<
     string,
@@ -955,6 +1251,80 @@ export class LacunaGuardController {
       this.allowedBySession.set(key, set)
     }
     return set
+  }
+
+  private sessionContextCache(
+    sessionID: string,
+  ): Map<string, { action: "allow" } | { action: "redact" | "block"; text: string }> {
+    const key = sessionID || "default"
+    let map = this.contextDecisionsBySession.get(key)
+    if (!map) {
+      map = new Map()
+      this.contextDecisionsBySession.set(key, map)
+    }
+    return map
+  }
+
+  private cacheContextDecision(
+    sessionID: string,
+    rawText: string,
+    decision: { action: "allow" } | { action: "redact" | "block"; text: string },
+  ): void {
+    if (!rawText || rawText.trim().length < MIN_SCAN_LENGTH) return
+    const cache = this.sessionContextCache(sessionID)
+    const digest = hashText(rawText)
+    if (!cache.has(digest) && cache.size >= MAX_SCANNED_CACHE_PER_SESSION) {
+      const oldest = cache.keys().next().value
+      if (oldest !== undefined) cache.delete(oldest)
+    }
+    cache.set(digest, decision)
+  }
+
+  private markContextClean(sessionID: string, text: string): void {
+    this.cacheContextDecision(sessionID, text, { action: "allow" })
+  }
+
+  private getContextDecision(
+    sessionID: string,
+    digest: string,
+  ): { action: "allow" } | { action: "redact" | "block"; text: string } | undefined {
+    return this.contextDecisionsBySession.get(sessionID || "default")?.get(digest)
+  }
+
+  /**
+   * Record display names of files attached/mentioned on a prompt (never reads disk or stores raw data)
+   * so interactive reviews in `session.hook("context")` can name the attached file clearly.
+   */
+  recordPromptAttachments(sessionID: string, files: unknown): void {
+    const key = sessionID || "default"
+    if (!Array.isArray(files) || files.length === 0) {
+      this.recentAttachmentsBySession.delete(key)
+      return
+    }
+    const labels: string[] = []
+    for (const item of files) {
+      if (!item || typeof item !== "object") continue
+      const rec = item as Record<string, unknown>
+      let label = ""
+      if (typeof rec.name === "string" && rec.name.trim()) {
+        label = shortPath(rec.name.trim())
+      } else if (
+        rec.mention &&
+        typeof rec.mention === "object" &&
+        typeof (rec.mention as Record<string, unknown>).text === "string"
+      ) {
+        label = shortPath(String((rec.mention as Record<string, unknown>).text).replace(/^@/, "").trim())
+      } else if (typeof rec.uri === "string" && rec.uri.trim() && !rec.uri.startsWith("data:")) {
+        const cleaned = rec.uri.replace(/^file:\/\//i, "").split("?")[0]
+        label = shortPath(cleaned)
+      }
+      if (label && !labels.includes(label)) labels.push(label)
+    }
+    if (labels.length > 0) {
+      this.recentAttachmentsBySession.set(key, labels)
+    } else {
+      this.recentAttachmentsBySession.delete(key)
+    }
   }
 
   registerUi(clientId: string, surface: string): GuardStatusPayload {
@@ -1123,6 +1493,13 @@ export class LacunaGuardController {
     }
     if (patch.resetFalsePositives === true) {
       this.allowedBySession.clear()
+      // Clear cached "allow" decisions so previously FP-approved attachments are re-checked,
+      // while preserving explicit prior redact/block decisions on older turns.
+      for (const map of this.contextDecisionsBySession.values()) {
+        for (const [k, v] of map.entries()) {
+          if (v.action === "allow") map.delete(k)
+        }
+      }
     }
     this.emitStatus()
     return this.getStatus()
@@ -1168,6 +1545,7 @@ export class LacunaGuardController {
       }
     }
     if (!shouldAct) {
+      this.markContextClean(sessionID, text)
       this.emitStatus()
       return { action: "allow", text, summary: "" }
     }
@@ -1198,12 +1576,14 @@ export class LacunaGuardController {
 
     if (decision === "allow") {
       rememberAllowedFindings(activeFindings, allowlist)
+      this.markContextClean(sessionID, text)
       this.stats.falsePositivesAllowed += 1
       this.emitStatus()
       return { action: "allow", text, summary }
     }
 
     if (decision === "redact" && hasSpans) {
+      this.markContextClean(sessionID, scan.sanitizedText)
       this.stats.redacted += 1
       this.emitStatus()
       return { action: "redact", text: scan.sanitizedText, summary }
@@ -1314,7 +1694,7 @@ export class LacunaGuardController {
         this.emitStatus()
         return { action: "redact", summary, updatedResult: scan.sanitizedText }
       }
-      const budget = { remaining: MAX_LEAF_SCANS, changed: false }
+      const budget = { remaining: MAX_LEAF_SCANS, changed: false, failed: false }
       const redacted = await redactStructuredValue(
         this.client,
         result,
@@ -1325,7 +1705,7 @@ export class LacunaGuardController {
         0,
         shellCtx,
       )
-      if (budget.changed) {
+      if (budget.changed && !budget.failed) {
         this.stats.redacted += 1
         this.emitStatus()
         return { action: "redact", summary, updatedResult: redacted }
@@ -1343,6 +1723,307 @@ export class LacunaGuardController {
     }
   }
 
+  private async evaluateAttachmentText(
+    sessionID: string,
+    text: string,
+    target: string,
+  ): Promise<{
+    action: ReviewDecision
+    text: string
+    summary: string
+    withholdMessage: string
+  }> {
+    const scanMode: "block" | "redact" =
+      this.mode === "block" ||
+      (this.mode === "ask" && !this.hasInteractiveUi() && this.headlessAction === "block")
+        ? "block"
+        : "redact"
+    let scan: ScanResult | null
+    try {
+      scan = await this.client.scan(text, true, scanMode)
+    } catch {
+      this.emitStatus()
+      return { action: "allow", text, summary: "", withholdMessage: "" }
+    }
+    if (!scan) {
+      return { action: "allow", text, summary: "", withholdMessage: "" }
+    }
+    this.stats.toolsScanned += 1
+    const allowlist = this.sessionAllowlist(sessionID)
+    let { activeFindings, shouldAct } = filterSessionAllowed(scan, allowlist)
+    if (!shouldAct && scanMode === "block" && scan.action !== "allow" && text.length > 1500) {
+      const fullScan = await this.client.scan(text, false, "redact")
+      if (fullScan) {
+        scan = fullScan
+        ;({ activeFindings, shouldAct } = filterSessionAllowed(scan, allowlist))
+      }
+    }
+    if (!shouldAct) {
+      this.emitStatus()
+      return { action: "allow", text, summary: "", withholdMessage: "" }
+    }
+
+    this.stats.secretsDetected += Math.max(1, activeFindings.length)
+    const summary = summarizeFindings(activeFindings)
+    const previewOpts = { alwaysShowLine: true }
+    const hasSpans = scan.sanitizedText !== text
+
+    let decision: ReviewDecision = this.mode === "ask" ? this.headlessAction : this.mode
+    if (this.mode === "ask" && this.hasInteractiveUi()) {
+      const requestId = `lacuna-req-${this.nextReviewId++}`
+      const findings = buildFindingPreviews(text, scan.findings, activeFindings, {
+        ...previewOpts,
+        maxItems: 5,
+      })
+      decision = await this.askInteractiveUi({
+        requestId,
+        sessionID,
+        kind: "tool",
+        target,
+        summary,
+        message: buildReviewMessage(target, activeFindings, text, scan.findings, previewOpts),
+        hasSpans,
+        findings,
+        totalFindings: Math.max(activeFindings.length, findings.length),
+      })
+    }
+
+    if (decision === "allow") {
+      rememberAllowedFindings(activeFindings, allowlist)
+      this.stats.falsePositivesAllowed += 1
+      this.emitStatus()
+      return { action: "allow", text, summary, withholdMessage: "" }
+    }
+
+    if (decision === "redact" && hasSpans) {
+      this.stats.redacted += 1
+      this.emitStatus()
+      return { action: "redact", text: scan.sanitizedText, summary, withholdMessage: "" }
+    }
+
+    this.stats.blocked += 1
+    this.emitStatus()
+    const previews = formatFindingPreviews(text, scan.findings, activeFindings, previewOpts)
+    const detail = previews ? `\n${previews}` : ""
+    return {
+      action: "block",
+      text,
+      summary,
+      withholdMessage: `Lacuna withheld ${target} before inference (${summary}).${detail}`,
+    }
+  }
+
+  /**
+   * Guard resolved `@file` mentions and text file attachments inside `session.hook("context")`
+   * (`event.messages`) right before the LLM request leaves the machine.
+   * Strictly skips non-text media formats (images, audio, video, PDFs, binary files) and uses a
+   * per-session SHA-256 cache so already-scanned prompts and prior turns add zero extra scans.
+   */
+  async evaluateContextMessages(sessionID: string, messages: unknown): Promise<boolean> {
+    if (!this.enabled || !Array.isArray(messages)) return false
+    const key = sessionID || "default"
+    const recentFiles = this.recentAttachmentsBySession.get(key)
+    let mutated = false
+
+    for (let i = 0; i < messages.length; i += 1) {
+      const msg = messages[i]
+      if (!msg || typeof msg !== "object") continue
+      const msgRec = msg as Record<string, unknown>
+      if (msgRec.role !== "user" || !Array.isArray(msgRec.content)) continue
+
+      let msgChanged = false
+      const nextContent = msgRec.content.slice()
+
+      for (let j = 0; j < nextContent.length; j += 1) {
+        const part = nextContent[j]
+        if (!part || typeof part !== "object") continue
+        const partRec = part as Record<string, unknown>
+
+        if (partRec.type === "text" && isLikelyText(partRec.text)) {
+          const text = partRec.text
+          if (text.trim().length < MIN_SCAN_LENGTH) continue
+          const digest = hashText(text)
+          const cached = this.getContextDecision(sessionID, digest)
+          if (cached) {
+            if (cached.action !== "allow") {
+              nextContent[j] = { ...partRec, text: cached.text }
+              msgChanged = true
+            }
+            continue
+          }
+
+          const fileHint = recentFiles && recentFiles.length === 1 ? recentFiles[0] : ""
+          const target = fileHint ? `attached file (${fileHint})` : "attached context"
+          const verdict = await this.evaluateAttachmentText(sessionID, text, target)
+          if (verdict.action === "allow") {
+            this.markContextClean(sessionID, text)
+          } else if (verdict.action === "redact") {
+            nextContent[j] = { ...partRec, text: verdict.text }
+            this.cacheContextDecision(sessionID, text, { action: "redact", text: verdict.text })
+            this.markContextClean(sessionID, verdict.text)
+            msgChanged = true
+          } else {
+            nextContent[j] = { ...partRec, text: verdict.withholdMessage }
+            this.cacheContextDecision(sessionID, text, {
+              action: "block",
+              text: verdict.withholdMessage,
+            })
+            this.markContextClean(sessionID, verdict.withholdMessage)
+            msgChanged = true
+          }
+          continue
+        }
+
+        if (partRec.type === "media" && partRec.media && typeof partRec.media === "object") {
+          const mediaObj = partRec.media as Record<string, unknown>
+          const source = mediaObj.source
+          if (!source || typeof source !== "object") continue
+          const srcRec = source as Record<string, unknown>
+          if (
+            (srcRec.type !== "bytes" && srcRec.type !== "base64") ||
+            isBinaryMediaType(srcRec.mediaType)
+          ) {
+            continue
+          }
+
+          let decoded: string | null = null
+          if (srcRec.type === "bytes" && srcRec.data instanceof Uint8Array) {
+            decoded = decodeUtf8Text(srcRec.data)
+          } else if (srcRec.type === "base64" && typeof srcRec.data === "string") {
+            try {
+              decoded = decodeUtf8Text(Buffer.from(srcRec.data, "base64"))
+            } catch {
+              decoded = null
+            }
+          }
+          if (decoded === null || decoded.trim().length < MIN_SCAN_LENGTH) continue
+
+          const digest = hashText(decoded)
+          const cached = this.getContextDecision(sessionID, digest)
+          if (cached) {
+            if (cached.action === "redact") {
+              const nextData =
+                srcRec.type === "bytes"
+                  ? new Uint8Array(Buffer.from(cached.text, "utf8"))
+                  : Buffer.from(cached.text, "utf8").toString("base64")
+              nextContent[j] = {
+                ...partRec,
+                media: {
+                  ...mediaObj,
+                  source: { ...srcRec, data: nextData },
+                },
+              }
+              msgChanged = true
+            } else if (cached.action === "block") {
+              nextContent[j] = { type: "text", text: cached.text }
+              msgChanged = true
+            }
+            continue
+          }
+
+          const fname =
+            typeof partRec.filename === "string" && partRec.filename.trim()
+              ? shortPath(partRec.filename.trim())
+              : recentFiles && recentFiles.length === 1
+                ? recentFiles[0]
+                : ""
+          const target = fname ? `attached file (${fname})` : "attached text file"
+          const verdict = await this.evaluateAttachmentText(sessionID, decoded, target)
+          if (verdict.action === "allow") {
+            this.markContextClean(sessionID, decoded)
+          } else if (verdict.action === "redact") {
+            const nextData =
+              srcRec.type === "bytes"
+                ? new Uint8Array(Buffer.from(verdict.text, "utf8"))
+                : Buffer.from(verdict.text, "utf8").toString("base64")
+            nextContent[j] = {
+              ...partRec,
+              media: {
+                ...mediaObj,
+                source: { ...srcRec, data: nextData },
+              },
+            }
+            this.cacheContextDecision(sessionID, decoded, { action: "redact", text: verdict.text })
+            this.markContextClean(sessionID, verdict.text)
+            msgChanged = true
+          } else {
+            nextContent[j] = { type: "text", text: verdict.withholdMessage }
+            this.cacheContextDecision(sessionID, decoded, {
+              action: "block",
+              text: verdict.withholdMessage,
+            })
+            this.markContextClean(sessionID, verdict.withholdMessage)
+            msgChanged = true
+          }
+          continue
+        }
+
+        if (
+          partRec.type === "file" &&
+          !isBinaryMediaType(partRec.mime ?? partRec.mimeType) &&
+          typeof partRec.uri === "string"
+        ) {
+          const parsed = parseTextDataUri(partRec.uri)
+          if (!parsed || parsed.text.trim().length < MIN_SCAN_LENGTH) continue
+          const digest = hashText(parsed.text)
+          const cached = this.getContextDecision(sessionID, digest)
+          if (cached) {
+            if (cached.action === "redact") {
+              nextContent[j] = {
+                ...partRec,
+                uri: encodeTextDataUri(parsed.mime, parsed.isBase64, cached.text),
+              }
+              msgChanged = true
+            } else if (cached.action === "block") {
+              nextContent[j] = { type: "text", text: cached.text }
+              msgChanged = true
+            }
+            continue
+          }
+
+          const fname =
+            typeof partRec.name === "string" && partRec.name.trim()
+              ? shortPath(partRec.name.trim())
+              : recentFiles && recentFiles.length === 1
+                ? recentFiles[0]
+                : ""
+          const target = fname ? `attached file (${fname})` : "attached text file"
+          const verdict = await this.evaluateAttachmentText(sessionID, parsed.text, target)
+          if (verdict.action === "allow") {
+            this.markContextClean(sessionID, parsed.text)
+          } else if (verdict.action === "redact") {
+            nextContent[j] = {
+              ...partRec,
+              uri: encodeTextDataUri(parsed.mime, parsed.isBase64, verdict.text),
+            }
+            this.cacheContextDecision(sessionID, parsed.text, {
+              action: "redact",
+              text: verdict.text,
+            })
+            this.markContextClean(sessionID, verdict.text)
+            msgChanged = true
+          } else {
+            nextContent[j] = { type: "text", text: verdict.withholdMessage }
+            this.cacheContextDecision(sessionID, parsed.text, {
+              action: "block",
+              text: verdict.withholdMessage,
+            })
+            this.markContextClean(sessionID, verdict.withholdMessage)
+            msgChanged = true
+          }
+        }
+      }
+
+      if (msgChanged) {
+        messages[i] = { ...msgRec, content: nextContent }
+        mutated = true
+      }
+    }
+
+    this.recentAttachmentsBySession.delete(key)
+    return mutated
+  }
+
   close(): void {
     for (const entry of this.pendingReviews.values()) {
       if (entry.timer) clearTimeout(entry.timer)
@@ -1350,6 +2031,8 @@ export class LacunaGuardController {
     }
     this.pendingReviews.clear()
     this.messageReviews.clear()
+    this.contextDecisionsBySession.clear()
+    this.recentAttachmentsBySession.clear()
     this.client.close()
   }
 }

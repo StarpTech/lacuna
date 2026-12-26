@@ -170,7 +170,7 @@ jobs:
             - **Linux x86_64** (`x86_64-unknown-linux-gnu`)
             - **Linux ARM64** (`aarch64-unknown-linux-gnu`)
 
-            Both the binary and the v11 `mmBERT-base` outlier-safe QAT INT8 ONNX model bundle (hosted on Hugging Face [`leverage-computer/lacuna`](https://huggingface.co/leverage-computer/lacuna), pinned `v11` revision with `reduce_range=True`, FP32 outlier preservation for cross-CPU x86_64 AVX2/VNNI & ARM64 parity, `0.75` 0-span rubric gating, validation-NLL temperature calibration, and Gen 20 public + agent-session LwF-QAT soup training) are SHA-256 verified during installation.
+            Both the binary and the v12 `mmBERT-base` outlier-safe QAT INT8 ONNX model bundle (hosted on Hugging Face [`leverage-computer/lacuna`](https://huggingface.co/leverage-computer/lacuna), pinned `v12` revision with `reduce_range=True`, FP32 outlier preservation for cross-CPU x86_64 AVX2/VNNI & ARM64 parity, bit-exact `CharCNNFusion` `Conv2d` + 66 GeGLU/RoPE half-`Split` ONNX graph cleanup pruning 1,012 dead nodes, progressive-wave fail-fast `BLOCK` scheduling, `0.75` 0-span rubric gating, validation-NLL temperature calibration, and Gen 20 public + agent-session LwF-QAT soup training) are SHA-256 verified during installation.
           files: |
             release-assets/*.tar.gz
             release-assets/checksums.txt

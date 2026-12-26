@@ -49,10 +49,12 @@ export default Plugin.define({
 
     // 1. Guard incoming user prompts BEFORE attachment/skill resolution & model dispatch
     const promptHook = await ctx.session.hook("prompt", async (event) => {
+      const sid = String(event.sessionID)
+      guard.recordPromptAttachments(sid, event.prompt?.files)
       const text = typeof event.prompt?.text === "string" ? event.prompt.text : ""
       if (!text) return
       const messageID = typeof event.messageID === "string" ? event.messageID : undefined
-      const verdict = await guard.evaluatePrompt(String(event.sessionID), text, messageID)
+      const verdict = await guard.evaluatePrompt(sid, text, messageID)
       if (verdict.action === "redact") {
         event.prompt.text = verdict.text
         return
@@ -62,7 +64,6 @@ export default Plugin.define({
         // which causes OpenCode Desktop's outbox to retry "Waiting to send..." indefinitely).
         // Instead, overwrite the prompt text so zero raw secrets are ever stored or sent,
         // and interrupt the session turn inside the `context` hook before model dispatch.
-        const sid = String(event.sessionID)
         event.prompt.text =
           verdict.reason ||
           `Lacuna blocked your prompt before inference (${verdict.summary}). No secret was sent.`
@@ -70,15 +71,18 @@ export default Plugin.define({
       }
     })
 
-    // 1b. Interrupt turns for blocked prompts BEFORE any LLM HTTP request leaves the machine
+    // 1b. Interrupt turns for blocked prompts & guard resolved @file / text attachments BEFORE any LLM HTTP request
     const contextHook = await ctx.session.hook("context", async (event) => {
       const sid = String(event.sessionID)
       const expiresAt = blockedSessions.get(sid)
-      if (expiresAt === undefined) return
-      blockedSessions.delete(sid)
-      if (Date.now() <= expiresAt) {
-        await ctx.session.interrupt({ sessionID: sid }).catch(() => {})
+      if (expiresAt !== undefined) {
+        blockedSessions.delete(sid)
+        if (Date.now() <= expiresAt) {
+          await ctx.session.interrupt({ sessionID: sid }).catch(() => {})
+          return
+        }
       }
+      await guard.evaluateContextMessages(sid, event.messages)
     })
 
     // 2. Guard tool outputs (Read, Bash, Grep, WebFetch, MCP tools) BEFORE they reach the model

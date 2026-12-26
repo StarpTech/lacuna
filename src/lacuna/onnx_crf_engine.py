@@ -63,19 +63,19 @@ def _default_intra_threads() -> int:
             pass
     return min(6, os.cpu_count() or 4)
 
-# Default Hugging Face Hub repository & pinned v11 revision for zero-config auto-download.
+# Default Hugging Face Hub repository & pinned v12 revision for zero-config auto-download.
 # Overridable via LACUNA_HF_REPO / LACUNA_HF_REVISION env vars.
 DEFAULT_HF_REPO = os.environ.get("LACUNA_HF_REPO", "leverage-computer/lacuna")
-DEFAULT_HF_REVISION = os.environ.get("LACUNA_HF_REVISION", "59889c5613250dce2aaf13bd5d0b1c6be8e93f0c")
+DEFAULT_HF_REVISION = os.environ.get("LACUNA_HF_REVISION", "6bf2c39e62e8e04832aeeb643d1f7123837e4b91")
 
 
 def default_cache_dir() -> Path:
     base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    return base / "lacuna" / "v11_onnx"
+    return base / "lacuna" / "v12_onnx"
 
 
 def default_onnx_bundle_dir() -> Path:
-    return Path(__file__).resolve().parents[2] / "checkpoints" / "v11_onnx"
+    return Path(__file__).resolve().parents[2] / "checkpoints" / "v12_onnx"
 
 
 def _sha256_path(path: Path) -> str:
@@ -107,7 +107,7 @@ def download_model_bundle(
     target_dir: Path | None = None,
     variant: str = "int8",
 ) -> Path:
-    """Download the SHA-256-verified v9 ONNX + CRF + Byte-Boundary model bundle from Hugging Face Hub."""
+    """Download the SHA-256-verified v12 ONNX + CRF + Byte-Boundary model bundle from Hugging Face Hub."""
     dest = target_dir or default_cache_dir()
     resolved_repo = (repo_id if repo_id is not None else os.environ.get("LACUNA_HF_REPO", DEFAULT_HF_REPO)).strip()
     if not resolved_repo:
@@ -759,40 +759,79 @@ class OnnxCRFEngine:
             if workers > 1:
                 from concurrent.futures import ThreadPoolExecutor
 
-                state_lock = threading.Lock()
-                next_idx = 0
-                first_exc: BaseException | None = None
-
-                def _worker() -> None:
-                    nonlocal next_idx, earliest_hit, first_exc, scanned_count
-                    while True:
-                        with state_lock:
-                            if first_exc is not None:
-                                return
-                            idx = next_idx
-                            if idx >= n_windows or (fail_fast and idx > earliest_hit + 1):
-                                return
-                            next_idx = idx + 1
-                        try:
+                def _run_range(
+                    pool: ThreadPoolExecutor | None,
+                    start_idx: int,
+                    end_idx: int,
+                    range_workers: int,
+                ) -> None:
+                    nonlocal earliest_hit, scanned_count
+                    if start_idx >= end_idx:
+                        return
+                    rw = min(range_workers, end_idx - start_idx)
+                    if pool is None or rw <= 1:
+                        for idx in range(start_idx, end_idx):
+                            if fail_fast and idx > earliest_hit + 1:
+                                break
                             c_spans, c_rubric = _scan_idx(idx)
-                        except BaseException as exc:
-                            with state_lock:
-                                if first_exc is None:
-                                    first_exc = exc
-                            return
-                        hit = fail_fast and _is_chunk_hit(c_spans, c_rubric)
-                        with state_lock:
                             chunk_results[idx] = (c_spans, c_rubric)
                             scanned_count += 1
-                            if hit and idx < earliest_hit:
+                            if fail_fast and _is_chunk_hit(c_spans, c_rubric) and idx < earliest_hit:
                                 earliest_hit = idx
+                        return
 
-                with ThreadPoolExecutor(max_workers=workers) as pool:
-                    futs = [pool.submit(_worker) for _ in range(workers)]
+                    state_lock = threading.Lock()
+                    next_idx = start_idx
+                    first_exc: BaseException | None = None
+
+                    def _worker() -> None:
+                        nonlocal next_idx, earliest_hit, first_exc, scanned_count
+                        while True:
+                            with state_lock:
+                                if first_exc is not None:
+                                    return
+                                idx = next_idx
+                                if idx >= end_idx or (fail_fast and idx > earliest_hit + 1):
+                                    return
+                                next_idx = idx + 1
+                            try:
+                                c_spans, c_rubric = _scan_idx(idx)
+                            except BaseException as exc:
+                                with state_lock:
+                                    if first_exc is None:
+                                        first_exc = exc
+                                return
+                            hit = fail_fast and _is_chunk_hit(c_spans, c_rubric)
+                            with state_lock:
+                                chunk_results[idx] = (c_spans, c_rubric)
+                                scanned_count += 1
+                                if hit and idx < earliest_hit:
+                                    earliest_hit = idx
+
+                    futs = [pool.submit(_worker) for _ in range(rw)]
                     for f in futs:
                         f.result()
-                if first_exc is not None:
-                    raise first_exc
+                    if first_exc is not None:
+                        raise first_exc
+
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    if fail_fast and n_windows > 2:
+                        # Progressive wave ramp-up (2 -> 6 -> full workers) avoids overscanning
+                        # 16+ chunks on early secrets while guaranteeing exact earliest_hit + 1
+                        # seam parity with single-threaded and Rust scans.
+                        for w_start, w_end, w_cap in (
+                            (0, min(2, n_windows), min(2, workers)),
+                            (2, min(8, n_windows), min(6, workers)),
+                            (8, n_windows, workers),
+                        ):
+                            if earliest_hit < n_windows or w_start >= w_end:
+                                break
+                            _run_range(pool, w_start, w_end, w_cap)
+                        seam_idx = earliest_hit + 1
+                        if earliest_hit < n_windows and seam_idx < n_windows and chunk_results[seam_idx] is None:
+                            _run_range(None, seam_idx, seam_idx + 1, 1)
+                    else:
+                        _run_range(pool, 0, n_windows, workers)
             else:
                 for idx in range(n_windows):
                     if fail_fast and idx > earliest_hit + 1:

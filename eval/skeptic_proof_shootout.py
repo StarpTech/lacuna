@@ -23,7 +23,7 @@ from datasets import load_dataset
 from eval.gold_benchmark import GoldExample, GoldSpan, load_gold_benchmark
 from eval.metrics import evaluate_predictions, format_report_summary
 from eval.public_real_benchmark import _map_prowl_label, _parse_span, benchmark_official_gitleaks
-from training.run_gen6_pure_neural import _eval_pure_engine
+from training.common import eval_pure_engine as _eval_pure_engine
 from training.synthetic_webdev import load_train_dataset
 from lacuna.pure_neural_engine import PureNeuralCascadeEngine
 from lacuna.taxonomy import PolicyConfig

@@ -96,7 +96,7 @@ Evaluated head-to-head against `gitleaks 8.30` and `betterleaks v2` on locked su
 | **Blind Tamarillo OOD Prompts** (`X13`, `n=312`) | 79.7% | 72.0% | **100.0%** | **0.0%** *(vs 30.1%)* |
 | **Blind Context Secrets & Lookalikes** (`X6`/`X7`) | n/a | 39.6% / 85.7% | **98.9% / 100.0%** | **0.0% / 0.0%** *(vs 4.0% / 5.2%)* |
 
-Across all **21 locked suites**, Lacuna `v1.5.0` (`Model v11`) reaches **98.98% Agent-Core Macro F1** (`0.65%` Avg FPR, `-72%` fewer false alarms than `v1.4.0`), **82.09% Blind-7 Macro F1** (`94.4%` F1 / `5.8%` FPR on Arthur-AI prompts; `97.2%` F1 / `2.7%` FPR on multi-KB CredDetX docs), **89.41% All-16 Macro F1**, **74.14% All-16 Exact Span F1**, and **100.0% valid syntax** (`140/140`) after redaction. See every suite, TruffleHog comparisons, version ablations, and reproduction commands in **[BENCHMARKS.md](BENCHMARKS.md)**.
+Across all **21 locked suites**, Lacuna `v1.6.0` (`Model v12`) reaches **98.98% Agent-Core Macro F1** (`0.65%` Avg FPR, `-72%` fewer false alarms than `v1.4.0`), **82.09% Blind-7 Macro F1** (`94.4%` F1 / `5.8%` FPR on Arthur-AI prompts; `97.2%` F1 / `2.7%` FPR on multi-KB CredDetX docs), **89.41% All-16 Macro F1**, **74.14% All-16 Exact Span F1**, and **100.0% valid syntax** (`140/140`) after redaction. See every suite, TruffleHog comparisons, version ablations, and reproduction commands in **[BENCHMARKS.md](BENCHMARKS.md)**.
 
 ---
 

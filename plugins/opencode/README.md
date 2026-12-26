@@ -12,10 +12,10 @@ Native unified OpenCode v2 plugin (`Server` + `TUI` + `Desktop GUI` + `RPC`) tha
 
 ## What It Does
 
-- **Warm local engine:** The server part spawns **one persistent `lacuna --serve` child process** on startup so every prompt admission (`session.hook("prompt")`) and tool output (`tool.hook("execute.after")`) scans in **`~6–15 ms`** with zero cold starts.
+- **Warm local engine:** The server part spawns **one persistent `lacuna --serve` child process** on startup so every prompt admission (`session.hook("prompt")`), resolved `@file` / text attachment (`session.hook("context")`), and tool output (`tool.hook("execute.after")`) scans in **`~6–15 ms`** with zero cold starts (non-text formats like images, audio, and PDFs are skipped).
 - **Interactive in-editor confirmation (`mode: "ask"`, default):**
   - **On a prompt:** **Redact & send** (edits prompt text in-place before admission), **Continue (false positive)** (remembers only the 16-char SHA-256 prefix for the session), or **Cancel** (refuses admission before inference).
-  - **On a tool output (`Read`, `Bash`, `Grep`, `WebFetch`, MCP tools, including errored stderr):** **Redact & continue** (replaces detected secret spans in-place while keeping surrounding structure), **Withhold from model**, or **Continue (false positive)**.
+  - **On an `@file` / text attachment or tool output (`Read`, `Bash`, `Grep`, `WebFetch`, MCP tools including `resource.text` and `structuredContent`, and errored stderr):** **Redact & continue** (replaces detected secret spans in-place while keeping surrounding structure), **Withhold from model**, or **Continue (false positive)**.
 - **Zero raw secrets logged:** Dialogs, toasts, panels, and allowlists only ever show secret class labels and truncated SHA-256 prefixes.
 
 ## Prerequisites

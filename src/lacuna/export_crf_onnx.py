@@ -223,6 +223,393 @@ def optimize_sdpa_attention_graph(proto: object) -> tuple[object, dict[str, int]
     }
 
 
+def _prune_dead_nodes_and_inits(graph: object) -> tuple[int, int]:
+    """Iteratively remove unreferenced non-output nodes and initializers from an ONNX GraphProto."""
+    surviving = list(graph.node)
+    dead_nodes = 0
+    while True:
+        used: set[str] = {o.name for o in graph.output}
+        for n in surviving:
+            used.update(inp for inp in n.input if inp)
+        next_surviving = [n for n in surviving if any(o in used for o in n.output)]
+        pruned = len(surviving) - len(next_surviving)
+        if pruned == 0:
+            break
+        dead_nodes += pruned
+        surviving = next_surviving
+
+    used_final: set[str] = {o.name for o in graph.output}
+    for n in surviving:
+        used_final.update(inp for inp in n.input if inp)
+    kept_inits = [init for init in graph.initializer if init.name in used_final]
+    dead_inits = len(graph.initializer) - len(kept_inits)
+
+    del graph.node[:]
+    graph.node.extend(surviving)
+    del graph.initializer[:]
+    graph.initializer.extend(kept_inits)
+    return dead_nodes, dead_inits
+
+
+def _const_array(name: str, init_map: dict[str, object], const_node_map: dict[str, object]) -> np.ndarray | None:
+    """Return a NumPy array if `name` is an initializer or Constant node output."""
+    from onnx import numpy_helper
+
+    if name in init_map:
+        return numpy_helper.to_array(init_map[name])
+    cnode = const_node_map.get(name)
+    if cnode is not None:
+        for attr in cnode.attribute:
+            if attr.name == "value":
+                return numpy_helper.to_array(attr.t)
+    return None
+
+
+def optimize_geglu_split_graph(proto: object) -> tuple[object, dict[str, int]]:
+    """Bit-exact ONNX graph rewrite replacing contiguous 2-way half-`Slice` pairs with standard `Split`.
+
+    PyTorch TorchScript exports both ModernBERT GeGLU `Wi(x).chunk(2, dim=-1)` (22 pairs) and RoPE
+    `rotate_half` (`x[..., :d/2]`, `x[..., d/2:]`, 44 pairs) as paired `Slice` ops plus dynamic-shape
+    helper subgraphs (~1,012 dead nodes total). Replacing all 66 pairs with standard opset-17
+    `Split(axis=-1)` preserves 0.00e+00 bit-exact numerical parity on both FP32 and INT8 across
+    ARM64 and x86_64 AVX2 while cutting 4–6% inference latency.
+    """
+    from onnx import helper
+
+    graph = proto.graph
+    nodes = list(graph.node)
+    out_to_node = {o: n for n in nodes for o in n.output}
+    init_map = {init.name: init for init in graph.initializer}
+    const_node_map = {n.output[0]: n for n in nodes if n.op_type == "Constant" and len(n.output) == 1}
+
+    def _canonical_mid(name: str) -> str:
+        nd = out_to_node.get(name)
+        if nd is not None and nd.op_type == "Unsqueeze":
+            return nd.input[0]
+        return name
+
+    # Group Slice nodes by their data input tensor
+    slices_by_src: dict[str, list[object]] = {}
+    for n in nodes:
+        if n.op_type == "Slice" and len(n.input) >= 4 and len(n.output) == 1:
+            slices_by_src.setdefault(n.input[0], []).append(n)
+
+    replacements: dict[int, object] = {}  # id(first_slice) -> Split node
+    removed_ids: set[int] = set()
+    geglu_splits_fused = 0
+    rope_half_splits_fused = 0
+
+    for src, slist in slices_by_src.items():
+        if len(slist) != 2:
+            continue
+        s0, s1 = slist[0], slist[1]
+        # Only match contiguous 2-way splits on the last axis where s0 starts at 0 and s0.ends == s1.starts
+        axis0 = _const_array(s0.input[3], init_map, const_node_map)
+        axis1 = _const_array(s1.input[3], init_map, const_node_map)
+        if axis0 is None or axis1 is None or axis0.size != 1 or axis1.size != 1:
+            continue
+        a0, a1 = int(axis0.reshape(-1)[0]), int(axis1.reshape(-1)[0])
+        if a0 != a1 or a0 not in (-1, 2, 3):
+            continue
+        # Ensure step == 1 (or omitted) on both slices
+        step_ok = True
+        for sn in (s0, s1):
+            if len(sn.input) >= 5 and sn.input[4]:
+                st = _const_array(sn.input[4], init_map, const_node_map)
+                if st is None or st.size != 1 or int(st.reshape(-1)[0]) != 1:
+                    step_ok = False
+        if not step_ok:
+            continue
+
+        start0 = _const_array(s0.input[1], init_map, const_node_map)
+        start1 = _const_array(s1.input[1], init_map, const_node_map)
+        if (
+            start0 is not None
+            and start0.size == 1
+            and int(start0.reshape(-1)[0]) == 0
+            and _canonical_mid(s0.input[2]) == _canonical_mid(s1.input[1])
+        ):
+            first, second = s0, s1
+        elif (
+            start1 is not None
+            and start1.size == 1
+            and int(start1.reshape(-1)[0]) == 0
+            and _canonical_mid(s1.input[2]) == _canonical_mid(s0.input[1])
+        ):
+            first, second = s1, s0
+        else:
+            continue
+
+        if "/mlp/" in first.name and "/mlp/" in second.name:
+            geglu_splits_fused += 1
+        elif "/attn/" in first.name and "/attn/" in second.name:
+            rope_half_splits_fused += 1
+        else:
+            continue
+
+        split_node = helper.make_node(
+            "Split",
+            inputs=[src],
+            outputs=[first.output[0], second.output[0]],
+            name=f"{first.name}_HalfSplit",
+            axis=-1,
+        )
+        replacements[id(first)] = split_node
+        removed_ids.add(id(second))
+
+    if replacements:
+        new_nodes: list[object] = []
+        for n in nodes:
+            if id(n) in removed_ids:
+                continue
+            if id(n) in replacements:
+                new_nodes.append(replacements[id(n)])
+            else:
+                new_nodes.append(n)
+        del graph.node[:]
+        graph.node.extend(new_nodes)
+
+    dead_nodes, dead_inits = _prune_dead_nodes_and_inits(graph)
+    return proto, {
+        "geglu_splits_fused": geglu_splits_fused,
+        "rope_half_splits_fused": rope_half_splits_fused,
+        "half_split_dead_nodes_pruned": dead_nodes + dead_inits,
+    }
+
+
+def optimize_rope_contrib_graph(proto: object) -> tuple[object, dict[str, int]]:
+    """Fuse PyTorch ModernBERT unfused RoPE subgraphs into `com.microsoft::RotaryEmbedding`.
+
+    Replaces 44 per-layer Q/K `rotate_half` subgraphs (`Slice + Slice + Neg + Concat + Mul + Mul + Add`
+    plus dynamic shape helpers, ~650 nodes total) with single SIMD `com.microsoft::RotaryEmbedding`
+    kernels sharing dynamic `(L, head_dim/2)` cos/sin caches derived directly from the model's exact
+    frequency tensor. Saves ~5% CPU latency with ~2e-7 FP32 parity across ARM64 & x86_64.
+    """
+    from onnx import TensorProto, helper
+
+    graph = proto.graph
+    nodes = list(graph.node)
+    out_to_node = {o: n for n in nodes for o in n.output}
+    init_map = {init.name: init for init in graph.initializer}
+    const_node_map = {n.output[0]: n for n in nodes if n.op_type == "Constant" and len(n.output) == 1}
+
+    def _peel_cast(tensor_name: str) -> str:
+        cur = tensor_name
+        while cur in out_to_node and out_to_node[cur].op_type == "Cast":
+            cur = out_to_node[cur].input[0]
+        return cur
+
+    # 1. Identify all RoPE Add(Mul(x, cos), Mul(Concat(Neg(Slice_hi(x)), Slice_lo(x)), sin)) patterns
+    rope_matches: list[tuple[object, str, str, str]] = []  # (add_node, x_in, cos_t, sin_t)
+    for n in nodes:
+        if n.op_type != "Add" or len(n.input) != 2 or len(n.output) != 1 or "/attn/" not in n.name:
+            continue
+        m_a = out_to_node.get(n.input[0])
+        m_b = out_to_node.get(n.input[1])
+        if m_a is None or m_b is None or m_a.op_type != "Mul" or m_b.op_type != "Mul":
+            continue
+
+        # Identify which Mul has the Concat(Neg(Slice), Slice) rotate_half branch
+        rot_mul = None
+        cos_mul = None
+        for cand_rot, cand_cos in ((m_b, m_a), (m_a, m_b)):
+            for idx_c in (0, 1):
+                cnode = out_to_node.get(cand_rot.input[idx_c])
+                if cnode is not None and cnode.op_type == "Concat" and len(cnode.input) == 2:
+                    neg_n = out_to_node.get(cnode.input[0])
+                    sl_lo = out_to_node.get(cnode.input[1])
+                    if (
+                        neg_n is not None
+                        and neg_n.op_type == "Neg"
+                        and sl_lo is not None
+                        and sl_lo.op_type in ("Slice", "Split")
+                    ):
+                        sl_hi = out_to_node.get(neg_n.input[0])
+                        if sl_hi is not None and sl_hi.op_type in ("Slice", "Split"):
+                            x_rot = _peel_cast(sl_lo.input[0])
+                            if _peel_cast(sl_hi.input[0]) == x_rot:
+                                rot_mul = (cand_rot, cand_rot.input[1 - idx_c], x_rot)
+                                cos_mul = cand_cos
+                                break
+            if rot_mul is not None:
+                break
+
+        if rot_mul is None or cos_mul is None:
+            continue
+        _, sin_t, x_rot = rot_mul
+        if _peel_cast(cos_mul.input[0]) == x_rot:
+            cos_t = cos_mul.input[1]
+        elif _peel_cast(cos_mul.input[1]) == x_rot:
+            cos_t = cos_mul.input[0]
+        else:
+            continue
+        rope_matches.append((n, x_rot, cos_t, sin_t))
+
+    if not rope_matches:
+        return proto, {"rope_nodes_fused": 0, "dead_nodes_pruned": 0}
+
+    # Verify all matches share a single (cos_t, sin_t) pair originating from Cos/Sin(Concat(freqs, freqs))
+    cos_set = {m[2] for m in rope_matches}
+    sin_set = {m[3] for m in rope_matches}
+    if len(cos_set) != 1 or len(sin_set) != 1:
+        return proto, {"rope_nodes_fused": 0, "dead_nodes_pruned": 0}
+
+    cos_t = next(iter(cos_set))
+    sin_t = next(iter(sin_set))
+
+    def _trace_trig_to_freqs(tensor_name: str, expected_trig: str) -> tuple[str, float] | None:
+        cur = tensor_name
+        scale = 1.0
+        for _ in range(8):
+            nd = out_to_node.get(cur)
+            if nd is None:
+                return None
+            if nd.op_type in ("Unsqueeze", "Cast"):
+                cur = nd.input[0]
+            elif nd.op_type == "Mul":
+                a0 = _const_array(nd.input[0], init_map, const_node_map)
+                a1 = _const_array(nd.input[1], init_map, const_node_map)
+                if a1 is not None and a1.size == 1:
+                    scale *= float(a1.reshape(-1)[0])
+                    cur = nd.input[0]
+                elif a0 is not None and a0.size == 1:
+                    scale *= float(a0.reshape(-1)[0])
+                    cur = nd.input[1]
+                else:
+                    return None
+            elif nd.op_type == expected_trig:
+                cat_nd = out_to_node.get(nd.input[0])
+                if (
+                    cat_nd is not None
+                    and cat_nd.op_type == "Concat"
+                    and len(cat_nd.input) == 2
+                    and cat_nd.input[0] == cat_nd.input[1]
+                ):
+                    return cat_nd.input[0], scale
+                return None
+            else:
+                return None
+        return None
+
+    cos_tr = _trace_trig_to_freqs(cos_t, "Cos")
+    sin_tr = _trace_trig_to_freqs(sin_t, "Sin")
+    if cos_tr is None or sin_tr is None or cos_tr[0] != sin_tr[0]:
+        return proto, {"rope_nodes_fused": 0, "dead_nodes_pruned": 0}
+    freqs_t, cos_scale = cos_tr
+    _, sin_scale = sin_tr
+
+    # Trace freqs_t back to 2D position_ids of shape (1, L) int64:
+    # freqs = Cast(Unsqueeze(pos_1l, axis=2)) * inv_freq, where pos_1l = Unsqueeze(Range(0, L, 1), axis=0).
+    freqs_node = out_to_node.get(freqs_t)
+    if freqs_node is None or freqs_node.op_type != "Mul":
+        return proto, {"rope_nodes_fused": 0, "rope_dead_nodes_pruned": 0}
+    pos_1l: str | None = None
+    for inp in freqs_node.input:
+        nd = out_to_node.get(inp)
+        if nd is not None and nd.op_type == "Cast":
+            nd = out_to_node.get(nd.input[0])
+        if nd is not None and nd.op_type == "Unsqueeze":
+            cand = nd.input[0]
+            cand_nd = out_to_node.get(cand)
+            if cand_nd is not None and cand_nd.op_type == "Unsqueeze":
+                rng_nd = out_to_node.get(cand_nd.input[0])
+                if rng_nd is not None and rng_nd.op_type == "Range":
+                    pos_1l = cand
+                    break
+    if pos_1l is None or not graph.input:
+        return proto, {"rope_nodes_fused": 0, "rope_dead_nodes_pruned": 0}
+
+    # Build shared dynamic cos_half (L, D/2), sin_half (L, D/2), and pos_ids (B, L) right after freqs_node
+    input_ids_name = graph.input[0].name
+    sq_axes_name = "lacuna_rope_sq_axis0"
+    graph.initializer.append(helper.make_tensor(sq_axes_name, TensorProto.INT64, [1], [0]))
+
+    helper_nodes: list[object] = [
+        helper.make_node("Shape", inputs=[input_ids_name], outputs=["lacuna_rope_in_shape"], name="/lacuna_rope/Shape"),
+        helper.make_node(
+            "Expand",
+            inputs=[pos_1l, "lacuna_rope_in_shape"],
+            outputs=["lacuna_rope_pos_ids"],
+            name="/lacuna_rope/ExpandPos",
+        ),
+        helper.make_node("Cos", inputs=[freqs_t], outputs=["lacuna_rope_cos_raw"], name="/lacuna_rope/Cos"),
+        helper.make_node(
+            "Squeeze",
+            inputs=["lacuna_rope_cos_raw", sq_axes_name],
+            outputs=["lacuna_rope_cos_sq"],
+            name="/lacuna_rope/SqueezeCos",
+        ),
+        helper.make_node("Sin", inputs=[freqs_t], outputs=["lacuna_rope_sin_raw"], name="/lacuna_rope/Sin"),
+        helper.make_node(
+            "Squeeze",
+            inputs=["lacuna_rope_sin_raw", sq_axes_name],
+            outputs=["lacuna_rope_sin_sq"],
+            name="/lacuna_rope/SqueezeSin",
+        ),
+    ]
+    cos_cache_name = "lacuna_rope_cos_sq"
+    sin_cache_name = "lacuna_rope_sin_sq"
+    if abs(cos_scale - 1.0) > 1e-7:
+        graph.initializer.append(helper.make_tensor("lacuna_rope_cos_scale", TensorProto.FLOAT, [], [cos_scale]))
+        helper_nodes.append(
+            helper.make_node(
+                "Mul",
+                inputs=[cos_cache_name, "lacuna_rope_cos_scale"],
+                outputs=["lacuna_rope_cos_scaled"],
+                name="/lacuna_rope/ScaleCos",
+            )
+        )
+        cos_cache_name = "lacuna_rope_cos_scaled"
+    if abs(sin_scale - 1.0) > 1e-7:
+        graph.initializer.append(helper.make_tensor("lacuna_rope_sin_scale", TensorProto.FLOAT, [], [sin_scale]))
+        helper_nodes.append(
+            helper.make_node(
+                "Mul",
+                inputs=[sin_cache_name, "lacuna_rope_sin_scale"],
+                outputs=["lacuna_rope_sin_scaled"],
+                name="/lacuna_rope/ScaleSin",
+            )
+        )
+        sin_cache_name = "lacuna_rope_sin_scaled"
+
+    add_to_rot: dict[int, object] = {}
+    for idx, (add_n, x_in, _, _) in enumerate(rope_matches):
+        add_to_rot[id(add_n)] = helper.make_node(
+            "RotaryEmbedding",
+            inputs=[x_in, "lacuna_rope_pos_ids", cos_cache_name, sin_cache_name],
+            outputs=[add_n.output[0]],
+            name=f"{add_n.name}_RotaryEmbedding_{idx}",
+            domain="com.microsoft",
+            interleaved=0,
+        )
+
+    new_nodes: list[object] = []
+    inserted_helpers = False
+    for n in nodes:
+        if id(n) in add_to_rot:
+            new_nodes.append(add_to_rot[id(n)])
+        else:
+            new_nodes.append(n)
+        if not inserted_helpers and freqs_t in n.output:
+            new_nodes.extend(helper_nodes)
+            inserted_helpers = True
+
+    if not inserted_helpers:
+        return proto, {"rope_nodes_fused": 0, "rope_dead_nodes_pruned": 0}
+
+    del graph.node[:]
+    graph.node.extend(new_nodes)
+
+    if not any(op.domain == "com.microsoft" for op in proto.opset_import):
+        proto.opset_import.append(helper.make_opsetid("com.microsoft", 1))
+
+    dead_nodes, dead_inits = _prune_dead_nodes_and_inits(graph)
+    return proto, {
+        "rope_nodes_fused": len(add_to_rot),
+        "rope_dead_nodes_pruned": dead_nodes + dead_inits,
+    }
+
+
 def _find_activation_outlier_matmuls(
     fp32_path: Path,
     tokenizer,
@@ -305,6 +692,7 @@ def export_gen9_onnx_bundle(
     out_dir: Path,
     save_bf16_safetensors: bool = True,
     generation: int = 9,
+    fuse_rope: bool = False,
 ) -> dict[str, object]:
     out_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.perf_counter()
@@ -409,12 +797,15 @@ def export_gen9_onnx_bundle(
             dynamo=False,
         )
 
-    # 4b. Bit-exact SDPA graph cleanup (strips 22 dead Softmax IsNaN+Where guards and 20 duplicate
-    #     per-layer bool->float attention mask casts with 0.00e+00 numerical drift, +11-17% faster on CPU).
+    # 4b. Bit-exact SDPA + GeGLU graph cleanup (strips 22 dead Softmax IsNaN+Where guards, 20 duplicate
+    #     per-layer bool->float attention mask casts, and 22 paired GeGLU Slice ops -> standard Split
+    #     with 0.00e+00 numerical drift across all CPUs).
     import onnx as _onnx
 
     _proto = _onnx.load(str(fp32_path))
     _proto, graph_cleanup_stats = optimize_sdpa_attention_graph(_proto)
+    _proto, geglu_cleanup_stats = optimize_geglu_split_graph(_proto)
+    graph_cleanup_stats.update(geglu_cleanup_stats)
     _onnx.save(_proto, str(fp32_path))
 
     # 5. Per-channel INT8 quantization of encoder + Gather embeddings while keeping classification
@@ -451,6 +842,21 @@ def export_gen9_onnx_bundle(
         nodes_to_exclude=excluded_nodes,
         op_types_to_quantize=["MatMul", "Gather"],
     )
+
+    # 5b. Optional `com.microsoft::RotaryEmbedding` contrib fusion (opt-in via `fuse_rope=True` for
+    #     freshly gated generations; default keeps 100% standard opset-17 + 0.00e+00 INT8 bit-parity
+    #     with the 66 Half-Split rewrite above).
+    if fuse_rope:
+        _fp32_p = _onnx.load(str(fp32_path))
+        _fp32_p, rope_stats = optimize_rope_contrib_graph(_fp32_p)
+        _onnx.save(_fp32_p, str(fp32_path))
+        del _fp32_p
+
+        _int8_p = _onnx.load(str(int8_path))
+        _int8_p, _ = optimize_rope_contrib_graph(_int8_p)
+        _onnx.save(_int8_p, str(int8_path))
+        del _int8_p
+        graph_cleanup_stats.update(rope_stats)
 
     # 6. Verify numerical parity between PyTorch FP32, ONNX FP32, ONNX INT8 (default/per-row),
     #    and ONNX INT8 under ORT_DISABLE_ALL (per-tensor activation quantization matching x86_64 AVX2)!
@@ -557,17 +963,17 @@ tags:
 base_model: jhu-clsp/mmBERT-base
 ---
 
-# Lacuna v1.5.0 (Model v11 / Gen 20 — mmBERT-base ONNX + Char-CNN + Learned Linear-Chain CRF + Byte-Boundary Head)
+# Lacuna v1.6.0 (Model v12 / Gen 20 — mmBERT-base ONNX + Char-CNN Conv2d + Learned Linear-Chain CRF + Byte-Boundary Head)
 
-100% pure-neural multilingual secret detection & surgical redaction model built on **`jhu-clsp/mmBERT-base`** (`112.2M` active non-embedding params, `308.3 MB` cross-CPU outlier-safe QAT INT8 ONNX) optimized specifically as a local pre-inference AI-agent guard for prompts and tool outputs (`Bash`, `Read`, `Grep`/`git diff`, `MCP`/`WebFetch`, noisy multi-KB docs). Trained with deterministic corpus de-poisoning, span-exact online invariance augmentation, 7-bit `reduce_range=True` LwF-QAT anchored on `v10`, decoupled L2-SP polish, `80/20` same-basin weight soup, validation-NLL rubric temperature calibration (`T = 1.70`), and Gen 20 public + contrastive agent-session datasets (`Tamarillo/agent-pii-secrets-2026`, multi-KB `CredDetX dev`, hard-mined `UltraChat` + `Nemotron-PII`, `qwalora/secret-scanner-blind-spots`, zero-context bare UUID/SHA/crypto IDs, OAuth callback URLs & cookies, Turkish passwords, lowercase passwords, PCI test-card contrastives, and exact DB URI / trailing-symbol / Google OAuth refresh token boundaries), paired with `0.75` 0-span rubric-only gating and exact-FP32 preservation of classification heads, `Char-CNN`, and extreme activation-outlier `mlp/Wo` projections.
+100% pure-neural multilingual secret detection & surgical redaction model built on **`jhu-clsp/mmBERT-base`** (`112.2M` active non-embedding params, `308.1 MB` cross-CPU outlier-safe QAT INT8 ONNX) optimized specifically as a local pre-inference AI-agent guard for prompts, `@file` text attachments, and tool outputs (`Bash`, `Read`, `Grep`/`git diff`, `MCP`/`WebFetch`, noisy multi-KB docs). Model `v12` exports the promoted Gen 20 `80/20` soup (`T = 1.70`) with bit-exact Tier-1 ONNX graph optimizations (`CharCNNFusion` `Conv2d(N=B)`, 66 paired GeGLU + RoPE `rotate_half` `Slice → Split` rewrites pruning 1,012 dead nodes with `0.00e+00` INT8 drift across ARM64 & x86_64 AVX2), paired with `0.75` 0-span rubric-only gating and exact-FP32 preservation of classification heads, `Char-CNN`, and extreme activation-outlier `mlp/Wo` projections.
 
-- **Architecture:** `jhu-clsp/mmBERT-base` (112.2M active non-embedding params, 22 layers / 768d) + exact-FP32 UTF-8 byte `Char-CNN` + Learned 21-state Linear-Chain CRF + Contextual Sub-Token UTF-8 Byte-Boundary Head + multi-label sequence rubric head.
+- **Architecture:** `jhu-clsp/mmBERT-base` (112.2M active non-embedding params, 22 layers / 768d) + exact-FP32 UTF-8 byte `Char-CNN` (`Conv2d`) + Learned 21-state Linear-Chain CRF + Contextual Sub-Token UTF-8 Byte-Boundary Head + multi-label sequence rubric head.
 - **Zero Regex / Zero Heuristics:** All detection, decoy rejection, and exact byte-level span boundaries are learned end-to-end.
 - **Runtime:** Runs via `onnxruntime` + `tokenizers` + `numpy` (zero PyTorch required at runtime) or the standalone native Rust CLI (`lacuna`, `lacuna --serve`).
 
 ## Headline Zero-Leakage Benchmarks (21 Locked Suites, 0 Training-Eval Overlap)
 
-| Benchmark | Betterleaks v2 (`all`) | Gitleaks `8.30` | TruffleHog `3.100` | **Lacuna v1.5.0 (Model v11)** |
+| Benchmark | Betterleaks v2 (`all`) | Gitleaks `8.30` | TruffleHog `3.100` | **Lacuna v1.6.0 (Model v12)** |
 | :--- | :---: | :---: | :---: | :---: |
 | Unseen Real GitHub Code (`CredData`, `n=500`) | 67.9% F1 | 57.9% F1 | 0.0% F1 | **99.2% F1** (0.0% FPR, 95.5% Exact) |
 | Betterleaks v2 Adopted Edges (`n=76`) | 88.0% F1 | 23.8% F1 | 26.1% F1 | **97.1% F1** (0.0% FPR, 94.6% Exact) |
@@ -601,7 +1007,7 @@ if __name__ == "__main__":
     root = Path(__file__).resolve().parents[2]
     export_gen9_onnx_bundle(
         ckpt_dir=root / "checkpoints" / "gen_20_soup_80_20_single_tier_crf",
-        out_dir=root / "checkpoints" / "v11_onnx",
+        out_dir=root / "checkpoints" / "v12_onnx",
         save_bf16_safetensors=True,
         generation=20,
     )

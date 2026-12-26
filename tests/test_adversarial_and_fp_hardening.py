@@ -731,8 +731,27 @@ def test_fail_fast_block_mode_short_circuits_deterministically(shield: Lacuna):
     assert d1.blocked_reason == d2.blocked_reason
     assert d1.audit_findings == d2.audit_findings
     assert any(s.text == s_early for s in d1.spans)
-    assert scanned_1 < n_windows, f"BLOCK mode failed to short-circuit: scanned {scanned_1}/{n_windows}"
-    assert scanned_2 < n_windows, f"BLOCK mode failed to short-circuit on repeat: scanned {scanned_2}/{n_windows}"
+    # Secret sits in chunk 1 (Wave 1 boundary): progressive waves scan only chunks 0, 1, + seam chunk 2 (<= 3 chunks!).
+    assert scanned_1 <= 3, f"BLOCK progressive wave overscanned Wave-1 secret: {scanned_1}/{n_windows}"
+    assert scanned_2 <= 3, f"BLOCK progressive wave overscanned on repeat: {scanned_2}/{n_windows}"
+
+    # Secret in chunk 0 of a large document must stop right after Wave 1 (exactly 2 chunks, never 16!).
+    doc_chk0 = f'2026-12-25T12:00:01Z WARN db DATABASE_URL="{s_early}"\n' + filler * 240
+    d_chk0 = shield.scan(doc_chk0, blk_cfg)
+    assert d_chk0.action == "block"
+    assert any(s.text == s_early for s in d_chk0.spans)
+    assert shield._engine._last_chunks_scanned == 2, (
+        f"Chunk-0 BLOCK secret should scan exactly 2 chunks (Wave 1), got {shield._engine._last_chunks_scanned}"
+    )
+
+    # Secret at Wave-2 boundary (chunk 7) must include seam chunk 8 and stop before Wave 3 (<= 9 chunks).
+    doc_chk7 = filler * 36 + f'2026-12-25T12:00:01Z WARN db DATABASE_URL="{s_early}"\n' + filler * 200
+    d_chk7 = shield.scan(doc_chk7, blk_cfg)
+    assert d_chk7.action == "block"
+    assert any(s.text == s_early for s in d_chk7.spans)
+    assert shield._engine._last_chunks_scanned <= 9, (
+        f"Wave-2 boundary BLOCK secret overscanned: {shield._engine._last_chunks_scanned}"
+    )
 
     # REDACT mode must scan ALL chunks and redact BOTH early and late secrets with lossless vault restore.
     d_red = shield.redact(doc)
@@ -803,3 +822,99 @@ def test_optimize_sdpa_attention_graph_bit_exact_and_cleans_nodes(tmp_path: Path
             o2 = s_clean.run(None, inp)
             max_diff = max(float(np.max(np.abs(a - b))) for a, b in zip(o1, o2))
             assert max_diff == 0.0, f"Non-zero diff ({max_diff}) at opt={opt_level}, L={seq_len}"
+
+
+def test_char_cnn_conv2d_matches_conv1d_reference():
+    """CharCNNFusion Conv2d(N=1) forward pass must match legacy Conv1d(N=B*L) bit-for-bit within FP32 eps."""
+    torch = pytest.importorskip("torch")
+    import torch.nn.functional as F
+    from lacuna.crf_model import CHAR_PAD_ID, CharCNNFusion
+
+    torch.manual_seed(42)
+    mod = CharCNNFusion(hidden_size=64, char_dim=32, max_chars=16).eval()
+    char_ids = torch.randint(32, 126, (2, 48, 16), dtype=torch.long)
+    char_ids[:, 0, :] = CHAR_PAD_ID  # CLS token (all pad)
+    char_ids[:, 5, 6:] = CHAR_PAD_ID  # short token
+
+    with torch.no_grad():
+        fused_new, bf_new = mod.forward_with_byte_feats(char_ids)
+        # Reference Conv1d(N=B*L) computation using exact same weights
+        bsz, seq_len, max_c = char_ids.shape
+        x = mod.char_emb(char_ids)
+        valid = (char_ids != CHAR_PAD_ID).to(x.dtype).unsqueeze(-1)
+        x1d = (x * valid).reshape(bsz * seq_len, max_c, mod.char_dim).transpose(1, 2)
+        h3 = F.gelu(mod.conv3(x1d))
+        h5 = F.gelu(mod.conv5(x1d))
+        bf_ref = torch.cat([h3, h5], dim=1).transpose(1, 2).reshape(bsz, seq_len, max_c, mod.char_dim * 2)
+        m3 = torch.max(h3, dim=-1).values
+        m5 = torch.max(h5, dim=-1).values
+        fused_ref = mod.norm(mod.proj(torch.cat([m3, m5], dim=-1))).reshape(bsz, seq_len, -1)
+        has_char = (char_ids[:, :, 0] != CHAR_PAD_ID).to(fused_ref.dtype).unsqueeze(-1)
+        fused_ref = fused_ref * has_char * mod.gate
+
+    assert float((fused_new - fused_ref).abs().max()) < 5e-6
+    assert float((bf_new - bf_ref).abs().max()) < 5e-6
+
+
+def test_optimize_geglu_split_and_rope_contrib_parity(tmp_path: Path):
+    """Half-Split (GeGLU + RoPE rotate_half, 0.0 drift) and opt-in RotaryEmbedding passes must be idempotent & exact."""
+    onnx = pytest.importorskip("onnx")
+    import numpy as np
+    import onnxruntime as ort
+    from lacuna.export_crf_onnx import optimize_geglu_split_graph, optimize_rope_contrib_graph
+    from lacuna.onnx_crf_engine import resolve_onnx_model_dir
+
+    model_dir = resolve_onnx_model_dir(auto_download=False)
+    fp32_path = model_dir / "model.onnx"
+    if not fp32_path.exists():
+        pytest.skip("Optional FP32 model.onnx not present")
+
+    # 1. Standard opset-17 Half-Split pass must leave zero MLP/Attn half-Slice nodes and be idempotent.
+    proto = onnx.load(str(fp32_path))
+    orig_slices = sum(1 for n in proto.graph.node if n.op_type == "Slice" and ("/mlp/" in n.name or "/attn/" in n.name))
+    proto_split, g_stats = optimize_geglu_split_graph(proto)
+    assert sum(1 for n in proto_split.graph.node if n.op_type == "Slice" and ("/mlp/" in n.name or "/attn/" in n.name)) == 0
+    if orig_slices > 0:
+        assert g_stats["geglu_splits_fused"] == 22
+        assert g_stats["rope_half_splits_fused"] == 44
+    proto_split2, g_stats2 = optimize_geglu_split_graph(proto_split)
+    assert g_stats2["geglu_splits_fused"] == 0 and g_stats2["rope_half_splits_fused"] == 0
+
+    # 2. Opt-in com.microsoft::RotaryEmbedding contrib fusion must fuse all 44 Q/K rotations cleanly & be idempotent.
+    proto_rope, r_stats = optimize_rope_contrib_graph(proto_split2)
+    assert sum(1 for n in proto_rope.graph.node if n.op_type == "RotaryEmbedding") == 44
+    assert r_stats["rope_nodes_fused"] == 44
+    proto_rope2, r_stats2 = optimize_rope_contrib_graph(proto_rope)
+    assert r_stats2["rope_nodes_fused"] == 0
+
+    opt_path = tmp_path / "model_opt.onnx"
+    onnx.save(proto_rope2, str(opt_path))
+
+    for opt_level in (
+        ort.GraphOptimizationLevel.ORT_ENABLE_ALL,
+        ort.GraphOptimizationLevel.ORT_DISABLE_ALL,
+    ):
+        so1 = ort.SessionOptions()
+        so1.graph_optimization_level = opt_level
+        so1.intra_op_num_threads = 2
+        so1.inter_op_num_threads = 1
+        so1.log_severity_level = 3
+        s_orig = ort.InferenceSession(str(fp32_path), sess_options=so1, providers=["CPUExecutionProvider"])
+
+        so2 = ort.SessionOptions()
+        so2.graph_optimization_level = opt_level
+        so2.intra_op_num_threads = 2
+        so2.inter_op_num_threads = 1
+        so2.log_severity_level = 3
+        s_opt = ort.InferenceSession(str(opt_path), sess_options=so2, providers=["CPUExecutionProvider"])
+
+        for bsz, seq_len in ((1, 64), (2, 48)):
+            inp = {
+                "input_ids": np.ones((bsz, seq_len), dtype=np.int64) * 100,
+                "attention_mask": np.ones((bsz, seq_len), dtype=np.int64),
+                "char_ids": np.full((bsz, seq_len, 16), 65, dtype=np.int64),
+            }
+            o1 = s_orig.run(None, inp)
+            o2 = s_opt.run(None, inp)
+            max_diff = max(float(np.max(np.abs(a - b))) for a, b in zip(o1, o2))
+            assert max_diff < 5e-5, f"Excessive diff ({max_diff}) at opt={opt_level}, B={bsz}, L={seq_len}"

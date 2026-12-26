@@ -76,25 +76,22 @@ from lacuna.export_crf_onnx import export_gen9_onnx_bundle
 from lacuna.onnx_crf_engine import OnnxCRFEngine
 from lacuna.taxonomy import SPAN_LABELS
 from training.augmentations import OnlineInvarianceAugmentor
-from training.run_gen6_pure_neural import _LengthGroupedBatchSampler
-from training.run_gen10_experiments import _calibrate_temperature
-from training.run_gen12_robust import (
-    _CDX_LABEL_MAP,
-    _Gen12CharBoundaryDataset,
-    _compute_char_boundary_loss,
-    _crop_long_doc_around_spans,
-    _dh,
-    _load_extended_eval_hashes,
-    _make_gen12_collate,
+from training.common import (
+    CDX_LABEL_MAP as _CDX_LABEL_MAP,
+    CharBoundaryDataset as _Gen12CharBoundaryDataset,
+    LengthGroupedBatchSampler as _LengthGroupedBatchSampler,
+    calibrate_temperature as _calibrate_temperature,
+    compute_char_boundary_loss as _compute_char_boundary_loss,
+    crop_long_doc_around_spans as _crop_long_doc_around_spans,
+    doc_hash as _dh,
+    evaluate_char_boundary_model as _evaluate,
+    has_forbidden_probe as _has_forbidden_probe,
+    load_all_eval_hashes as _load_all_eval_hashes,
+    make_char_boundary_collate as _make_gen12_collate,
+    rand_casual_secret as _rand_casual_secret,
+    rand_sym_secret as _rand_sym_secret,
+    split_microbatches as _split_microbatches,
 )
-from training.run_gen17_mmbert_base import (
-    _LOCKED_OOD_PROBES,
-    _evaluate,
-    _rand_casual_secret,
-    _rand_sym_secret,
-    _split_microbatches,
-)
-from training.run_gen18_context import _BLIND_TOOL_PROBE_LOCKOUTS
 from training.synthetic_webdev import (
     TrainExample,
     TrainSpan,
@@ -197,30 +194,6 @@ def _pw(rng: random.Random, force_trailing_sym: bool = False) -> str:
     if rng.random() < 0.35:
         return f"{w1.capitalize()}{sym}{rng.randint(100, 999)}{''.join(rng.choice(string.ascii_lowercase) for _ in range(3))}"
     return f"{w1}-{w2}-{rng.randint(100, 9999)}{sym}"
-
-
-def _load_all_eval_hashes(root: Path) -> set[str]:
-    hashes = _load_extended_eval_hashes(root)
-    eval_dir = root / "eval"
-    for p in sorted(eval_dir.glob("*.jsonl")):
-        with p.open("r", encoding="utf-8") as f:
-            for line in f:
-                if not line.strip():
-                    continue
-                rec = json.loads(line)
-                for key in ("text", "prompt"):
-                    txt = rec.get(key)
-                    if isinstance(txt, str) and txt.strip():
-                        hashes.add(_dh(txt))
-                ctx = rec.get("context")
-                txt = str(rec.get("text", ""))
-                if isinstance(ctx, str) and ctx.strip() and txt:
-                    hashes.add(_dh(f"{ctx.strip()}\n{txt}"))
-    return hashes
-
-
-def _has_forbidden_probe(text: str) -> bool:
-    return any(p in text for p in _LOCKED_OOD_PROBES) or any(p in text for p in _BLIND_TOOL_PROBE_LOCKOUTS)
 
 
 def _make_ex(

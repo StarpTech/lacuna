@@ -157,3 +157,103 @@ def test_fake_int8_linear_reduce_range_bounds_when_torch_installed() -> None:
     assert y.shape == (2, 4) and torch.isfinite(y).all()
     y.sum().backward()
     assert x.grad is not None and torch.isfinite(x.grad).all()
+
+
+def test_training_common_utilities_and_language_balance_audit(tmp_path) -> None:
+    """Verify `training.common` helpers stay zero-PyTorch-compatible and detect English-heavy corpus drift."""
+    import json
+
+    from training.common import (
+        LengthGroupedBatchSampler,
+        build_token_char_targets,
+        crop_long_doc_around_spans,
+        summarize_corpus_languages,
+    )
+
+    # 1. Corpus language balance summary detects below-floor English-heavy drift vs balanced mix
+    skewed = tmp_path / "skewed.jsonl"
+    skewed.write_text(
+        "\n".join(
+            [json.dumps({"text": f"en row {i}", "language": "en"}) for i in range(9)]
+            + [json.dumps({"text": "de row 0", "language": "de"})]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    s_skew = summarize_corpus_languages(skewed)
+    assert s_skew["total"] == 10
+    assert s_skew["en_count"] == 9 and s_skew["non_en_count"] == 1
+    assert s_skew["below_recommended_floor"] is True
+
+    balanced = tmp_path / "balanced.jsonl"
+    balanced.write_text(
+        "\n".join(
+            [json.dumps({"text": f"en row {i}", "language": "en"}) for i in range(6)]
+            + [json.dumps({"text": f"de row {i}", "language": "de"}) for i in range(2)]
+            + [json.dumps({"text": f"ja row {i}", "language": "ja"}) for i in range(2)]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    s_bal = summarize_corpus_languages(balanced)
+    assert s_bal["non_en_count"] == 4
+    assert s_bal["below_recommended_floor"] is False
+
+    # 2. Multi-KB cropping preserves exact span text
+    prefix = "header line\n" * 120
+    secret = "cobalt-harbor-9921!"
+    suffix = "\ntrailer line" * 120
+    doc = f"{prefix}PASS={secret}{suffix}"
+    start = doc.index(secret)
+    cropped, adj = crop_long_doc_around_spans(doc, [(start, start + len(secret), "GENERIC_PASSWORD_SECRET")], max_chars=500)
+    assert len(cropped) <= 500
+    assert len(adj) == 1
+    assert cropped[adj[0][0] : adj[0][1]] == secret
+
+    # 3. Length-grouped sampler visits every index once per epoch
+    sampler = LengthGroupedBatchSampler([10, 50, 12, 48, 90, 95, 11], batch_size=3, seed=11)
+    seen = [idx for batch in sampler for idx in batch]
+    assert sorted(seen) == list(range(7))
+
+    # 4. Per-byte UTF-8 char targets align cleanly on multi-byte prefixes
+    txt = "鍵:abc!"
+    offsets = [(0, 2), (2, 6)]
+    tgts, msks = build_token_char_targets(txt, offsets, (TrainSpan(start=2, end=5, label="GENERIC_PASSWORD_SECRET"),), max_chars=8)
+    assert msks[0][:4] == [1.0, 1.0, 1.0, 1.0] and tgts[0][:4] == [0.0, 0.0, 0.0, 0.0]
+    assert msks[1][:4] == [1.0, 1.0, 1.0, 1.0] and tgts[1][:4] == [1.0, 1.0, 1.0, 0.0]
+
+
+def test_check_zero_leakage_reports_language_balance_and_warns_on_drift(tmp_path, capsys) -> None:
+    """`check_zero_leakage` must print language balance and warn when non-English share drops below 25%."""
+    import json
+
+    from eval.run_benchmarks import check_zero_leakage
+
+    (tmp_path / "eval").mkdir()
+    train_p = tmp_path / "train.jsonl"
+    train_p.write_text(
+        "\n".join(
+            [json.dumps({"text": f"benign line {i}", "language": "en"}) for i in range(9)]
+            + [json.dumps({"text": "harmlose zeile", "language": "de"})]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    leaks = check_zero_leakage(tmp_path, train_p)
+    assert leaks == 0
+    out = capsys.readouterr().out
+    assert "[Language Audit] train.jsonl: en=9 (90.0%), non-en=1 (10.0%) [de:1]" in out
+    assert "WARNING: non-English share (10.0%) is below recommended 25% floor" in out
+
+
+def test_crosslingual_generic_prose_canary_has_zero_benign_fps() -> None:
+    """Generic English, non-English, and unseen-language (`nl`/`pl`) prose canary probes must produce 0 FPs."""
+    from eval.regression_gate import CROSSLINGUAL_PROSE_CANARY, run_crosslingual_prose_canary
+
+    ids = [p[0] for p in CROSSLINGUAL_PROSE_CANARY]
+    assert len(ids) == len(set(ids)), "Duplicate canary probe IDs"
+    res = run_crosslingual_prose_canary()
+    assert res["benign_total"] >= 12
+    assert res["benign_fps"] == [], f"Unexpected benign generic-prose FPs: {res['benign_fps']}"
+    assert res["pos_total"] >= 6
+

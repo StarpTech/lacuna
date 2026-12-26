@@ -15,7 +15,7 @@ When Lacuna detects a secret before inference in an interactive Codex CLI or Cod
 - **On a prompt (`UserPromptSubmit`):**
   - **Block prompt** — stops the prompt before inference so you can edit out the secret. *(Codex's `UserPromptSubmit` hook protocol supports blocking or allowing rather than rewriting composer text in place.)*
   - **Continue (false positive)** — remembers only the 16-char SHA-256 prefix for the rest of the session (zero raw secrets stored) and lets the prompt proceed.
-- **On a tool output (`PostToolUse` — `Bash`, `apply_patch`, MCP tools, local function tools):**
+- **On a tool output (`PostToolUse` — `Bash`, `apply_patch`, MCP tools including `resource.text` and `structuredContent`, local function tools; non-text binary/image/PDF blocks are skipped):**
   - **Redact & continue** — replaces the raw tool output with Lacuna's surgically redacted output (`<REDACTED_LABEL_N>`) before the model reads it (`continue: false` + `stopReason`).
   - **Withhold from Codex** — blocks the tool output completely before inference (`decision: "block"`).
   - **Continue (false positive)** — remembers only the 16-char SHA-256 prefix for the session and passes the output through unchanged.

@@ -1200,7 +1200,7 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
 
   test("live end-to-end warm Rust lacuna --serve integration", async () => {
     const rsBin = join(REPO_ROOT, "rust-cli", "target", "release", "lacuna")
-    const modelDir = join(REPO_ROOT, "checkpoints", "v11_onnx")
+    const modelDir = join(REPO_ROOT, "checkpoints", "v12_onnx")
     if (!existsSync(rsBin) || !existsSync(modelDir)) return
 
     const prevModelDir = process.env.LACUNA_MODEL_DIR
@@ -1268,7 +1268,7 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
 
   test("live Rust lacuna --serve identifies line & safe context on BOTH prompt and tool calls with zero leakage", async () => {
     const rsBin = join(REPO_ROOT, "rust-cli", "target", "release", "lacuna")
-    const modelDir = join(REPO_ROOT, "checkpoints", "v11_onnx")
+    const modelDir = join(REPO_ROOT, "checkpoints", "v12_onnx")
     if (!existsSync(rsBin) || !existsSync(modelDir)) return
 
     const multiLine = [
@@ -1346,6 +1346,380 @@ describe("OpenCode CLI & Desktop Lacuna Plugin", () => {
         expect(req.message).not.toContain("VelvetProd99!")
         expect(req.message).not.toContain("nordic-falcon-842!")
       }
+    } finally {
+      guard.close()
+      if (prevModelDir === undefined) delete process.env.LACUNA_MODEL_DIR
+      else process.env.LACUNA_MODEL_DIR = prevModelDir
+    }
+  })
+
+  test("context hook guards resolved @file mentions and text media/file attachments while skipping non-text formats and already-scanned prompts", async () => {
+    const fake = createFakeLacuna({ supportServe: true })
+    const hooks = new Map<string, (ev: any) => Promise<void> | void>()
+
+    mock.module("@opencode/plugin", () => ({
+      Plugin: {
+        define: (def: any) => def,
+      },
+      default: {
+        defineWindow: (fn: any) => fn,
+      },
+    }))
+    mock.module("@opencode/plugin/rpc", () => ({
+      Rpc: {
+        define: (spec: any) => spec,
+      },
+    }))
+
+    let disposePlugin: (() => Promise<void>) | undefined
+    try {
+      const mod = await import(`../src/index.ts?attachments=${Date.now()}`)
+      const pluginDef = mod.default
+      disposePlugin = await pluginDef.setup({
+        options: { mode: "redact", binaryPath: fake.binPath },
+        rpc: {
+          register: async () => ({
+            events: { emit: async () => {} },
+            dispose: async () => {},
+          }),
+        },
+        session: {
+          hook: async (name: string, cb: (ev: any) => Promise<void> | void) => {
+            hooks.set(name, cb)
+            return { dispose: async () => {} }
+          },
+          interrupt: async () => {},
+          synthetic: async () => {},
+        },
+        tool: {
+          hook: async () => ({ dispose: async () => {} }),
+        },
+        command: {
+          transform: async () => ({ dispose: async () => {} }),
+        },
+      })
+
+      const promptHook = hooks.get("prompt")!
+      const contextHook = hooks.get("context")!
+
+      // 1. User types clean prompt mentioning `@.env`
+      await promptHook({
+        sessionID: "ses-att",
+        prompt: {
+          text: "Inspect @.env for auth bugs",
+          files: [{ uri: "file:///repo/deploy/.env", name: ".env" }],
+        },
+      })
+
+      // 2. Context hook receives already-scanned prompt text + resolved @.env text + UTF-8 octet-stream dotfile + binary bytes + PNG & PDF
+      const pngBytes = new Uint8Array(Buffer.from("hunter2-not-text-png", "utf8"))
+      const pdfB64 = Buffer.from("hunter2-not-text-pdf", "utf8").toString("base64")
+      const zipBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff, 0xfe, ...Buffer.from("hunter2")])
+      const envB64 = Buffer.from("API_PASS=hunter2\n", "utf8").toString("base64")
+      const fileDataUri = `data:application/octet-stream;base64,${Buffer.from("EXTRA_PASS=hunter2", "utf8").toString("base64")}`
+      const messages: any[] = [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "Inspect @.env for auth bugs" },
+            { type: "text", text: "DB_PASS=hunter2\nPORT=5432\n" },
+            {
+              type: "media",
+              filename: ".env",
+              media: { source: { type: "base64", data: envB64, mediaType: "application/octet-stream" } },
+            },
+            {
+              type: "file",
+              name: "extra.env",
+              mime: "application/octet-stream",
+              uri: fileDataUri,
+            },
+            {
+              type: "media",
+              filename: "archive.zip",
+              media: { source: { type: "bytes", data: zipBytes, mediaType: "application/octet-stream" } },
+            },
+            {
+              type: "media",
+              filename: "screen.png",
+              media: { source: { type: "bytes", data: pngBytes, mediaType: "image/png" } },
+            },
+            {
+              type: "media",
+              filename: "spec.pdf",
+              media: { source: { type: "base64", data: pdfB64, mediaType: "application/pdf" } },
+            },
+          ],
+        },
+      ]
+
+      await contextHook({ sessionID: "ses-att", messages })
+
+      const parts = messages[0].content
+      // Prompt text kept untouched, @.env text redacted in place
+      expect(parts[0].text).toBe("Inspect @.env for auth bugs")
+      expect(parts[1].text).toBe("DB_PASS=<REDACTED_GENERIC_PASSWORD_SECRET_1>\nPORT=5432\n")
+      // UTF-8 dotfile labeled `application/octet-stream` is redacted (no fragile MIME whitelist!)
+      expect(Buffer.from(parts[2].media.source.data, "base64").toString("utf8")).toBe(
+        "API_PASS=<REDACTED_GENERIC_PASSWORD_SECRET_1>\n",
+      )
+      // Text file data URI labeled `application/octet-stream` is redacted in place
+      expect(parts[3].uri).toContain("data:application/octet-stream;base64,")
+      const decodedFileUri = Buffer.from(parts[3].uri.split(",")[1], "base64").toString("utf8")
+      expect(decodedFileUri).toBe("EXTRA_PASS=<REDACTED_GENERIC_PASSWORD_SECRET_1>")
+      // Actual binary bytes (ZIP), PNG, and PDF are strictly untouched
+      expect(parts[4].media.source.data).toBe(zipBytes)
+      expect(parts[5].media.source.data).toBe(pngBytes)
+      expect(parts[6].media.source.data).toBe(pdfB64)
+
+      // 3. Re-running context hook on the next turn hits SHA-256 clean cache (zero extra scans!)
+      const beforeLines = readFileSync(fake.logFile, "utf8").trim().split("\n").length
+      await contextHook({ sessionID: "ses-att", messages })
+      const afterLines = readFileSync(fake.logFile, "utf8").trim().split("\n").length
+      expect(afterLines).toBe(beforeLines)
+    } finally {
+      if (disposePlugin) await disposePlugin()
+      fake.cleanup()
+    }
+  })
+
+  test("context hook withholds secret-bearing @file attachments cleanly in block mode", async () => {
+    const fake = createFakeLacuna({ supportServe: true })
+    const guard = new LacunaGuardController({
+      mode: "block",
+      binaryPath: fake.binPath,
+    })
+
+    try {
+      guard.recordPromptAttachments("s-blk", [{ uri: "file:///repo/prod/.env", name: "prod/.env" }])
+      const messages: any[] = [
+        {
+          role: "user",
+          content: [{ type: "text", text: "DB_PASS=hunter2" }],
+        },
+      ]
+      const changed = await guard.evaluateContextMessages("s-blk", messages)
+      expect(changed).toBe(true)
+      expect(messages[0].content[0].text).toContain("Lacuna withheld attached file (prod/.env)")
+      expect(messages[0].content[0].text).not.toContain("hunter2")
+    } finally {
+      guard.close()
+      fake.cleanup()
+    }
+  })
+
+  test("MCP tool results with resource.text, structuredContent, serverContent, and text file data URIs are redacted while non-text blocks and metadata are skipped", async () => {
+    const fake = createFakeLacuna({ supportServe: true })
+    const guard = new LacunaGuardController({
+      mode: "redact",
+      binaryPath: fake.binPath,
+    })
+
+    try {
+      // 1. Pure non-text MCP response (image + PDF resource blob + binary file + metadata) -> zero scans
+      const binRes = await guard.evaluateToolOutput(
+        "s-mcp",
+        "mcp__docs__fetch_pdf",
+        {},
+        {
+          content: [
+            { type: "image", mimeType: "image/png", data: "hunter2-image-bytes" },
+            {
+              type: "resource",
+              resource: {
+                uri: "file:///doc.pdf",
+                mimeType: "application/pdf",
+                blob: "hunter2-pdf-blob",
+              },
+            },
+            {
+              type: "file",
+              mime: "application/pdf",
+              uri: `data:application/pdf;base64,${Buffer.from("hunter2").toString("base64")}`,
+            },
+          ],
+          metadata: { title: "hunter2-ui-metadata" },
+        },
+        false,
+      )
+      expect(binRes.action).toBe("allow")
+
+      // 2. Mixed MCP response with resource.text + structuredContent + serverContent + text file data URI
+      const textDataUri = `data:text/plain;base64,${Buffer.from("FILE_PASS=hunter2").toString("base64")}`
+      const mcpRes = await guard.evaluateToolOutput(
+        "s-mcp",
+        "mcp__vault__read",
+        {},
+        {
+          content: [
+            { type: "text", text: "Status: OK" },
+            {
+              type: "resource",
+              resource: {
+                uri: "file:///repo/.env",
+                mimeType: "text/plain",
+                text: "RES_PASS=hunter2",
+              },
+            },
+            { type: "file", mime: "text/plain", uri: textDataUri },
+            { type: "image", mimeType: "image/png", data: "hunter2-untouched-img" },
+          ],
+          structuredContent: {
+            dbPassword: "hunter2",
+            host: "db.internal",
+          },
+          serverContent: [{ type: "text", text: "SRV_PASS=hunter2" }],
+          metadata: { title: "hunter2-metadata-kept" },
+        },
+        false,
+      )
+
+      expect(mcpRes.action).toBe("redact")
+      const updated = mcpRes.updatedResult as any
+      expect(updated.content[0].text).toBe("Status: OK")
+      expect(updated.content[1].resource.text).toBe("RES_PASS=<REDACTED_GENERIC_PASSWORD_SECRET_1>")
+      expect(Buffer.from(updated.content[2].uri.split(",")[1], "base64").toString("utf8")).toBe(
+        "FILE_PASS=<REDACTED_GENERIC_PASSWORD_SECRET_1>",
+      )
+      expect(updated.content[3].data).toBe("hunter2-untouched-img")
+      expect(updated.structuredContent).toEqual({
+        dbPassword: "<REDACTED_GENERIC_PASSWORD_SECRET_1>",
+        host: "db.internal",
+      })
+      expect(updated.serverContent[0].text).toBe("SRV_PASS=<REDACTED_GENERIC_PASSWORD_SECRET_1>")
+      expect(updated.metadata).toEqual({ title: "hunter2-metadata-kept" })
+    } finally {
+      guard.close()
+      fake.cleanup()
+    }
+  })
+
+  test("context hook replays Turn 1 redact/block decisions on Turn 2+ without re-prompting when DB reloads raw @file text", async () => {
+    const fake = createFakeLacuna({ supportServe: true })
+    const asked: ReviewRequestPayload[] = []
+    const decisions: ReviewDecision[] = ["redact", "block"]
+    const guard = new LacunaGuardController({
+      mode: "ask",
+      binaryPath: fake.binPath,
+      onReviewRequested: (req) => {
+        asked.push(req)
+        const d = decisions.shift() ?? "block"
+        setTimeout(() => guard.resolveReview(req.requestId, d), 5)
+      },
+    })
+
+    try {
+      guard.registerUi("desktop-1", "desktop")
+
+      // Turn 1: raw @.env + raw notes.txt -> user redacts @.env and withholds notes.txt
+      const turn1Messages: any[] = [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "DB_PASS=hunter2\nPORT=5432\n" },
+            {
+              type: "media",
+              filename: "notes.txt",
+              media: {
+                source: {
+                  type: "base64",
+                  data: Buffer.from("API_PASS=hunter2\n", "utf8").toString("base64"),
+                  mediaType: "text/plain",
+                },
+              },
+            },
+          ],
+        },
+      ]
+      expect(await guard.evaluateContextMessages("s-mt", turn1Messages)).toBe(true)
+      expect(asked).toHaveLength(2)
+      expect(turn1Messages[0].content[0].text).toBe(
+        "DB_PASS=<REDACTED_GENERIC_PASSWORD_SECRET_1>\nPORT=5432\n",
+      )
+      expect(turn1Messages[0].content[1].type).toBe("text")
+      expect(turn1Messages[0].content[1].text).toContain("Lacuna withheld attached file (notes.txt)")
+
+      // Turn 2: OpenCode reloads Turn 1's raw unredacted messages from DB alongside Turn 2's clean prompt
+      const scansBeforeTurn2 = readFileSync(fake.logFile, "utf8").trim().split("\n").length
+      const turn2Messages: any[] = [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "DB_PASS=hunter2\nPORT=5432\n" },
+            {
+              type: "media",
+              filename: "notes.txt",
+              media: {
+                source: {
+                  type: "base64",
+                  data: Buffer.from("API_PASS=hunter2\n", "utf8").toString("base64"),
+                  mediaType: "text/plain",
+                },
+              },
+            },
+          ],
+        },
+        { role: "assistant", content: [{ type: "text", text: "Done." }] },
+        { role: "user", content: [{ type: "text", text: "Now add a unit test." }] },
+      ]
+      // Mark Turn 2's clean prompt as already scanned by session.hook("prompt")
+      await guard.evaluatePrompt("s-mt", "Now add a unit test.")
+      const scansAfterPrompt = readFileSync(fake.logFile, "utf8").trim().split("\n").length
+      expect(scansAfterPrompt).toBe(scansBeforeTurn2 + 1)
+
+      expect(await guard.evaluateContextMessages("s-mt", turn2Messages)).toBe(true)
+      // Zero repeat review dialogs and zero extra scans on Turn 1's attachments!
+      expect(asked).toHaveLength(2)
+      expect(readFileSync(fake.logFile, "utf8").trim().split("\n").length).toBe(scansAfterPrompt)
+      // Turn 1's attachments remain redacted/withheld on the wire!
+      expect(turn2Messages[0].content[0].text).toBe(
+        "DB_PASS=<REDACTED_GENERIC_PASSWORD_SECRET_1>\nPORT=5432\n",
+      )
+      expect(turn2Messages[0].content[1].text).toContain("Lacuna withheld attached file (notes.txt)")
+      expect(turn2Messages[0].content[1].text).not.toContain("hunter2")
+    } finally {
+      guard.close()
+      fake.cleanup()
+    }
+  })
+
+  test("live Rust neural model redacts contextual MCP structuredContent and structured output using JSON key names", async () => {
+    const rsBin = join(REPO_ROOT, "rust-cli", "target", "release", "lacuna")
+    const modelDir = join(REPO_ROOT, "checkpoints", "v12_onnx")
+    if (!existsSync(rsBin) || !existsSync(modelDir)) return
+
+    const prevModelDir = process.env.LACUNA_MODEL_DIR
+    process.env.LACUNA_MODEL_DIR = modelDir
+    const guard = new LacunaGuardController({
+      mode: "redact",
+      binaryPath: rsBin,
+    })
+
+    try {
+      // `blue-falcon` is ONLY a secret because of the JSON key `"password"` (twin `"branch": "blue-falcon"` must stay!)
+      const res = await guard.evaluateToolOutput(
+        "live-mcp",
+        "mcp__config__read",
+        {},
+        {
+          content: [{ type: "text", text: "Loaded deployment settings" }],
+          structuredContent: {
+            branch: "blue-falcon",
+            password: "blue-falcon",
+          },
+          output: {
+            branch: "blue-falcon",
+            password: "blue-falcon",
+          },
+        },
+        false,
+      )
+      expect(res.action).toBe("redact")
+      const updated = res.updatedResult as any
+      expect(updated.structuredContent.branch).toBe("blue-falcon")
+      expect(updated.structuredContent.password).toStartWith("<REDACTED_")
+      expect(updated.output.branch).toBe("blue-falcon")
+      expect(updated.output.password).toStartWith("<REDACTED_")
     } finally {
       guard.close()
       if (prevModelDir === undefined) delete process.env.LACUNA_MODEL_DIR

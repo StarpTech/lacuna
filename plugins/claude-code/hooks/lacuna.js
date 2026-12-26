@@ -8,6 +8,82 @@ export const MAX_LEAF_SCANS = 24
 export const INSTALL_CMD =
   'curl -fsSL https://raw.githubusercontent.com/leverage-computer/lacuna/main/install.sh | sh'
 
+const NON_TEXT_MCP_BLOCK_TYPES = new Set(['image', 'audio', 'video', 'resource_link'])
+const BINARY_MIME_PREFIXES = ['image/', 'audio/', 'video/', 'font/']
+const BINARY_PROBE_LIMIT = 8192
+
+/**
+ * Return true only for explicitly non-text media MIME types (images, audio, video,
+ * fonts, PDF). Everything else—including `application/octet-stream` or empty MIME
+ * on dotfiles like `.env`—is decided by strict UTF-8 text decoding instead of a
+ * fragile extension or MIME whitelist.
+ */
+export function isBinaryMediaType(mime) {
+  if (typeof mime !== 'string') return false
+  const base = mime.split(';')[0].trim().toLowerCase()
+  if (!base) return false
+  if (base === 'application/pdf') return true
+  return BINARY_MIME_PREFIXES.some((prefix) => base.startsWith(prefix))
+}
+
+export function isLikelyText(value) {
+  if (typeof value !== 'string') return false
+  const limit = Math.min(value.length, BINARY_PROBE_LIMIT)
+  let ctrl = 0
+  for (let i = 0; i < limit; i += 1) {
+    const c = value.charCodeAt(i)
+    if (c === 0) return false
+    if (c < 32 && c !== 9 && c !== 10 && c !== 11 && c !== 12 && c !== 13 && c !== 27) {
+      ctrl += 1
+    }
+  }
+  return limit === 0 || ctrl / limit <= 0.02
+}
+
+export function decodeBase64Utf8(base64) {
+  if (typeof base64 !== 'string' || !base64) return ''
+  try {
+    let bytes
+    if (typeof Uint8Array.fromBase64 === 'function') {
+      bytes = Uint8Array.fromBase64(base64)
+    } else if (typeof atob === 'function') {
+      const bin = atob(base64)
+      bytes = new Uint8Array(bin.length)
+      for (let i = 0; i < bin.length; i += 1) {
+        bytes[i] = bin.charCodeAt(i)
+      }
+    } else {
+      return ''
+    }
+    const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    return isLikelyText(decoded) ? decoded : ''
+  } catch {
+    return ''
+  }
+}
+
+export function shouldScanAttachment(e) {
+  if (!e || typeof e !== 'object') return false
+  return isLikelyText(e.text) && e.text.trim().length >= MIN_SCAN_LENGTH
+}
+
+export function describeAttachmentTarget(e) {
+  const type = e && typeof e.type === 'string' ? e.type : ''
+  if (type === 'file') return 'attached file'
+  if (type === 'edited_text_file') return 'edited file'
+  if (type === 'nested_memory') return 'memory file'
+  if (type === 'instructions') return 'instructions'
+  if (type === 'queued_command') return 'queued prompt'
+  const origin = e && typeof e.origin === 'object' ? e.origin : null
+  if (origin && origin.kind === 'hook') {
+    return typeof origin.event === 'string' && origin.event
+      ? `${origin.event} hook attachment`
+      : 'hook attachment'
+  }
+  if (origin && origin.kind === 'plugin') return 'plugin attachment'
+  return type ? `${type.replace(/_/g, ' ')} attachment` : 'attached context'
+}
+
 const DEFAULT_FALLBACK_PATHS = [
   'lacuna',
   '/opt/homebrew/bin/lacuna',
@@ -436,25 +512,89 @@ export function buildAskQuestion(targetDesc, findings, text = '', allFindings = 
   return `${headline}. How would you like to proceed?`
 }
 
+function safeJsonStringify(value) {
+  if (value === null || typeof value !== 'object') return ''
+  try {
+    const text = JSON.stringify(value, null, 2)
+    return isLikelyText(text) ? text : ''
+  } catch {
+    return ''
+  }
+}
+
+function extractMcpBlockText(block) {
+  if (!block || typeof block !== 'object') return ''
+  if (block.type === 'text' && isLikelyText(block.text)) {
+    return block.text
+  }
+  if (block.type === 'resource' && block.resource && typeof block.resource === 'object') {
+    const res = block.resource
+    if (isLikelyText(res.text) && !isBinaryMediaType(res.mimeType)) {
+      return res.text
+    }
+  }
+  return ''
+}
+
+function collectSupplementalMcpStrings(result, primary, acc) {
+  if (!result || typeof result !== 'object') return
+  const extra = []
+  if (result.structuredContent !== undefined && result.structuredContent !== null) {
+    if (typeof result.structuredContent === 'object') {
+      const serialized = safeJsonStringify(result.structuredContent)
+      if (serialized.trim().length >= MIN_SCAN_LENGTH) extra.push(serialized)
+    } else {
+      collectStrings(result.structuredContent, extra, 0)
+    }
+  }
+  if (Array.isArray(result.serverContent)) {
+    for (const block of result.serverContent) {
+      const t = extractMcpBlockText(block)
+      if (t.trim().length >= MIN_SCAN_LENGTH) extra.push(t)
+    }
+  }
+  if (Array.isArray(result.content)) {
+    for (const block of result.content) {
+      if (block && typeof block === 'object' && block.type === 'resource') {
+        const t = extractMcpBlockText(block)
+        if (t.trim().length >= MIN_SCAN_LENGTH) extra.push(t)
+      }
+    }
+  }
+  for (const s of extra) {
+    if (!primary.includes(s) && !acc.includes(s)) {
+      acc.push(s)
+    }
+  }
+}
+
 /**
- * Extract human-readable text that the model will see from a ToolCallResult.
+ * Extract human-readable text that the model will see from a ToolCallResult,
+ * including MCP `resource.text`, `structuredContent`, and `serverContent` while
+ * strictly skipping non-text binary blocks (images, audio, video, PDF/blob).
  */
 export function extractToolOutputText(out) {
   if (!out || typeof out !== 'object') return ''
-  if (typeof out.text === 'string' && out.text.length > 0) {
-    return out.text
-  }
-  if (Array.isArray(out.content)) {
+  let primary = ''
+  if (isLikelyText(out.text) && out.text.length > 0) {
+    primary = out.text
+  } else if (Array.isArray(out.content)) {
     const parts = []
     for (const block of out.content) {
-      if (block && typeof block === 'object' && block.type === 'text' && typeof block.text === 'string') {
-        parts.push(block.text)
-      }
+      const t = extractMcpBlockText(block)
+      if (t) parts.push(t)
     }
-    if (parts.length > 0) return parts.join('\n')
+    if (parts.length > 0) primary = parts.join('\n')
   }
+
+  if (primary) {
+    const extra = []
+    collectSupplementalMcpStrings(out.result, primary, extra)
+    return extra.length > 0 ? primary + '\n' + extra.join('\n') : primary
+  }
+
   if (typeof out.result === 'string') {
-    return out.result
+    return isLikelyText(out.result) ? out.result : ''
   }
   if (out.result && typeof out.result === 'object') {
     const chunks = []
@@ -467,7 +607,7 @@ export function extractToolOutputText(out) {
 function collectStrings(value, acc, depth) {
   if (depth > 8 || acc.length >= 64 || value == null) return
   if (typeof value === 'string') {
-    if (value.trim().length >= MIN_SCAN_LENGTH) acc.push(value)
+    if (isLikelyText(value) && value.trim().length >= MIN_SCAN_LENGTH) acc.push(value)
     return
   }
   if (Array.isArray(value)) {
@@ -475,15 +615,66 @@ function collectStrings(value, acc, depth) {
     return
   }
   if (typeof value === 'object') {
+    if (typeof value.type === 'string') {
+      if (NON_TEXT_MCP_BLOCK_TYPES.has(value.type)) return
+      if (value.type === 'text' && typeof value.text === 'string') {
+        if (isLikelyText(value.text) && value.text.trim().length >= MIN_SCAN_LENGTH) {
+          acc.push(value.text)
+        }
+        return
+      }
+      if (value.type === 'resource' && value.resource && typeof value.resource === 'object') {
+        const t = extractMcpBlockText(value)
+        if (t.trim().length >= MIN_SCAN_LENGTH) acc.push(t)
+        return
+      }
+    }
     for (const key of Object.keys(value)) {
+      if (key === 'blob' || key === '_meta') continue
+      if (key === 'structuredContent' && value[key] !== null && typeof value[key] === 'object') {
+        const serialized = safeJsonStringify(value[key])
+        if (serialized.trim().length >= MIN_SCAN_LENGTH) acc.push(serialized)
+        continue
+      }
       collectStrings(value[key], acc, depth + 1)
     }
   }
 }
 
+async function redactStringLeaf(
+  $,
+  bin,
+  value,
+  initialScan,
+  initialText,
+  allowedHashes,
+  budget,
+  worker,
+  scanContext,
+) {
+  if (!isLikelyText(value) || value.trim().length < MIN_SCAN_LENGTH) return value
+  if (value === initialText) {
+    if (initialScan.sanitizedText !== value) {
+      budget.changed = true
+      return initialScan.sanitizedText
+    }
+    return value
+  }
+  if (budget.remaining <= 0) return value
+  budget.remaining -= 1
+  const s = await scanWithLacuna($, bin, value, worker, 'redact', scanContext)
+  const { shouldAct } = filterSessionAllowed(s, allowedHashes)
+  if (shouldAct && s.sanitizedText !== value) {
+    budget.changed = true
+    return s.sanitizedText
+  }
+  return value
+}
+
 /**
- * Recursively redact secret-bearing string leaves inside `out.result` (and MCP `out.content`)
- * while preserving the tool's exact structured output schema.
+ * Recursively redact secret-bearing text leaves inside `out.result` (and MCP `out.content`,
+ * including `resource.text`, `structuredContent`, and `serverContent`) while preserving
+ * exact output structure and skipping non-text binary blocks.
  */
 export async function redactToolOutput(
   $,
@@ -497,6 +688,9 @@ export async function redactToolOutput(
 ) {
   // Fast path: string result matching the already-scanned text (zero extra IPC call)
   if (typeof out.result === 'string') {
+    if (!isLikelyText(out.result)) {
+      return { changed: false, result: out.result, content: undefined }
+    }
     if (out.result === initialText) {
       return {
         changed: initialScan.sanitizedText !== out.result,
@@ -513,7 +707,7 @@ export async function redactToolOutput(
   }
 
   // Structured object/array result (e.g. Bash { stdout, stderr }, Read { type, file: { content } }, MCP)
-  const budget = { remaining: MAX_LEAF_SCANS, changed: false }
+  const budget = { remaining: MAX_LEAF_SCANS, changed: false, failed: false }
   const nextResult = await redactValue(
     $,
     bin,
@@ -535,29 +729,45 @@ export async function redactToolOutput(
         block &&
         typeof block === 'object' &&
         block.type === 'text' &&
-        typeof block.text === 'string' &&
-        block.text.trim().length >= MIN_SCAN_LENGTH
+        typeof block.text === 'string'
       ) {
-        if (block.text === initialText) {
-          if (initialScan.sanitizedText !== block.text) {
-            budget.changed = true
-            nextContent.push({ ...block, text: initialScan.sanitizedText })
-          } else {
-            nextContent.push(block)
-          }
-        } else if (budget.remaining > 0) {
-          budget.remaining -= 1
-          const s = await scanWithLacuna($, bin, block.text, worker, 'redact', scanContext)
-          const { shouldAct } = filterSessionAllowed(s, allowedHashes)
-          if (shouldAct && s.sanitizedText !== block.text) {
-            budget.changed = true
-            nextContent.push({ ...block, text: s.sanitizedText })
-          } else {
-            nextContent.push(block)
-          }
-        } else {
-          nextContent.push(block)
-        }
+        const nextText = await redactStringLeaf(
+          $,
+          bin,
+          block.text,
+          initialScan,
+          initialText,
+          allowedHashes,
+          budget,
+          worker,
+          scanContext,
+        )
+        nextContent.push(nextText !== block.text ? { ...block, text: nextText } : block)
+      } else if (
+        block &&
+        typeof block === 'object' &&
+        block.type === 'resource' &&
+        block.resource &&
+        typeof block.resource === 'object' &&
+        typeof block.resource.text === 'string' &&
+        !isBinaryMediaType(block.resource.mimeType)
+      ) {
+        const nextText = await redactStringLeaf(
+          $,
+          bin,
+          block.resource.text,
+          initialScan,
+          initialText,
+          allowedHashes,
+          budget,
+          worker,
+          scanContext,
+        )
+        nextContent.push(
+          nextText !== block.resource.text
+            ? { ...block, resource: { ...block.resource, text: nextText } }
+            : block,
+        )
       } else {
         nextContent.push(block)
       }
@@ -565,9 +775,43 @@ export async function redactToolOutput(
   }
 
   return {
-    changed: budget.changed,
+    changed: budget.changed && !budget.failed,
     result: nextResult,
     content: nextContent,
+  }
+}
+
+async function redactJsonObject(
+  $,
+  bin,
+  value,
+  initialScan,
+  initialText,
+  allowedHashes,
+  budget,
+  worker,
+  scanContext,
+) {
+  const rawJson = safeJsonStringify(value)
+  if (!rawJson || rawJson.trim().length < MIN_SCAN_LENGTH) return value
+  const sanitized = await redactStringLeaf(
+    $,
+    bin,
+    rawJson,
+    initialScan,
+    initialText,
+    allowedHashes,
+    budget,
+    worker,
+    scanContext,
+  )
+  if (sanitized === rawJson) return value
+  try {
+    return JSON.parse(sanitized)
+  } catch {
+    // Redacted JSON failed to parse -> fail closed so caller withholds instead of leaking raw value
+    budget.failed = true
+    return value
   }
 }
 
@@ -585,23 +829,17 @@ async function redactValue(
 ) {
   if (depth > 8 || value == null) return value
   if (typeof value === 'string') {
-    if (value.trim().length < MIN_SCAN_LENGTH) return value
-    if (value === initialText) {
-      if (initialScan.sanitizedText !== value) {
-        budget.changed = true
-        return initialScan.sanitizedText
-      }
-      return value
-    }
-    if (budget.remaining <= 0) return value
-    budget.remaining -= 1
-    const s = await scanWithLacuna($, bin, value, worker, 'redact', scanContext)
-    const { shouldAct } = filterSessionAllowed(s, allowedHashes)
-    if (shouldAct && s.sanitizedText !== value) {
-      budget.changed = true
-      return s.sanitizedText
-    }
-    return value
+    return redactStringLeaf(
+      $,
+      bin,
+      value,
+      initialScan,
+      initialText,
+      allowedHashes,
+      budget,
+      worker,
+      scanContext,
+    )
   }
   if (Array.isArray(value)) {
     const arr = []
@@ -624,8 +862,51 @@ async function redactValue(
     return arr
   }
   if (typeof value === 'object') {
+    if (typeof value.type === 'string') {
+      if (NON_TEXT_MCP_BLOCK_TYPES.has(value.type)) return value
+      if (value.type === 'resource' && value.resource && typeof value.resource === 'object') {
+        if (
+          typeof value.resource.text === 'string' &&
+          !isBinaryMediaType(value.resource.mimeType)
+        ) {
+          const nextText = await redactStringLeaf(
+            $,
+            bin,
+            value.resource.text,
+            initialScan,
+            initialText,
+            allowedHashes,
+            budget,
+            worker,
+            scanContext,
+          )
+          if (nextText !== value.resource.text) {
+            return { ...value, resource: { ...value.resource, text: nextText } }
+          }
+        }
+        return value
+      }
+    }
     const copy = {}
     for (const key of Object.keys(value)) {
+      if (key === 'blob' || key === '_meta') {
+        copy[key] = value[key]
+        continue
+      }
+      if (key === 'structuredContent' && value[key] !== null && typeof value[key] === 'object') {
+        copy[key] = await redactJsonObject(
+          $,
+          bin,
+          value[key],
+          initialScan,
+          initialText,
+          allowedHashes,
+          budget,
+          worker,
+          scanContext,
+        )
+        continue
+      }
       copy[key] = await redactValue(
         $,
         bin,

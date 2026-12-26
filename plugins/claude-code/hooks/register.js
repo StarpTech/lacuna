@@ -4,6 +4,8 @@ import {
   buildAskQuestion,
   closeWarmWorker,
   createWorkerState,
+  decodeBase64Utf8,
+  describeAttachmentTarget,
   describeToolTarget,
   extractReadLineOffset,
   extractShellContext,
@@ -11,11 +13,13 @@ import {
   filterSessionAllowed,
   formatEngineStatus,
   formatFindingPreviews,
+  isBinaryMediaType,
   openWarmWorker,
   redactToolOutput,
   rememberAllowedFindings,
   resolveLacunaBinary,
   scanWithLacuna,
+  shouldScanAttachment,
   summarizeFindings,
 } from './lacuna.js'
 
@@ -61,6 +65,7 @@ export function register(on, options = {}) {
 
   const stats = {
     promptsScanned: 0,
+    attachmentsScanned: 0,
     toolsScanned: 0,
     secretsDetected: 0,
     redacted: 0,
@@ -95,18 +100,191 @@ export function register(on, options = {}) {
     return next(e)
   })
 
-  // 2. Guard user prompts BEFORE they leave for the inference provider
+  // 2. Guard user prompts (and plain-text document attachments) BEFORE they leave for the inference provider
   on('prompt.submit', async ($, e, next) => {
     if (!state.enabled) return next(e)
     if (e.command && e.command.name === 'lacuna') return next(e)
 
     const text = typeof e.text === 'string' ? e.text : ''
-    if (text.trim().length < MIN_SCAN_LENGTH) return next(e)
+    const docAttachments = Array.isArray(e.attachments)
+      ? e.attachments.filter(
+          (att) =>
+            att &&
+            typeof att === 'object' &&
+            att.type === 'document' &&
+            typeof att.id === 'string' &&
+            att.id.length > 0 &&
+            !isBinaryMediaType(att.mediaType),
+        )
+      : []
+    const hasPromptText = text.trim().length >= MIN_SCAN_LENGTH
+    if (!hasPromptText && docAttachments.length === 0) return next(e)
 
     const bin = await ensureBinary($, state)
     if (!bin) return next(e)
 
-    stats.promptsScanned += 1
+    let nextPromptText = text
+
+    if (hasPromptText) {
+      stats.promptsScanned += 1
+      const scanMode =
+        state.mode === 'block' ||
+        (state.mode === 'ask' && !state.isInteractive && state.headlessAction === 'block')
+          ? 'block'
+          : 'redact'
+      let scan = await scanWithLacuna($, bin, text, state.worker, scanMode)
+      let { activeFindings, shouldAct } = filterSessionAllowed(scan, allowedHashes)
+      // If a fail-fast block scan on a large input stopped on a previously-allowed FP hash,
+      // re-scan the full document so no later secret can slip through.
+      if (!shouldAct && scanMode === 'block' && scan.action !== 'allow' && text.length > 1500) {
+        scan = await scanWithLacuna($, bin, text, state.worker, 'redact')
+        ;({ activeFindings, shouldAct } = filterSessionAllowed(scan, allowedHashes))
+      }
+      if (shouldAct) {
+        stats.secretsDetected += Math.max(1, activeFindings.length)
+        const summary = summarizeFindings(activeFindings)
+        const canRewrite = !e.command && scan.sanitizedText !== text
+
+        let decision = state.mode
+        if (state.mode === 'ask') {
+          if (!state.isInteractive) {
+            decision = state.headlessAction
+          } else {
+            const choices = canRewrite
+              ? [OPT_REDACT_SEND, OPT_FALSE_POSITIVE, OPT_CANCEL]
+              : [OPT_CANCEL, OPT_FALSE_POSITIVE]
+            let answer = OPT_CANCEL
+            try {
+              answer = await $.ui.ask(
+                buildAskQuestion('your prompt', activeFindings, text, scan.findings),
+                {
+                  header: 'Lacuna',
+                  options: choices,
+                },
+              )
+            } catch {
+              // Dismissed (Esc) or non-interactive host -> fail safe
+              answer = OPT_CANCEL
+            }
+
+            if (answer === OPT_REDACT_SEND && canRewrite) {
+              decision = 'redact'
+            } else if (answer === OPT_FALSE_POSITIVE) {
+              decision = 'allow'
+            } else {
+              decision = 'block'
+            }
+          }
+        }
+
+        if (decision === 'allow') {
+          rememberAllowedFindings(activeFindings, allowedHashes)
+          stats.falsePositivesAllowed += 1
+          $.ui.log(`Allowed prompt as false positive (${summary})`)
+        } else if (decision === 'redact' && canRewrite) {
+          stats.redacted += 1
+          $.ui.toast(`Redacted secret in prompt before inference (${summary})`)
+          nextPromptText = scan.sanitizedText
+        } else {
+          stats.blocked += 1
+          const promptPreviews = formatFindingPreviews(text, scan.findings, activeFindings)
+          const promptDetail = promptPreviews
+            ? ` — ${promptPreviews.split('\n').map((l) => l.replace(/^•\s*/, '')).join(' | ')}. `
+            : ` (${summary}). `
+          return {
+            drop: `Lacuna blocked your prompt before inference${promptDetail}Edit the prompt or run /lacuna mode ask to review interactively.`,
+          }
+        }
+      }
+    }
+
+    // Also scan attached UTF-8 text documents (binary formats fail strict UTF-8 decoding and are skipped).
+    if (docAttachments.length > 0) {
+      for (const att of docAttachments) {
+        let media = null
+        try {
+          media = await $.prompt.media({ id: att.id })
+        } catch {
+          media = null
+        }
+        if (!media || typeof media.base64 !== 'string' || isBinaryMediaType(media.mediaType)) {
+          continue
+        }
+        const docText = decodeBase64Utf8(media.base64)
+        if (docText.trim().length < MIN_SCAN_LENGTH) continue
+
+        stats.attachmentsScanned += 1
+        // prompt.submit cannot rewrite attachment bytes in place, so fail-fast block scan is sufficient
+        let scan = await scanWithLacuna($, bin, docText, state.worker, 'block')
+        let { activeFindings, shouldAct } = filterSessionAllowed(scan, allowedHashes)
+        if (!shouldAct && scan.action !== 'allow' && docText.length > 1500) {
+          scan = await scanWithLacuna($, bin, docText, state.worker, 'redact')
+          ;({ activeFindings, shouldAct } = filterSessionAllowed(scan, allowedHashes))
+        }
+        if (!shouldAct) continue
+
+        stats.secretsDetected += Math.max(1, activeFindings.length)
+        const summary = summarizeFindings(activeFindings)
+        const docTarget = att.filename ? `attached file (${att.filename})` : 'attached text file'
+
+        let decision = 'block'
+        if (state.mode === 'ask' && state.isInteractive) {
+          let answer = OPT_CANCEL
+          try {
+            answer = await $.ui.ask(
+              buildAskQuestion(docTarget, activeFindings, docText, scan.findings, {
+                alwaysShowLine: true,
+              }),
+              {
+                header: 'Lacuna',
+                options: [OPT_CANCEL, OPT_FALSE_POSITIVE],
+              },
+            )
+          } catch {
+            answer = OPT_CANCEL
+          }
+          decision = answer === OPT_FALSE_POSITIVE ? 'allow' : 'block'
+        }
+
+        if (decision === 'allow') {
+          rememberAllowedFindings(activeFindings, allowedHashes)
+          stats.falsePositivesAllowed += 1
+          $.ui.log(`Allowed ${docTarget} as false positive (${summary})`)
+          continue
+        }
+
+        stats.blocked += 1
+        const docPreviews = formatFindingPreviews(docText, scan.findings, activeFindings, {
+          alwaysShowLine: true,
+        })
+        const docDetail = docPreviews
+          ? ` — ${docPreviews.split('\n').map((l) => l.replace(/^•\s*/, '')).join(' | ')}. `
+          : ` (${summary}). `
+        return {
+          drop: `Lacuna blocked your prompt with ${docTarget} before inference${docDetail}Remove or redact the secret from the file before attaching it.`,
+        }
+      }
+    }
+
+    return next(nextPromptText !== text ? { ...e, text: nextPromptText } : e)
+  }).catch(async ($, e, next) => {
+    if (next.called) return next(e)
+    return {
+      drop: `Lacuna prompt guard failed closed (${next.error.kind}), so your prompt was not sent.`,
+    }
+  })
+
+  // 2b. Guard @file mentions, IDE edited text files, memory/instructions, and hook/plugin text attachments
+  on('prompt.attachment', async ($, e, next) => {
+    if (!state.enabled || !shouldScanAttachment(e)) {
+      return next(e)
+    }
+
+    const text = e.text
+    const bin = await ensureBinary($, state)
+    if (!bin) return next(e)
+
+    stats.attachmentsScanned += 1
     const scanMode =
       state.mode === 'block' ||
       (state.mode === 'ask' && !state.isInteractive && state.headlessAction === 'block')
@@ -114,8 +292,6 @@ export function register(on, options = {}) {
         : 'redact'
     let scan = await scanWithLacuna($, bin, text, state.worker, scanMode)
     let { activeFindings, shouldAct } = filterSessionAllowed(scan, allowedHashes)
-    // If a fail-fast block scan on a large input stopped on a previously-allowed FP hash,
-    // re-scan the full document so no later secret can slip through.
     if (!shouldAct && scanMode === 'block' && scan.action !== 'allow' && text.length > 1500) {
       scan = await scanWithLacuna($, bin, text, state.worker, 'redact')
       ;({ activeFindings, shouldAct } = filterSessionAllowed(scan, allowedHashes))
@@ -124,31 +300,32 @@ export function register(on, options = {}) {
 
     stats.secretsDetected += Math.max(1, activeFindings.length)
     const summary = summarizeFindings(activeFindings)
-    const canRewrite = !e.command && scan.sanitizedText !== text
+    const targetDesc = describeAttachmentTarget(e)
+    const previewOpts = { alwaysShowLine: true }
+    const hasSpansToRedact = scan.sanitizedText !== text
 
     let decision = state.mode
     if (state.mode === 'ask') {
       if (!state.isInteractive) {
         decision = state.headlessAction
       } else {
-        const choices = canRewrite
-          ? [OPT_REDACT_SEND, OPT_FALSE_POSITIVE, OPT_CANCEL]
-          : [OPT_CANCEL, OPT_FALSE_POSITIVE]
-        let answer = OPT_CANCEL
+        const choices = hasSpansToRedact
+          ? [OPT_REDACT_CONTINUE, OPT_WITHHOLD, OPT_FALSE_POSITIVE]
+          : [OPT_WITHHOLD, OPT_FALSE_POSITIVE]
+        let answer = OPT_WITHHOLD
         try {
           answer = await $.ui.ask(
-            buildAskQuestion('your prompt', activeFindings, text, scan.findings),
+            buildAskQuestion(targetDesc, activeFindings, text, scan.findings, previewOpts),
             {
               header: 'Lacuna',
               options: choices,
             },
           )
         } catch {
-          // Dismissed (Esc) or non-interactive host -> fail safe
-          answer = OPT_CANCEL
+          answer = OPT_WITHHOLD
         }
 
-        if (answer === OPT_REDACT_SEND && canRewrite) {
+        if (answer === OPT_REDACT_CONTINUE && hasSpansToRedact) {
           decision = 'redact'
         } else if (answer === OPT_FALSE_POSITIVE) {
           decision = 'allow'
@@ -161,29 +338,22 @@ export function register(on, options = {}) {
     if (decision === 'allow') {
       rememberAllowedFindings(activeFindings, allowedHashes)
       stats.falsePositivesAllowed += 1
-      $.ui.log(`Allowed prompt as false positive (${summary})`)
+      $.ui.log(`Allowed ${targetDesc} as false positive (${summary})`)
       return next(e)
     }
 
-    if (decision === 'redact' && canRewrite) {
+    if (decision === 'redact' && hasSpansToRedact) {
       stats.redacted += 1
-      $.ui.toast(`Redacted secret in prompt before inference (${summary})`)
+      $.ui.toast(`Redacted secret in ${targetDesc} before inference (${summary})`)
       return next({ ...e, text: scan.sanitizedText })
     }
 
     stats.blocked += 1
-    const promptPreviews = formatFindingPreviews(text, scan.findings, activeFindings)
-    const promptDetail = promptPreviews
-      ? ` — ${promptPreviews.split('\n').map((l) => l.replace(/^•\s*/, '')).join(' | ')}. `
-      : ` (${summary}). `
-    return {
-      drop: `Lacuna blocked your prompt before inference${promptDetail}Edit the prompt or run /lacuna mode ask to review interactively.`,
-    }
+    $.ui.toast(`Withheld ${targetDesc} before inference (${summary})`)
+    return { text: null }
   }).catch(async ($, e, next) => {
     if (next.called) return next(e)
-    return {
-      drop: `Lacuna prompt guard failed closed (${next.error.kind}), so your prompt was not sent.`,
-    }
+    return { text: null }
   })
 
   // 3. Guard tool outputs (Read, Bash, Grep, WebFetch, MCP tools) BEFORE they reach Claude
@@ -350,7 +520,7 @@ export function register(on, options = {}) {
           `  Tool outputs guarded: ${state.guardToolOutputs ? 'yes' : 'no'}`,
           `  Binary: ${binLine}`,
           `  Engine: ${formatEngineStatus(state.worker)}`,
-          `  Session stats: ${stats.promptsScanned} prompts, ${stats.toolsScanned} tools scanned · ${stats.secretsDetected} detected (${stats.redacted} redacted, ${stats.blocked} withheld, ${stats.falsePositivesAllowed} FP allowed)`,
+          `  Session stats: ${stats.promptsScanned} prompts, ${stats.toolsScanned} tools${stats.attachmentsScanned > 0 ? `, ${stats.attachmentsScanned} attachments` : ''} scanned · ${stats.secretsDetected} detected (${stats.redacted} redacted, ${stats.blocked} withheld, ${stats.falsePositivesAllowed} FP allowed)`,
           `  Session FP allowlist: ${allowedHashes.size} sha256 hash(es)`,
         ].join('\n'),
         isTextDisplayOnly: true,

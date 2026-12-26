@@ -866,3 +866,259 @@ test('sends 1-line shell context ONLY for Bash tool outputs (never Read, WebFetc
     '$ git rev-parse HEAD',
   ])
 })
+
+test('prompt.attachment guards @file mentions and IDE edited text files (redact, withhold, FP memory, skip binary bytes)', async ($, on) => {
+  const answers = ['Redact & continue', 'Withhold from Claude', 'Continue (false positive)']
+  const { askedQuestions, metrics } = stubBase(on, {
+    lacunaJson: (stdin: string) => {
+      if (stdin.includes('Velvet!Prod99')) {
+        const idx = stdin.indexOf('Velvet!Prod99')
+        return {
+          source: '<stdin>',
+          action: 'redact',
+          sanitized_text: stdin.replace('Velvet!Prod99', '<REDACTED_GENERIC_PASSWORD_SECRET_1>'),
+          latency_ms: 8.5,
+          findings: [
+            {
+              label: 'GENERIC_PASSWORD_SECRET',
+              severity: 'high',
+              start: idx,
+              end: idx + 'Velvet!Prod99'.length,
+              confidence: 0.99,
+              source: 'onnx_crf',
+              encoding: 'raw',
+              secret_sha256_prefix: 'aabbccdd55667788',
+            },
+          ],
+          redaction_count: 1,
+        }
+      }
+      return {
+        source: '<stdin>',
+        action: 'allow',
+        sanitized_text: stdin,
+        latency_ms: 5.5,
+        findings: [],
+        redaction_count: 0,
+      }
+    },
+    toolCallHandler: ($, e, asked) => {
+      if (e.tool === 'AskUserQuestion') {
+        const q = e.questions?.[0]?.question ?? ''
+        asked.push(q)
+        return { result: { answers: { [q]: answers.shift() ?? 'Withhold from Claude' } } }
+      }
+      return { result: {}, text: '' }
+    },
+  })
+  on('prompt.attachment', ($, e) => ({ text: e.text }))
+
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+
+  // 1. Binary content containing NUL bytes is skipped without scanning
+  const binAtt = await $.prompt.attachment({
+    type: 'file',
+    text: 'PNG\0\0Velvet!Prod99',
+    origin: { kind: 'engine' },
+  })
+  expect(binAtt.text).toBe('PNG\0\0Velvet!Prod99')
+  expect(metrics.sendCount).toBe(0)
+
+  // 2. @file mention (`type: 'file'`) -> Redact & continue rewrites attachment text in place
+  const fileRes = await $.prompt.attachment({
+    type: 'file',
+    text: 'APP_ENV=prod\nDB_PASS=Velvet!Prod99\n',
+    origin: { kind: 'engine' },
+  })
+  expect(fileRes.text).toBe('APP_ENV=prod\nDB_PASS=<REDACTED_GENERIC_PASSWORD_SECRET_1>\n')
+  expect(askedQuestions).toHaveLength(1)
+  expect(askedQuestions[0]).toContain('attached file')
+  expect(askedQuestions[0]).toContain('Line 2')
+  expect(askedQuestions[0]).not.toContain('Velvet!Prod99')
+
+  // 3. IDE `edited_text_file` -> Withhold from Claude drops attachment (`{ text: null }`)
+  const editRes = await $.prompt.attachment({
+    type: 'edited_text_file',
+    text: 'DB_PASS=Velvet!Prod99',
+    origin: { kind: 'engine' },
+  })
+  expect(editRes.text).toBeNull()
+  expect(askedQuestions).toHaveLength(2)
+  expect(askedQuestions[1]).toContain('edited file')
+
+  // 4. Continue (false positive) allows and remembers SHA-256 across repeats
+  const fp1 = await $.prompt.attachment({
+    type: 'nested_memory',
+    text: 'DB_PASS=Velvet!Prod99',
+    origin: { kind: 'engine' },
+  })
+  expect(fp1.text).toBe('DB_PASS=Velvet!Prod99')
+  expect(askedQuestions).toHaveLength(3)
+
+  const fp2 = await $.prompt.attachment({
+    type: 'file',
+    text: 'DB_PASS=Velvet!Prod99',
+    origin: { kind: 'engine' },
+  })
+  expect(fp2.text).toBe('DB_PASS=Velvet!Prod99')
+  expect(askedQuestions).toHaveLength(3)
+})
+
+test('prompt.attachment fails closed to null when lacuna worker errors', async ($, on) => {
+  stubBase(on, { serveHandshakeFail: true })
+  on('prompt.attachment', ($, e) => ({ text: e.text }))
+
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  const res = await $.prompt.attachment({
+    type: 'file',
+    text: 'DB_PASS=Velvet!Prod99',
+    origin: { kind: 'engine' },
+  })
+  expect(res.text).toBeNull()
+})
+
+test('MCP resource.text and structuredContent preserve JSON key context when scanning and redacting while skipping non-text blocks', async ($, on) => {
+  const seenPayloads: string[] = []
+  const { askedQuestions, metrics } = stubBase(on, {
+    lacunaJson: (stdin: string) => {
+      seenPayloads.push(stdin)
+      let out = stdin
+      const findings: Array<Record<string, unknown>> = []
+      if (stdin.includes('ResSecret11!')) {
+        const idx = stdin.indexOf('ResSecret11!')
+        out = out.replace('ResSecret11!', '<REDACTED_API_KEY_1>')
+        findings.push({
+          label: 'API_KEY',
+          severity: 'high',
+          start: idx,
+          end: idx + 'ResSecret11!'.length,
+          confidence: 0.99,
+          source: 'onnx_crf',
+          encoding: 'raw',
+          secret_sha256_prefix: '1111222233334444',
+        })
+      }
+      // Require JSON key context `"password":` to trigger detection (like the real contextual neural model!)
+      if (stdin.includes('"password": "blue-falcon"')) {
+        const idx = stdin.indexOf('blue-falcon', stdin.indexOf('"password"'))
+        out = out.replace('"password": "blue-falcon"', '"password": "<REDACTED_GENERIC_PASSWORD_SECRET_1>"')
+        findings.push({
+          label: 'GENERIC_PASSWORD_SECRET',
+          severity: 'high',
+          start: idx,
+          end: idx + 'blue-falcon'.length,
+          confidence: 0.99,
+          source: 'onnx_crf',
+          encoding: 'raw',
+          secret_sha256_prefix: '5555666677778888',
+        })
+      }
+      return {
+        source: '<stdin>',
+        action: findings.length > 0 ? 'redact' : 'allow',
+        sanitized_text: out,
+        latency_ms: 8.1,
+        findings,
+        redaction_count: findings.length,
+      }
+    },
+    toolCallHandler: ($, e, asked) => {
+      if (e.tool === 'AskUserQuestion') {
+        const q = e.questions?.[0]?.question ?? ''
+        asked.push(q)
+        return { result: { answers: { [q]: 'Redact & continue' } } }
+      }
+      if (e.tool === 'mcp__files__binary_only') {
+        return {
+          result: {
+            content: [
+              { type: 'image', mimeType: 'image/png', data: 'ResSecret11!Base64ImageBytes' },
+              {
+                type: 'resource',
+                resource: {
+                  uri: 'file:///report.pdf',
+                  mimeType: 'application/pdf',
+                  blob: '"password": "blue-falcon"',
+                },
+              },
+            ],
+            isError: false,
+          },
+        }
+      }
+      return {
+        text: 'OK',
+        result: {
+          content: [
+            { type: 'text', text: 'OK' },
+            {
+              type: 'resource',
+              resource: {
+                uri: 'file:///repo/.env',
+                mimeType: 'text/plain',
+                text: 'API_KEY=ResSecret11!',
+              },
+            },
+            { type: 'image', mimeType: 'image/png', data: 'ResSecret11!IgnoredBinary' },
+          ],
+          structuredContent: {
+            branch: 'blue-falcon',
+            password: 'blue-falcon',
+            host: 'db.internal',
+          },
+          isError: false,
+        },
+      }
+    },
+  })
+
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+
+  // 1. Pure non-text MCP response (image + PDF blob) is skipped completely (zero scans)
+  const binOut = await $.tool.call({ tool: 'mcp__files__binary_only' })
+  expect(binOut.deny).toBeUndefined()
+  expect(metrics.sendCount).toBe(0)
+
+  // 2. MCP response with resource.text + contextual structuredContent is caught & redacted with key context intact
+  const mcpOut = await $.tool.call({ tool: 'mcp__vault__get_config' })
+  expect(askedQuestions).toHaveLength(1)
+  expect(askedQuestions[0]).not.toContain('ResSecret11!')
+  expect(seenPayloads.some((p) => p.includes('"password": "blue-falcon"'))).toBe(true)
+  expect(mcpOut.result).toEqual({
+    content: [
+      { type: 'text', text: 'OK' },
+      {
+        type: 'resource',
+        resource: {
+          uri: 'file:///repo/.env',
+          mimeType: 'text/plain',
+          text: 'API_KEY=<REDACTED_API_KEY_1>',
+        },
+      },
+      { type: 'image', mimeType: 'image/png', data: 'ResSecret11!IgnoredBinary' },
+    ],
+    structuredContent: {
+      branch: 'blue-falcon',
+      password: '<REDACTED_GENERIC_PASSWORD_SECRET_1>',
+      host: 'db.internal',
+    },
+    isError: false,
+  })
+})
+
+test('prompt.submit ignores non-text attachments (image, audio, PDF) cleanly', async ($, on) => {
+  const { metrics } = stubBase(on)
+  on('prompt.submit', ($, e) => ({ text: e.text }))
+
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  const res = await $.prompt.submit({
+    text: 'Look at these files',
+    attachments: [
+      { type: 'image', mediaType: 'image/png', filename: 'screen.png', id: 'att-img' },
+      { type: 'document', mediaType: 'application/pdf', filename: 'spec.pdf', id: 'att-pdf' },
+    ],
+  })
+  expect(res.text).toBe('Look at these files')
+  // Only the prompt text itself was scanned (1 scan), never non-text attachments
+  expect(metrics.sendCount).toBe(1)
+})

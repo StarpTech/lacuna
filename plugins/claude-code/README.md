@@ -7,21 +7,21 @@ Native Claude Code plugin (mod) that guards prompts and tool outputs **before th
 Instead of paying a `~430–600 ms` ONNX cold start on every prompt or tool call, the plugin opens a **single persistent `lacuna --serve` NDJSON worker** over private stdin/stdout pipes (`$.process.open` on Claude Code `v2.1.336+`):
 
 - **Pre-warmed at `session.start`:** launches non-blocking (`~2 ms`) in interactive sessions so ONNX Runtime finishes loading in the background while you type your first prompt.
-- **Warm `~6–15 ms` scans:** every subsequent prompt and tool output (`Read`, `Bash`, `Grep`, `WebFetch`, MCP) reuses the loaded model in RAM (~0.07 ms IPC overhead).
+- **Warm `~6–15 ms` scans:** every subsequent prompt, `@file` / text attachment, and tool output (`Read`, `Bash`, `Grep`, `WebFetch`, MCP including `resource.text` and `structuredContent`) reuses the loaded model in RAM (~0.07 ms IPC overhead).
 - **Zero sockets, zero ports, zero orphans:** uses private OS pipes only and closes cleanly on `session.end` / plugin unload (transparently respawning once if the child ever exits mid-session).
 
 ## What It Does
 
-When Lacuna detects a secret in a submitted prompt or in a tool output (`Read`, `Bash`, `PowerShell`, `Grep`, `WebFetch`, or any MCP tool) before it enters the session sent to Claude, it opens Claude Code's native interactive confirmation dialog right in the **CLI terminal**, **Claude Desktop app**, or **VS Code extension**:
+When Lacuna detects a secret in a submitted prompt, an `@file` / edited text file attachment (`prompt.attachment`), or a tool output (`Read`, `Bash`, `PowerShell`, `Grep`, `WebFetch`, or any MCP tool including embedded `resource.text` and `structuredContent`; non-text binary/image/PDF formats are skipped) before it enters the session sent to Claude, it opens Claude Code's native interactive confirmation dialog right in the **CLI terminal**, **Claude Desktop app**, or **VS Code extension**:
 
 - **On a prompt (`prompt.submit`):**
-  - **Redact & send** — replaces the secret in-place with `<REDACTED_LABEL_N>` so the inference provider never sees the raw value.
+  - **Redact & send** — replaces the secret in-place with `<REDACTED_LABEL_N>` so the inference provider never sees the raw value (plain-text attached documents are also checked).
   - **Continue (false positive)** — remembers that finding's SHA-256 prefix for the rest of the session (never storing raw secrets) and sends the prompt as typed.
   - **Cancel** — drops the prompt and returns your draft text to the input box.
-- **On a tool output (`tool.call`):**
-  - **Redact & continue** — redacts secret strings inside the tool result while preserving the tool's output structure.
-  - **Withhold from Claude** — blocks the tool output from entering the model context.
-  - **Continue (false positive)** — remembers that finding's SHA-256 prefix for the session and passes the output through unchanged.
+- **On an `@file` / text attachment (`prompt.attachment`) or tool output (`tool.call`):**
+  - **Redact & continue** — redacts secret strings inside the attached text or tool result while preserving the tool's output structure.
+  - **Withhold from Claude** — drops the attachment or blocks the tool output from entering the model context.
+  - **Continue (false positive)** — remembers that finding's SHA-256 prefix for the session and passes the content through unchanged.
 
 Raw secret values are never printed in dialogs, logs, or status messages—only secret class labels and truncated SHA-256 prefixes.
 

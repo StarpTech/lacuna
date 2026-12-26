@@ -1,23 +1,23 @@
-"""Maintainable, Reproducible Benchmark Runner for Lacuna (17 Locked Suites + Zero-Leakage & Syntax Audit).
+"""Maintainable, Reproducible Benchmark Runner for Lacuna (21 Locked Suites + Zero-Leakage & Syntax Audit).
 
 Usage:
-  # Fast core real-world + edge + syntax + X9 chat/IDs shootout (~20s on CPU)
+  # Fast core real-world + edge + syntax + X9/X10/X11/X12 shootout (~25s on CPU)
   lacuna benchmark --suites fast --compare betterleaks,gitleaks
 
   # Locked X9 chat, entity IDs, UUID/SHA, IBAN & single-span regression suite (~3s on CPU)
   lacuna benchmark --suites x9
 
-  # Blind external 7-suite audit (X1-X7: Kingfisher, Arthur-AI, Yelp, UM-DLP, CredDetX, egemma)
+  # Blind external 8-suite audit (X1-X7 + X13: Kingfisher, Arthur-AI, Yelp, UM-DLP, CredDetX, egemma, Tamarillo)
   lacuna benchmark --suites blind
 
   # Syntax-preservation & hard-negative code audit (X8)
   lacuna benchmark --suites syntax
 
-  # Full 17-suite benchmark
+  # Full 21-suite benchmark
   lacuna benchmark --suites all --json-out eval/latest_benchmark.json
 
-  # Verify strict SHA-256 + secret-value zero-leakage and suite manifest integrity
-  lacuna benchmark --check-leakage --train-file data/gen14_pure_train.jsonl
+  # Verify strict SHA-256 zero-leakage, suite manifest integrity, and corpus language balance
+  lacuna benchmark --check-leakage --train-file data/gen20_agent_v11_train.jsonl
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ import hashlib
 import json
 import shutil
 import time
+from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable
@@ -254,8 +255,11 @@ def _file_sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+MIN_RECOMMENDED_NON_EN_RATIO = 0.25
+
+
 def check_zero_leakage(root: Path, train_file: Path | None = None) -> int:
-    """Assert 0 exact SHA-256 doc overlaps + verify suite_manifest.json integrity across all locked eval suites."""
+    """Assert 0 exact SHA-256 doc overlaps, verify suite_manifest.json integrity, and report corpus language balance."""
     eval_dir = root / "eval"
     manifest_path = eval_dir / "suite_manifest.json"
     manifest_mismatches = 0
@@ -308,17 +312,36 @@ def check_zero_leakage(root: Path, train_file: Path | None = None) -> int:
 
     overlaps = 0
     total_train = 0
+    lang_counts: Counter[str] = Counter()
     with tf.open("r", encoding="utf-8") as f:
         for line in f:
             if not line.strip():
                 continue
             total_train += 1
             rec = json.loads(line)
+            lang = str(rec.get("language") or "unknown").strip().lower() or "unknown"
+            lang_counts[lang] += 1
             if _doc_hash(str(rec.get("text", ""))) in all_eval:
                 overlaps += 1
 
     status = "PASS (0 overlaps)" if overlaps == 0 else f"FAIL ({overlaps} overlaps!)"
     print(f"[Leakage Audit] Checked {total_train} training rows in {tf.name} -> {status}")
+
+    if total_train > 0:
+        en_count = lang_counts.get("en", 0)
+        non_en_items = [(k, v) for k, v in lang_counts.most_common() if k not in ("en", "unknown")]
+        non_en_count = sum(v for _, v in non_en_items)
+        en_pct = (en_count / total_train) * 100.0
+        non_en_ratio = non_en_count / total_train
+        non_en_pct = non_en_ratio * 100.0
+        top_non_en = ", ".join(f"{k}:{v}" for k, v in non_en_items[:10])
+        detail = f" [{top_non_en}]" if top_non_en else ""
+        print(f"[Language Audit] {tf.name}: en={en_count} ({en_pct:.1f}%), non-en={non_en_count} ({non_en_pct:.1f}%){detail}")
+        if non_en_ratio < MIN_RECOMMENDED_NON_EN_RATIO:
+            print(
+                f"[Language Audit] WARNING: non-English share ({non_en_pct:.1f}%) is below recommended "
+                f"{MIN_RECOMMENDED_NON_EN_RATIO * 100:.0f}% floor — risk of English-centric cross-lingual drift."
+            )
     return overlaps + manifest_mismatches
 
 
