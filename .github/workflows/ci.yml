@@ -9,13 +9,13 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Check install.sh POSIX shell syntax
         run: sh -n install.sh
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
 
@@ -31,7 +31,7 @@ jobs:
         run: lscpu | grep -iE "(Model name|Architecture|Flags)" | head -n 5 || true
 
       - name: Cache v12 ONNX model weights
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/lacuna/v12_onnx
           key: lacuna-model-v12
@@ -114,7 +114,7 @@ jobs:
   plugin-tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -132,7 +132,7 @@ jobs:
   rust-check:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -172,7 +172,7 @@ jobs:
           rm -rf "$TMP_DIST" "$TMP_BIN"
 
       - name: Install uv & zero-PyTorch Python runtime for Linux x86_64 Rust == Python parity
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
 
@@ -182,7 +182,7 @@ jobs:
           uv pip install --python .venv/bin/python -e ".[dev]"
 
       - name: Cache v12 ONNX model weights
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/lacuna/v12_onnx
           key: lacuna-model-v12
