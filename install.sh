@@ -285,7 +285,7 @@ chmod 755 "${INSTALL_DIR}/lacuna.tmp"
 mv -f "${INSTALL_DIR}/lacuna.tmp" "${INSTALL_DIR}/lacuna"
 log "Installed binary -> ${INSTALL_DIR}/lacuna"
 
-# Install v10 outlier-safe QAT INT8 ONNX model bundle (~308 MB, mmBERT-base) from Hugging Face Hub unless --no-model was passed
+# Install v11 outlier-safe QAT INT8 ONNX model bundle (~308 MB, mmBERT-base) from Hugging Face Hub unless --no-model was passed
 if [ "$INSTALL_MODEL" = "1" ]; then
     if [ "$FORCE_MODEL" != "1" ] && [ -f "${MODEL_DIR}/model_int8.onnx" ] && [ -f "${MODEL_DIR}/crf_params.json" ] && [ -f "${MODEL_DIR}/tokenizer.json" ]; then
         log "Model bundle already present at ${MODEL_DIR} (skipping download; pass --force-model to refresh)."
@@ -295,7 +295,7 @@ if [ "$INSTALL_MODEL" = "1" ]; then
         HF_STAGE="${TMP_DIR}/hf-model"
         mkdir -p "$HF_STAGE"
         HF_BASE="https://huggingface.co/${HF_REPO}/resolve/${HF_REV}"
-        log "Downloading v10 ONNX model bundle (~308 MB) from Hugging Face (${HF_REPO}@${HF_REV})..."
+        log "Downloading v11 ONNX model bundle (~308 MB) from Hugging Face (${HF_REPO}@${HF_REV})..."
         for fname in config.json crf_params.json crf_params.npz tokenizer_config.json tokenizer.json model_int8.onnx; do
             if [ "$fname" = "model_int8.onnx" ] || [ "$fname" = "tokenizer.json" ]; then
                 log "  -> ${fname}"
